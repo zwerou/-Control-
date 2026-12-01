@@ -34,8 +34,6 @@ fun SettingsScreen(settings: SettingsStore) {
     val scrollSpeed by settings.scrollSpeed.collectAsState()
     val scrollHaptic by settings.scrollHaptic.collectAsState()
     val naturalScroll by settings.naturalScroll.collectAsState()
-    val stripWidth by settings.scrollStripWidth.collectAsState()
-    val touchpadHeight by settings.touchpadHeight.collectAsState()
     val vibrate by settings.vibrateOnTap.collectAsState()
     val airSens by settings.airMouseSensitivity.collectAsState()
     val airMouse by settings.airMouse.collectAsState()
@@ -43,7 +41,6 @@ fun SettingsScreen(settings: SettingsStore) {
     val invY by settings.airMouseInvertY.collectAsState()
     val keyVibrate by settings.keyVibrate.collectAsState()
     val reconnect by settings.reconnectOnStart.collectAsState()
-    val androidDevice by settings.androidDevice.collectAsState()
     val rotation by settings.allowRotation.collectAsState()
     val fullscreen by settings.startFullscreen.collectAsState()
 
@@ -80,7 +77,7 @@ fun SettingsScreen(settings: SettingsStore) {
                 title = "指针速度",
                 valueText = "${pointerSpeed.toInt()}%",
                 value = pointerSpeed,
-                range = 40f..200f
+                range = 40f..100f
             ) { settings.setPointerSpeed(it) }
             DividerLine()
             SwitchSetting(
@@ -93,7 +90,7 @@ fun SettingsScreen(settings: SettingsStore) {
                 title = "滚动速度",
                 valueText = "${scrollSpeed.toInt()}%",
                 value = scrollSpeed,
-                range = 40f..200f
+                range = 40f..100f
             ) { settings.setScrollSpeed(it) }
             DividerLine()
             SwitchSetting(
@@ -101,21 +98,6 @@ fun SettingsScreen(settings: SettingsStore) {
                 "滚动条每滚过一格给一次轻微触感，快速滑动时更密集",
                 scrollHaptic
             ) { settings.setScrollHaptic(it) }
-            DividerLine()
-            SliderSetting(
-                title = "右侧滚动条宽度",
-                // 以百分比显示：65dp 对应 80%，范围与底层 22–76dp 一一对应
-                valueText = "${(stripWidth / 65f * 80f).toInt()}%",
-                value = stripWidth / 65f * 80f,
-                range = (22f / 65f * 80f)..(76f / 65f * 80f)
-            ) { settings.setScrollStripWidth(it / 80f * 65f) }
-            DividerLine()
-            SliderSetting(
-                title = "触控板高度",
-                valueText = if (touchpadHeight >= 100f) "全高" else "${touchpadHeight.toInt()}%",
-                value = touchpadHeight,
-                range = 35f..100f
-            ) { settings.setTouchpadHeight(it) }
             DividerLine()
             SwitchSetting(
                 "自然滚动",
@@ -161,12 +143,6 @@ fun SettingsScreen(settings: SettingsStore) {
         }
 
         Section("通用") {
-            SwitchSetting(
-                "安卓设备模式",
-                "遥控安卓手机/电视/盒子时开启：「返回」「桌面」键将发送安卓系统能识别的返回/主屏信号；遥控 Windows/Mac 时保持关闭",
-                androidDevice
-            ) { settings.setAndroidDevice(it) }
-            DividerLine()
             SwitchSetting("启动自动重连", "打开 App 时自动连接上次的设备", reconnect) {
                 settings.setReconnectOnStart(it)
             }

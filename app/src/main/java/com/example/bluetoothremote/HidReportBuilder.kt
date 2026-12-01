@@ -40,6 +40,9 @@ object HidReportBuilder {
     const val KEY_QUOTE = 0x33; const val KEY_BACKTICK = 0x34
     const val KEY_COMMA = 0x36; const val KEY_DOT = 0x37; const val KEY_SLASH = 0x38
     const val KEY_CAPS_LOCK = 0x39
+    const val KEY_PRINT_SCREEN = 0x46
+    const val KEY_SCROLL_LOCK = 0x47
+    const val KEY_PAUSE = 0x48
 
     // 功能键
     const val KEY_F1 = 0x3A; const val KEY_F2 = 0x3B; const val KEY_F3 = 0x3C
@@ -83,6 +86,9 @@ object HidReportBuilder {
 
     fun clampByte(v: Int): Byte = v.coerceIn(-127, 127).toByte()
 
+    /** 指针整体增益：设置值仍为 40%–100%，实际位移在此基础上再放大 50%。 */
+    private const val POINTER_GAIN = 1.5f
+
     fun applySpeed(delta: Float, speedPercent: Float): Int =
-        (delta * (speedPercent / 100f)).roundToInt()
+        (delta * (speedPercent / 100f) * POINTER_GAIN).roundToInt()
 }

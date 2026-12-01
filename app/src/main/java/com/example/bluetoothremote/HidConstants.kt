@@ -107,6 +107,8 @@ object HidConstants {
     const val CONSUMER_STOP = 0xB7
     const val CONSUMER_HOME = 0x223
     const val CONSUMER_BACK = 0x224
+    /** 安卓「最近任务 / 多任务」键：安卓 TV/盒子普遍把 0x225 映射为 KEYCODE_APP_SWITCH。 */
+    const val CONSUMER_TASKS = 0x225
     const val CONSUMER_FORWARD = 0x225
     const val CONSUMER_SNAPSHOT = 0xE12
 }

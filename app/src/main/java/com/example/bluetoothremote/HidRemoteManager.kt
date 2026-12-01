@@ -58,12 +58,6 @@ object HidRemoteManager {
     @Volatile private var recoveryInProgress = false
     /** 是否允许自动重连（由设置页同步，关闭后不会偷偷连回上次设备） */
     @Volatile var autoReconnectEnabled: Boolean = true
-    /**
-     * 目标设备是否为安卓（由设置页同步）。
-     * true 时「返回」「桌面」改发 Android 识别的 Consumer AC Back / AC Home，
-     * 否则沿用 Windows 的 Alt+← / Win+D。
-     */
-    @Volatile var androidMode: Boolean = false
     private val bluetoothStateReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
@@ -245,7 +239,8 @@ object HidRemoteManager {
                 return true
             }
             if (connectedDevice != null) {
-                _state.value = HidState.Connected(connectedDevice!!.name ?: "已连接设备")
+                val displayName = runCatching { connectedDevice!!.name }.getOrNull() ?: "已连接设备"
+                _state.value = HidState.Connected(displayName)
             } else {
                 _state.value = HidState.Registered
                 autoReconnectLastDevice()
@@ -565,22 +560,27 @@ object HidRemoteManager {
     }
 
     /**
-     * 「返回」键：安卓设备发 Consumer AC Back（系统级返回），
-     * 电脑沿用 Alt+←（浏览器/资源管理器后退）。
+     * 「后退」键（电脑语义）：Alt+←，浏览器/资源管理器后退。
+     * 安卓系统级返回请用 [sendAndroidBack]，由 TV 页的独立按钮触发。
      */
     fun sendBack() {
-        if (androidMode) sendConsumer(HidConstants.CONSUMER_BACK)
-        else sendKeyPress(HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_LEFT_ARROW)
+        sendKeyPress(HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_LEFT_ARROW)
     }
 
-    /**
-     * 「桌面 / Home」键：安卓设备发 Consumer AC Home（回主屏），
-     * 电脑沿用 Win+D（显示桌面）。
-     */
+    /** 「显示桌面」键（电脑语义）：Win+D。安卓回主屏请用 [sendAndroidHome]。 */
     fun sendHome() {
-        if (androidMode) sendConsumer(HidConstants.CONSUMER_HOME)
-        else sendKeyPress(HidReportBuilder.MOD_LEFT_GUI, HidReportBuilder.KEY_D)
+        sendKeyPress(HidReportBuilder.MOD_LEFT_GUI, HidReportBuilder.KEY_D)
     }
+
+    // ---- 安卓系统键（Consumer Control，独立的 TV 页按钮使用） ----
+    /** 安卓返回：Consumer AC Back(0x224)，系统级返回。 */
+    fun sendAndroidBack() = sendConsumer(HidConstants.CONSUMER_BACK)
+
+    /** 安卓主页：Consumer AC Home(0x223)，回主屏。 */
+    fun sendAndroidHome() = sendConsumer(HidConstants.CONSUMER_HOME)
+
+    /** 安卓最近任务：Consumer 0x225，安卓 TV/盒子映射为多任务切换。 */
+    fun sendAndroidTasks() = sendConsumer(HidConstants.CONSUMER_TASKS)
 
     /** 单独按一下左 Win / Command 键（Windows 开始菜单、macOS 聚焦）。 */
     fun sendGuiKey() {

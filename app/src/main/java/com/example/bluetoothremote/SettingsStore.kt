@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.abs
 
 /** 精简设置：只保留真正影响操作手感的项。 */
 class SettingsStore(context: Context) {
@@ -18,14 +19,16 @@ class SettingsStore(context: Context) {
     private val _vibrateOnTap = MutableStateFlow(bool("vibrateOnTap", true))
     val vibrateOnTap: StateFlow<Boolean> = _vibrateOnTap.asStateFlow()
 
-    private val _pointerSpeed = MutableStateFlow(float("pointerSpeed", 100f))
+    // 指针速度默认 80%，上限 100%；旧版本存过更高值时读取时一并收敛
+    private val _pointerSpeed = MutableStateFlow(float("pointerSpeed", 80f).coerceIn(40f, 100f))
     val pointerSpeed: StateFlow<Float> = _pointerSpeed.asStateFlow()
 
-    /** 指针惯性：松手后光标按滑动速度继续滑行并逐帧衰减。 */
+    /** 指针惯性：松手后光标按滑动速度继续滑行并逐帧衰减（默认开启）。 */
     private val _pointerInertia = MutableStateFlow(bool("pointerInertia", true))
     val pointerInertia: StateFlow<Boolean> = _pointerInertia.asStateFlow()
 
-    private val _scrollSpeed = MutableStateFlow(float("scrollSpeed", 80f))
+    // 滚动速度默认 80%，上限同为 100%
+    private val _scrollSpeed = MutableStateFlow(float("scrollSpeed", 80f).coerceIn(40f, 100f))
     val scrollSpeed: StateFlow<Float> = _scrollSpeed.asStateFlow()
 
     /** 自然滚动：内容跟随手指（与手机触摸屏一致）；关闭则为传统鼠标滚轮方向。默认关闭。 */
@@ -36,16 +39,9 @@ class SettingsStore(context: Context) {
     private val _scrollHaptic = MutableStateFlow(bool("scrollHapticOn", true))
     val scrollHaptic: StateFlow<Boolean> = _scrollHaptic.asStateFlow()
 
-    /** 触控板右侧滚动条的宽度（dp）。 */
+    /** 触控板内滚动条的宽度（dp）。 */
     private val _scrollStripWidth = MutableStateFlow(float("scrollStripWidth", 65f))
     val scrollStripWidth: StateFlow<Float> = _scrollStripWidth.asStateFlow()
-
-    /**
-     * 竖屏触控板高度（占可用高度的百分比）。100 = 全高，默认 75；
-     * 调低后触控板变矮，上方按键区整体上移，给拇指留出更靠近底部的操作区。
-     */
-    private val _touchpadHeight = MutableStateFlow(float("touchpadHeight", 75f))
-    val touchpadHeight: StateFlow<Float> = _touchpadHeight.asStateFlow()
 
     // ---------- 飞鼠（陀螺仪指向） ----------
     private val _airMouse = MutableStateFlow(bool("airMouse", false))
@@ -56,8 +52,12 @@ class SettingsStore(context: Context) {
      * 旧版本存的是绝对值，这里做一次性换算迁移。
      */
     private val _airMouseSensitivity = MutableStateFlow(
-        if (prefs.contains("airMouseSensPct")) prefs.getFloat("airMouseSensPct", 100f)
-        else prefs.getFloat("airMouseSensitivity", 180f) / 1.8f
+        when {
+            prefs.contains("airMouseSensPct") -> prefs.getFloat("airMouseSensPct", 80f)
+            // 旧版本存的是 180 基准的原始值，换算成百分比后保留用户习惯
+            prefs.contains("airMouseSensitivity") -> prefs.getFloat("airMouseSensitivity", 180f) / 1.8f
+            else -> 80f
+        }
     )
     val airMouseSensitivity: StateFlow<Float> = _airMouseSensitivity.asStateFlow()
 
@@ -81,39 +81,413 @@ class SettingsStore(context: Context) {
     private val _reconnectOnStart = MutableStateFlow(bool("reconnectOnStart", true))
     val reconnectOnStart: StateFlow<Boolean> = _reconnectOnStart.asStateFlow()
 
+    // ---------- 多页面（自由画布） ----------
+    private val PAGES_KEY = "control_pages_v2"
+    private val ACTIVE_PAGE_KEY = "active_page_id_v2"
+
+    /** 一次性迁移标记：默认模板补鼠标键只在升级后执行一次。 */
+    private val MOUSE_KEYS_KEY = "template_mouse_keys_v1"
+
+    /** 一次性迁移标记：电视模板重排只在升级后执行一次。 */
+    private val TV_LAYOUT_KEY = "template_tv_layout_v1"
+
+    private fun loadPages(): List<ControlPage> {
+        val raw = prefs.getString(PAGES_KEY, null)
+        if (raw != null) {
+            try {
+                val arr = org.json.JSONArray(raw)
+                val list = (0 until arr.length()).mapNotNull { i ->
+                    ControlPage.fromSerialized(arr.optString(i))
+                }
+                if (list.isNotEmpty()) return withMissingPresets(list)
+            } catch (_: Exception) {
+                // 坏数据直接回退内置模板
+            }
+        }
+        // 首次升级：尝试把旧版的单页布局迁移成新页面，尽量保留用户排布
+        val legacy = prefs.getString("control_pages", null)
+        if (legacy != null) {
+            try {
+                val arr = org.json.JSONArray(legacy)
+                val migrated = (0 until arr.length()).mapNotNull { i ->
+                    ControlPage.fromSerialized(arr.optString(i))
+                }
+                if (migrated.isNotEmpty()) return withMissingPresets(migrated)
+            } catch (_: Exception) {
+            }
+        }
+        return ControlPage.BUILT_IN
+    }
+
     /**
-     * 目标设备系统：false=Windows/Mac 电脑（默认），true=安卓设备（手机/电视/盒子）。
-     * 影响「返回」「桌面」两个键：电脑用 Alt+← / Win+D，安卓用 HID Consumer 的 AC Back(0x224)/AC Home(0x223)。
+     * 老版本只有电脑 / 电视 / 纯触控板三页，升级后补上演示页等新增模板，
+     * 否则用户永远看不到新模板。已有的预设不重复添加。
      */
-    private val _androidDevice = MutableStateFlow(bool("androidDevice", false))
-    val androidDevice: StateFlow<Boolean> = _androidDevice.asStateFlow()
+    private fun withMissingPresets(list: List<ControlPage>): List<ControlPage> {
+        val have = list.map { it.preset }.toSet()
+        val missing = ControlPage.BUILT_IN.filter { it.preset !in have }
+        return if (missing.isEmpty()) list else list + missing
+    }
 
-    // ---------- 模块化按钮布局 ----------
-    /** 按钮网格布局：位置(slot) → 功能(action)。编辑界面暂不提供，但底层读写 API 已就绪。 */
-    private val _buttonLayout = MutableStateFlow(
-        ButtonLayout.fromSerialized(prefs.getString("buttonLayout", null))
+    private val _pages = MutableStateFlow(loadPages())
+    val pages: StateFlow<List<ControlPage>> = _pages.asStateFlow()
+
+    private val _activePageId = MutableStateFlow(
+        prefs.getString(ACTIVE_PAGE_KEY, null)
+            ?.takeIf { id -> _pages.value.any { it.id == id } }
+            ?: _pages.value.firstOrNull()?.id
+            ?: ControlPage.PC.id
     )
-    val buttonLayout: StateFlow<ButtonLayout> = _buttonLayout.asStateFlow()
+    val activePageId: StateFlow<String> = _activePageId.asStateFlow()
 
-    /** 编辑功能：把某格换成指定功能（id）。无效 id 忽略。 */
-    fun setButtonAction(ref: SlotRef, actionId: String) {
+    /** 当前页：找不到 id 时回退第一页，保证永远有值。 */
+    private val _activePage = MutableStateFlow(
+        _pages.value.find { it.id == _activePageId.value } ?: _pages.value.first()
+    )
+    val activePage: StateFlow<ControlPage> = _activePage.asStateFlow()
+
+    init {
+        // 首次升级到自由画布格式时，把迁移结果立刻落盘，避免每次启动重复迁移
+        if (!prefs.contains(PAGES_KEY)) persistPages()
+        // 默认模板补上独立的鼠标左右键（老用户升级后也能看到）
+        ensureTemplateMouseKeys()
+        // 电视模板重排（仅当这页还是旧模板原样时替换，不覆盖用户改过的布局）
+        ensureTvLayout()
+        // 旧版当前页可能指向已下线的飞鼠页，顺手纠正
+        if (prefs.getString(ACTIVE_PAGE_KEY, null) != _activePageId.value) {
+            save { putString(ACTIVE_PAGE_KEY, _activePageId.value) }
+        }
+    }
+
+    private fun persistPages() {
+        val arr = org.json.JSONArray()
+        _pages.value.forEach { arr.put(it.serialize()) }
+        save { putString(PAGES_KEY, arr.toString()) }
+    }
+
+    /**
+     * 旧版内置模板没有独立的鼠标键：纯触控板页补左 / 中 / 右三键，电脑页补左右键。
+     * 只在空网格里补，不挪动用户已有排布；一次性执行，用户自己删掉后不会被加回来。
+     */
+    private fun ensureTemplateMouseKeys() {
+        if (prefs.getBoolean(MOUSE_KEYS_KEY, false)) return
+        var changed = false
+        val patched = _pages.value.map { page ->
+            if (page.items.any { it.action == ButtonAction.LEFT_CLICK }) return@map page
+            val items = when (page.preset) {
+                ControlPage.Preset.TOUCHPAD -> {
+                    // 旧底栏的快捷键 / 键盘在 1、3 格，先右移给左中右腾出连续三格
+                    var out = moveBuiltInKey(page.items, ButtonAction.KEYBOARD, 4, 8)
+                    out = moveBuiltInKey(out, ButtonAction.SHORTCUTS, 3, 8)
+                    out = addBuiltInKey(out, ButtonAction.LEFT_CLICK, 0, 8)
+                    out = addBuiltInKey(out, ButtonAction.MIDDLE_CLICK, 1, 8)
+                    addBuiltInKey(out, ButtonAction.RIGHT_CLICK, 2, 8)
+                }
+
+                ControlPage.Preset.PC -> {
+                    val out = addBuiltInKey(page.items, ButtonAction.LEFT_CLICK, 0, 8)
+                    addBuiltInKey(out, ButtonAction.RIGHT_CLICK, 4, 8)
+                }
+
+                else -> page.items
+            }
+            if (items !== page.items) changed = true
+            page.withItems(items)
+        }
+        save { putBoolean(MOUSE_KEYS_KEY, true) }
+        if (changed) {
+            _pages.value = patched
+            persistPages()
+            // 当前页若被补了键，同步刷新活动页，避免要切一次页才看到
+            _activePage.value = patched.firstOrNull { it.id == _activePageId.value }
+                ?: patched.first()
+        }
+    }
+
+    /**
+     * 电视模板重排：上方媒体键，中间音量 + 方向盘 + 右侧安卓三键，底部 5×4 触控板。
+     * 只有这页还是旧模板原样时才替换，用户自己挪过 / 加过键就不动。
+     */
+    private fun ensureTvLayout() {
+        if (prefs.getBoolean(TV_LAYOUT_KEY, false)) return
+        var changed = false
+        val patched = _pages.value.map { page ->
+            if (page.preset == ControlPage.Preset.TV && looksLikeLegacyTv(page.items)) {
+                changed = true
+                page.withItems(ControlPage.TV.items)
+            } else page
+        }
+        save { putBoolean(TV_LAYOUT_KEY, true) }
+        if (changed) {
+            _pages.value = patched
+            persistPages()
+            _activePage.value = patched.firstOrNull { it.id == _activePageId.value }
+                ?: patched.first()
+        }
+    }
+
+    /** 判断某页是不是旧版电视模板：逐项比对格子坐标，浮点留一点容差。 */
+    private fun looksLikeLegacyTv(items: List<PageItem>): Boolean {
+        if (items.size != 14) return false
+        fun near(a: Float, b: Float) = abs(a - b) < 0.002f
+        fun keyAt(action: ButtonAction, col: Int, row: Int) = items.any {
+            it.kind == ItemKind.KEY && it.action == action &&
+                near(it.cx, PageGrid.cx(col)) && near(it.cy, PageGrid.cy(row))
+        }
+        val oldKeys = listOf(
+            Triple(ButtonAction.ANDROID_BACK, 0, 0),
+            Triple(ButtonAction.ANDROID_HOME, 1, 0),
+            Triple(ButtonAction.ANDROID_TASKS, 2, 0),
+            Triple(ButtonAction.MUTE, 3, 0),
+            Triple(ButtonAction.PLAY_PAUSE, 4, 0),
+            Triple(ButtonAction.PREV_TRACK, 4, 1),
+            Triple(ButtonAction.NEXT_TRACK, 4, 2),
+            Triple(ButtonAction.BACK, 4, 3),
+            Triple(ButtonAction.START, 1, 8),
+            Triple(ButtonAction.SHORTCUTS, 2, 8),
+            Triple(ButtonAction.KEYBOARD, 3, 8)
+        )
+        if (!oldKeys.all { (a, c, r) -> keyAt(a, c, r) }) return false
+        val volume = items.singleOrNull { it.kind == ItemKind.VOLUME } ?: return false
+        val dpad = items.singleOrNull { it.kind == ItemKind.DPAD } ?: return false
+        val pad = items.singleOrNull { it.kind == ItemKind.TOUCHPAD } ?: return false
+        return near(volume.cx, PageGrid.cx(0)) && near(volume.cy, PageGrid.cy(1, 3)) &&
+            near(dpad.cx, PageGrid.cx(1, 3)) && near(dpad.cy, PageGrid.cy(1, 3)) &&
+            near(pad.cy, PageGrid.cy(4, 4))
+    }
+
+    private fun addBuiltInKey(
+        items: List<PageItem>, action: ButtonAction, col: Int, row: Int
+    ): List<PageItem> {
+        val id = "mkey_" + action.id
+        if (items.any { it.id == id }) return items
+        val cx = PageGrid.cx(col)
+        val cy = PageGrid.cy(row)
+        if (PageLayout.isOccupied(items, null, cx, cy, PageGrid.CELL_W, PageGrid.CELL_H)) return items
+        return items + PageItem(
+            id = id,
+            kind = ItemKind.KEY,
+            action = action,
+            cx = cx,
+            cy = cy,
+            w = PageGrid.CELL_W,
+            h = PageGrid.CELL_H
+        )
+    }
+
+    private fun moveBuiltInKey(
+        items: List<PageItem>, action: ButtonAction, col: Int, row: Int
+    ): List<PageItem> {
+        val item = items.firstOrNull { it.kind == ItemKind.KEY && it.action == action } ?: return items
+        val cx = PageGrid.cx(col)
+        val cy = PageGrid.cy(row)
+        if (kotlin.math.abs(item.cx - cx) < 1e-4f && kotlin.math.abs(item.cy - cy) < 1e-4f) return items
+        if (PageLayout.isOccupied(items, item.id, cx, cy, item.w, item.h)) return items
+        return items.map { if (it.id == item.id) it.moved(cx, cy) else it }
+    }
+
+    private fun updatePage(page: ControlPage) {
+        val list = _pages.value.map { if (it.id == page.id) page else it }
+        _pages.value = list
+        if (page.id == _activePageId.value) _activePage.value = page
+        persistPages()
+    }
+
+    private fun mutateActive(block: (ControlPage) -> ControlPage) {
+        updatePage(block(_activePage.value))
+    }
+
+    /** 切换当前页面。 */
+    fun setActivePage(id: String) {
+        if (_pages.value.none { it.id == id }) return
+        _activePageId.value = id
+        save { putString(ACTIVE_PAGE_KEY, id) }
+        _activePage.value = _pages.value.first { it.id == id }
+    }
+
+    /** 基于某页新建自定义页，返回新页 id。 */
+    /** 新建空白页并切过去：不复制当前布局，画布上没有任何元素。 */
+    fun addPage(name: String): String {
+        val id = "custom_" + System.currentTimeMillis()
+        val page = ControlPage.blank(id, name.ifBlank { "自定义" })
+        _pages.value = _pages.value + page
+        persistPages()
+        setActivePage(id)
+        return id
+    }
+
+    /** 删除自定义页（内置预设不可删）；删完回退第一页。 */
+    fun deletePage(id: String) {
+        val target = _pages.value.find { it.id == id } ?: return
+        if (target.preset != ControlPage.Preset.CUSTOM) return
+        if (_pages.value.size <= 1) return
+        val list = _pages.value.filterNot { it.id == id }
+        _pages.value = list
+        persistPages()
+        if (_activePageId.value == id) setActivePage(list.first().id)
+    }
+
+    /** 重命名页面。 */
+    fun renamePage(id: String, name: String) {
+        val target = _pages.value.find { it.id == id } ?: return
+        updatePage(target.renamed(name.ifBlank { target.name }))
+    }
+
+    /** 恢复某页到预设初始状态（自定义页恢复为空白画布）。 */
+    fun resetPage(id: String) {
+        val target = _pages.value.find { it.id == id } ?: return
+        val preset = ControlPage.builtInFor(target.preset)
+        val fresh = preset ?: ControlPage.blank(id, target.name)
+        updatePage(fresh.copy(id = id, name = target.name))
+    }
+
+    // ---------- 元素编辑 ----------
+
+    /** 移动某个元素到新的归一化中心点（坐标已在 UI 层做过边界收敛）。 */
+    fun moveItem(itemId: String, cx: Float, cy: Float) {
+        mutateActive { page ->
+            page.withItems(page.items.map { if (it.id == itemId) it.moved(cx, cy) else it })
+        }
+    }
+
+    /** 目标位置是否空着：不和自己、也不和其他元素重叠。 */
+    fun canPlace(itemId: String, cx: Float, cy: Float, w: Float, h: Float): Boolean =
+        !PageLayout.isOccupied(_activePage.value.items, itemId, cx, cy, w, h)
+
+    /**
+     * 与落点压住的元素互换位置：各自尺寸不变，按左上角对齐对方的格子。
+     * 两边都放得下才写回；返回 false 表示换不了，交给调用方弹回原位。
+     */
+    fun swapWithTarget(itemId: String, cx: Float, cy: Float): Boolean {
+        val page = _activePage.value
+        val a = page.items.firstOrNull { it.id == itemId } ?: return false
+        val b = PageLayout.swapTarget(page.items, itemId, cx, cy, a.w, a.h) ?: return false
+        if (!PageLayout.canSwap(page.items, a, b)) return false
+        val (ax, ay) = PageLayout.placeAtCorner(b, a.w, a.h)
+        val (bx, by) = PageLayout.placeAtCorner(a, b.w, b.h)
+        mutateActive { p ->
+            p.withItems(p.items.map {
+                when (it.id) {
+                    a.id -> it.moved(ax, ay)
+                    b.id -> it.moved(bx, by)
+                    else -> it
+                }
+            })
+        }
+        return true
+    }
+
+    /** 缩放结束：中心点与尺寸一起写回，避免拖动右下角时元素整体跑位。 */
+    fun setItemBox(itemId: String, cx: Float, cy: Float, w: Float, h: Float) {
+        mutateActive { page ->
+            val cur = page.items.firstOrNull { it.id == itemId } ?: return@mutateActive page
+            val left = (cx - w / 2f).coerceIn(0f, 1f)
+            val top = (cy - h / 2f).coerceIn(0f, 1f)
+            // 兜底：放大不得压住邻居，按最近的一条边截断（手势层已实时夹过，这里防脏数据）
+            val (maxW, maxH) = PageLayout.growLimit(page.items, itemId, left, top, w, h)
+            val fw = if (maxW >= PageGrid.CELL_W) w.coerceAtMost(maxW) else w
+            val fh = if (maxH >= PageGrid.CELL_H) h.coerceAtMost(maxH) else h
+            val updated = cur.copy(
+                cx = (left + fw / 2f).coerceIn(0f, 1f),
+                cy = (top + fh / 2f).coerceIn(0f, 1f),
+                w = fw.coerceIn(0.06f, 1f),
+                h = fh.coerceIn(0f, 1f)
+            )
+            page.withItems(page.items.map { if (it.id == itemId) updated else it })
+        }
+    }
+
+    /** 把某个按键换成别的功能。 */
+    fun setItemAction(itemId: String, actionId: String) {
         val action = ButtonAction.fromId(actionId) ?: return
-        val next = _buttonLayout.value.withAction(ref, action)
-        _buttonLayout.value = next
-        save { putString("buttonLayout", next.serialize()) }
+        mutateActive { page ->
+            page.withItems(page.items.map { if (it.id == itemId) it.withAction(action) else it })
+        }
     }
 
-    /** 编辑位置：交换两个格子的功能。 */
-    fun swapButtonActions(a: SlotRef, b: SlotRef) {
-        val next = _buttonLayout.value.swapped(a, b)
-        _buttonLayout.value = next
-        save { putString("buttonLayout", next.serialize()) }
+    /** 移除元素。 */
+    fun removeItem(itemId: String) {
+        mutateActive { page -> page.withItems(page.items.filterNot { it.id == itemId }) }
     }
 
-    /** 恢复默认按钮布局。 */
-    fun resetButtonLayout() {
-        _buttonLayout.value = ButtonLayout.DEFAULT
-        save { putString("buttonLayout", ButtonLayout.DEFAULT.serialize()) }
+    /** 添加一个功能按键：放进第一个空网格，默认 1×1 格；整页没空位时返回 false。 */
+    fun addAction(actionId: String): Boolean {
+        val action = ButtonAction.fromId(actionId) ?: return false
+        val page = _activePage.value
+        val spot = firstFreeCell(page) ?: return false
+        val (cx, cy) = spot
+        val item = PageItem(
+            id = "add_${System.currentTimeMillis()}_${page.items.size}",
+            kind = ItemKind.KEY,
+            action = action,
+            cx = cx, cy = cy,
+            w = PageGrid.CELL_W,
+            h = PageGrid.CELL_H
+        )
+        mutateActive { it.withItems(it.items + item) }
+        return true
+    }
+
+    /** 调整触控板内部的分隔位置：左侧触控板占总宽度的比例。 */
+    fun setItemSplit(itemId: String, split: Float) {
+        mutateActive { page ->
+            page.withItems(
+                page.items.map {
+                    if (it.id == itemId) it.copy(split = split.coerceIn(0.2f, 0.95f)) else it
+                }
+            )
+        }
+    }
+
+    /** 添加一个组件（方向盘 / 触控板 / 音量条）。同一页同类组件只保留一个。 */
+    fun addWidget(kind: ItemKind): Boolean {
+        if (kind == ItemKind.KEY) return false
+        // 滚动条已并入触控板，不再单独添加
+        if (kind == ItemKind.SCROLL) return false
+        val page = _activePage.value
+        if (page.items.any { it.kind == kind }) return false
+        val cols = kind.defaultCols
+        val rows = kind.defaultRows
+        val (col, row) = firstFreeBlock(page, cols, rows) ?: return false
+        val item = PageItem(
+            id = "widget_${kind.key}_${System.currentTimeMillis()}",
+            kind = kind,
+            action = null,
+            cx = PageGrid.cx(col, cols),
+            cy = PageGrid.cy(row, rows),
+            w = cols * PageGrid.CELL_W,
+            h = rows * PageGrid.CELL_H
+        )
+        mutateActive { it.withItems(it.items + item) }
+        return true
+    }
+
+    /** 第一个没有被任何元素覆盖的格子；整页占满时返回 null。 */
+    private fun firstFreeCell(page: ControlPage): Pair<Float, Float>? {
+        for (row in 0 until PageGrid.ROWS) {
+            for (col in 0 until PageGrid.COLS) {
+                val cx = PageGrid.cx(col)
+                val cy = PageGrid.cy(row)
+                if (!PageLayout.isOccupied(page.items, null, cx, cy, PageGrid.CELL_W, PageGrid.CELL_H)) {
+                    return cx to cy
+                }
+            }
+        }
+        return null
+    }
+
+    /** 第一块能放下 cols×rows 的空白区域；放不下时返回 null。 */
+    private fun firstFreeBlock(page: ControlPage, cols: Int, rows: Int): Pair<Int, Int>? {
+        val blockW = cols * PageGrid.CELL_W
+        val blockH = rows * PageGrid.CELL_H
+        for (row in 0..(PageGrid.ROWS - rows)) {
+            for (col in 0..(PageGrid.COLS - cols)) {
+                val cx = PageGrid.cx(col, cols)
+                val cy = PageGrid.cy(row, rows)
+                if (!PageLayout.isOccupied(page.items, null, cx, cy, blockW, blockH)) return col to row
+            }
+        }
+        return null
     }
 
     private fun save(block: SharedPreferences.Editor.() -> Unit) {
@@ -121,12 +495,19 @@ class SettingsStore(context: Context) {
     }
 
     fun setVibrateOnTap(v: Boolean) { _vibrateOnTap.value = v; save { putBoolean("vibrateOnTap", v) } }
-    fun setPointerSpeed(v: Float) { _pointerSpeed.value = v; save { putFloat("pointerSpeed", v) } }
+    fun setPointerSpeed(v: Float) {
+        val fixed = v.coerceIn(40f, 100f)
+        _pointerSpeed.value = fixed
+        save { putFloat("pointerSpeed", fixed) }
+    }
     fun setPointerInertia(v: Boolean) { _pointerInertia.value = v; save { putBoolean("pointerInertia", v) } }
-    fun setScrollSpeed(v: Float) { _scrollSpeed.value = v; save { putFloat("scrollSpeed", v) } }
+    fun setScrollSpeed(v: Float) {
+        val fixed = v.coerceIn(40f, 100f)
+        _scrollSpeed.value = fixed
+        save { putFloat("scrollSpeed", fixed) }
+    }
     fun setNaturalScroll(v: Boolean) { _naturalScroll.value = v; save { putBoolean("naturalScroll", v) } }
     fun setScrollStripWidth(v: Float) { _scrollStripWidth.value = v; save { putFloat("scrollStripWidth", v) } }
-    fun setTouchpadHeight(v: Float) { _touchpadHeight.value = v; save { putFloat("touchpadHeight", v) } }
     fun setScrollHaptic(v: Boolean) { _scrollHaptic.value = v; save { putBoolean("scrollHapticOn", v) } }
     fun setAirMouse(v: Boolean) { _airMouse.value = v; save { putBoolean("airMouse", v) } }
     fun setAirMouseSensitivity(v: Float) { _airMouseSensitivity.value = v; save { putFloat("airMouseSensPct", v) } }
@@ -136,30 +517,32 @@ class SettingsStore(context: Context) {
     fun setAllowRotation(v: Boolean) { _allowRotation.value = v; save { putBoolean("allowRotation", v) } }
     fun setStartFullscreen(v: Boolean) { _startFullscreen.value = v; save { putBoolean("startFullscreen", v) } }
     fun setReconnectOnStart(v: Boolean) { _reconnectOnStart.value = v; save { putBoolean("reconnectOnStart", v) } }
-    fun setAndroidDevice(v: Boolean) { _androidDevice.value = v; save { putBoolean("androidDevice", v) } }
 
     fun resetAll() {
         save {
-            putBoolean("vibrateOnTap", true); putFloat("pointerSpeed", 100f); putFloat("scrollSpeed", 80f)
+            putBoolean("vibrateOnTap", true); putFloat("pointerSpeed", 80f); putFloat("scrollSpeed", 80f)
             putBoolean("pointerInertia", true)
-            putBoolean("naturalScroll", false); putFloat("scrollStripWidth", 65f); putFloat("touchpadHeight", 75f); putBoolean("scrollHapticOn", true)
-            putBoolean("airMouse", false); putFloat("airMouseSensPct", 100f)
+            putBoolean("naturalScroll", false); putFloat("scrollStripWidth", 65f); putBoolean("scrollHapticOn", true)
+            putBoolean("airMouse", false); putFloat("airMouseSensPct", 80f)
             putBoolean("airMouseInvertX", false); putBoolean("airMouseInvertY", false)
             putBoolean("keyVibrate", true)
             putBoolean("allowRotation", true); putBoolean("startFullscreen", true)
             putBoolean("reconnectOnStart", true)
-            putBoolean("androidDevice", false)
-            putString("buttonLayout", ButtonLayout.DEFAULT.serialize())
+            remove(PAGES_KEY)
+            remove(ACTIVE_PAGE_KEY)
         }
-        _vibrateOnTap.value = true; _pointerSpeed.value = 100f; _scrollSpeed.value = 80f
+        _vibrateOnTap.value = true; _pointerSpeed.value = 80f; _scrollSpeed.value = 80f
         _pointerInertia.value = true
-        _naturalScroll.value = false; _scrollStripWidth.value = 65f; _touchpadHeight.value = 75f; _scrollHaptic.value = true
-        _airMouse.value = false; _airMouseSensitivity.value = 100f
+        _naturalScroll.value = false; _scrollStripWidth.value = 65f; _scrollHaptic.value = true
+        _airMouse.value = false; _airMouseSensitivity.value = 80f
         _airMouseInvertX.value = false; _airMouseInvertY.value = false
         _keyVibrate.value = true
         _allowRotation.value = true; _startFullscreen.value = true
         _reconnectOnStart.value = true
-        _androidDevice.value = false
-        _buttonLayout.value = ButtonLayout.DEFAULT
+        _pages.value = ControlPage.BUILT_IN
+        _activePageId.value = ControlPage.PC.id
+        _activePage.value = ControlPage.PC
+        persistPages()
+        save { putString(ACTIVE_PAGE_KEY, ControlPage.PC.id) }
     }
 }

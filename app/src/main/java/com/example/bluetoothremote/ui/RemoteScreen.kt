@@ -17,10 +17,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
@@ -31,26 +29,36 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.bluetoothremote.ButtonAction
-import com.example.bluetoothremote.ButtonZone
+import com.example.bluetoothremote.ControlPage
 import com.example.bluetoothremote.HidConstants
 import com.example.bluetoothremote.HidRemoteManager
 import com.example.bluetoothremote.HidReportBuilder
+import com.example.bluetoothremote.ItemKind
+import com.example.bluetoothremote.PageGrid
+import com.example.bluetoothremote.PageItem
+import com.example.bluetoothremote.PageLayout
 import com.example.bluetoothremote.PressMode
 import com.example.bluetoothremote.SettingsStore
 import com.example.bluetoothremote.ui.theme.*
@@ -59,314 +67,1109 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.atan2
+import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * 遥控器主页：竖屏自上而下（快捷键 → 音量 → 方向盘 → 触控板 + 滚动条 → 底部工具），
- * 横屏改为三栏（方向盘 / 快捷键 / 触控板），保证矮屏也不会被裁切。
+ * 遥控器主页。
+ *
+ * 竖屏使用**自由画布**：每个元素（按键、方向盘、触控板、滚动条、音量条）都能拖到任意位置；
+ * 横屏改用紧凑三栏布局——把纵向空间让给触控板，避免自由坐标在宽屏上互相压叠。
  */
 @Composable
 fun RemoteScreen(
     modifier: Modifier = Modifier,
     settings: SettingsStore,
-    onDevices: () -> Unit,
-    onSettings: () -> Unit,
     onKeyboard: () -> Unit,
     onShortcuts: () -> Unit,
     airActive: Boolean,
-    onAirActiveChange: (Boolean) -> Unit
+    onAirActiveChange: (Boolean) -> Unit,
+    edit: EditSession? = null
 ) {
     val context = LocalContext.current
     val vibrate by settings.vibrateOnTap.collectAsState()
+    val page by settings.activePage.collectAsState()
 
     fun tap() = vibrateFeedback(context, vibrate, 14)
 
-    BoxWithConstraints(modifier.background(BgBase)) {
+    val nav = NavActions(
+        onShortcuts = onShortcuts,
+        onKeyboard = onKeyboard
+    )
+
+    BoxWithConstraints(
+        modifier
+            .background(BgBase)
+            .fillMaxSize()
+    ) {
         val landscape = maxWidth > maxHeight * 1.12f
         if (landscape) {
-            LandscapeLayout(
+            LandscapeRemote(
+                page = page,
                 settings = settings,
+                nav = nav,
                 onTap = ::tap,
-                onKeyboard = onKeyboard,
-                onShortcuts = onShortcuts,
-                onDevices = onDevices,
-                onSettings = onSettings,
-                availableWidth = maxWidth,
-                availableHeight = maxHeight,
                 airActive = airActive,
-                onAirActiveChange = onAirActiveChange
+                onAirActiveChange = onAirActiveChange,
+                editing = edit != null
             )
         } else {
-            PortraitLayout(
+            PortraitCanvas(
+                page = page,
                 settings = settings,
+                nav = nav,
                 onTap = ::tap,
-                onKeyboard = onKeyboard,
-                onShortcuts = onShortcuts,
-                onDevices = onDevices,
-                onSettings = onSettings,
-                availableWidth = maxWidth,
-                availableHeight = maxHeight,
                 airActive = airActive,
-                onAirActiveChange = onAirActiveChange
+                onAirActiveChange = onAirActiveChange,
+                edit = edit
             )
         }
     }
 }
 
-// ==================== 竖屏 ====================
-
+/** 竖屏自由画布：所有元素按页面里保存的归一化坐标摆放。 */
 @Composable
-private fun PortraitLayout(
+private fun PortraitCanvas(
+    page: ControlPage,
     settings: SettingsStore,
+    nav: NavActions,
     onTap: () -> Unit,
-    onKeyboard: () -> Unit,
-    onShortcuts: () -> Unit,
-    onDevices: () -> Unit,
-    onSettings: () -> Unit,
-    availableWidth: Dp,
-    availableHeight: Dp,
     airActive: Boolean,
-    onAirActiveChange: (Boolean) -> Unit
+    onAirActiveChange: (Boolean) -> Unit,
+    edit: EditSession?
 ) {
-    val railWidth = 58.dp
-    val touchpadHeightPct by settings.touchpadHeight.collectAsState()
-    // 模块化按钮布局：从持久化配置读取各区域绑定的功能列表
-    val buttonLayout by settings.buttonLayout.collectAsState()
-    val nav = NavActions(onShortcuts, onKeyboard, onDevices, onSettings)
-    // 方向盘尽量大，但必须给两侧圆形按键留出空间（尺寸锁定，不受侧键调整影响）
-    val dpadSize = minOf(
-        (availableHeight * 0.30f).coerceIn(150.dp, 212.dp),
-        (availableWidth - railWidth * 2 - 48.dp).coerceAtLeast(132.dp)
-    )
-    // 上方快捷键行单个按钮宽度（KeyStrip：左右 padding 16*2 + 间距 8*4），
-    // 六个侧键按同样大小做正方形；上限保证三个能放进方向盘高度、不挤压触控板。
-    val shortcutKeyWidth = (availableWidth - 64.dp) / 5f
-    val sideKeySize = shortcutKeyWidth.coerceAtMost((dpadSize - 16.dp) / 3f)
-    // 触控板高度：100% 时占满上方按键区之外的全部剩余空间（默认行为）；
-    // 调低后触控板变矮、底边仍贴底部工具栏，顶边下移带动整组上半按键同步下移。
-    val touchHeightFrac = (touchpadHeightPct / 100f).coerceIn(0.35f, 1f)
-    Column(Modifier.fillMaxSize()) {
-        // 触控板压矮后空出的空间放到顶部：整组上半按键跟着触控板一起下移，
-        // 触控板底边仍贴紧底部工具栏，不会凭空多出中间断层。
-        // 注意：Modifier.weight() 要求权重严格 > 0；全高(100%)时 1f-1f=0f 会抛
-        // IllegalArgumentException 直接闪退。权重为 0 时不渲染此 Spacer，
-        // 此时触控板 Column 的 weight(1f) 自然占满剩余空间，布局效果完全等价。
-        if (touchHeightFrac < 1f) {
-            Spacer(Modifier.weight(1f - touchHeightFrac))
-        }
-        KeyStrip(actions = buttonLayout.actionsIn(ButtonZone.TOP), onTap = onTap, nav = nav)
-        Row(
-            Modifier.fillMaxWidth().height(dpadSize).padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            VolumeRail(
-                modifier = Modifier.width(sideKeySize).fillMaxHeight(),
-                keySize = sideKeySize,
-                actions = buttonLayout.actionsIn(ButtonZone.LEFT),
-                onTap = onTap,
-                nav = nav
+    // 「＋ 添加」已经挪到顶栏，和切换 / 编辑 / 设备 / 设置排在同一行，画布占满全部高度
+    BoxWithConstraints(Modifier.fillMaxSize()) {            // 正方形格子：边长取宽、高两个方向的较小值，5×9 网格整体居中。
+            // 这样背景方格与按键都是真正的正方形，不会被屏幕比例拉成长条。
+            val cellPx = minOf(
+                constraints.maxWidth / PageGrid.COLS.toFloat(),
+                constraints.maxHeight / PageGrid.ROWS.toFloat()
             )
-            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                DpadSection(size = dpadSize, onTap = onTap)
+            val gridW = cellPx * PageGrid.COLS
+            val gridH = cellPx * PageGrid.ROWS
+            val originX = (constraints.maxWidth - gridW) / 2f
+            val originY = (constraints.maxHeight - gridH) / 2f
+
+            val canvasW = gridW
+            val canvasH = gridH
+            val canvasWDp = with(LocalDensity.current) { gridW.toDp() }
+            val canvasHDp = with(LocalDensity.current) { gridH.toDp() }
+
+            if (edit != null) {
+                EditBackdrop(originX, originY, cellPx, Modifier.matchParentSize())
             }
-            NavRail(
-                modifier = Modifier.width(sideKeySize).fillMaxHeight(),
-                keySize = sideKeySize,
-                actions = buttonLayout.actionsIn(ButtonZone.RIGHT),
-                onTap = onTap,
-                nav = nav
+
+            // 空白页给一句引导，避免新建后面对整屏网格不知道下一步
+            if (page.items.isEmpty()) {
+                Column(
+                    Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        "空白页面",
+                        color = TextTertiary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (edit != null) "点顶栏「＋」添加按键或组件"
+                        else "点右上角铅笔进入编辑，再点「＋」添加",
+                        color = TextTertiary.copy(alpha = 0.75f),
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            page.items.forEach { item ->
+                key(item.id) {
+                    ItemHost(
+                        item = item,
+                        siblings = page.items,
+                        canvasW = canvasW,
+                        canvasH = canvasH,
+                        canvasWDp = canvasWDp,
+                        canvasHDp = canvasHDp,
+                        originX = originX,
+                        originY = originY,
+                        settings = settings,
+                        nav = nav,
+                        onTap = onTap,
+                        airActive = airActive,
+                        onAirActiveChange = onAirActiveChange,
+                        edit = edit
+                    )
+                }
+            }
+
+            // 落点提示：可互换时提示换位，被占用时提示放不下，避免用户误以为是拖不动
+            if (edit != null) {
+                DropHint(
+                    page = page,
+                    edit = edit,
+                    canvasW = canvasW,
+                    canvasH = canvasH,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp)
+                        .zIndex(220f)
+                )
+            }
+
+            // 单击元素后弹出的二级菜单：贴在元素旁边，像桌面图标的长按菜单
+            if (edit != null && edit.menuFor != null) {
+                val target = page.items.find { it.id == edit.menuFor }
+                if (target != null) {
+                    EditItemMenu(
+                        item = target,
+                        canvasW = canvasW,
+                        canvasH = canvasH,
+                        originX = originX,
+                        originY = originY,
+                        onReplace = { edit.onReplace(target) },
+                        onRemove = { edit.onRemove(target.id) },
+                        onDetail = { edit.onDetail(target) },
+                        onDismiss = edit.onMenuDismiss
+                    )
+                }
+            }
+        }
+}
+
+/**
+ * 拖动落点的提示：能互换时提示"松手换位"，被占用时提示放不下。
+ *
+ * 单独成一个 composable：拖动偏移在这里读取，只有它自己每帧重组，
+ * 不会连带整张画布一起重组。
+ */
+@Composable
+private fun DropHint(
+    page: ControlPage,
+    edit: EditSession,
+    canvasW: Float,
+    canvasH: Float,
+    modifier: Modifier = Modifier
+) {
+    val drag = edit.drag
+    val id = drag.itemId ?: return
+    if (canvasW <= 0f || canvasH <= 0f) return
+    val target = page.items.firstOrNull { it.id == id } ?: return
+    val left = snapToCellX(target.cx - target.w / 2f + drag.dx / canvasW)
+        .coerceIn(0f, 1f - target.w)
+    val top = snapToCellY(target.cy - target.h / 2f + drag.dy / canvasH)
+        .coerceIn(0f, 1f - target.h)
+    val cx = left + target.w / 2f
+    val cy = top + target.h / 2f
+    when (PageLayout.dropState(page.items, target.id, cx, cy, target.w, target.h)) {
+        PageLayout.DropState.BLOCKED -> DragHintBubble(modifier, "该位置已被占用", DangerRed)
+        PageLayout.DropState.SWAP -> {
+            val other = PageLayout.swapTarget(page.items, target.id, cx, cy, target.w, target.h)
+            val name = other?.action?.label
+            DragHintBubble(
+                modifier,
+                if (name.isNullOrBlank()) "松手互换位置" else "松手与「$name」互换位置",
+                OnlineGreen
             )
         }
-        Column(Modifier.fillMaxWidth().weight(touchHeightFrac).padding(horizontal = 16.dp)) {
-            Spacer(Modifier.height(10.dp))
-            TouchpadPanel(
-                modifier = Modifier.fillMaxWidth().fillMaxHeight(),
-                settings = settings,
-                onTap = onTap,
-                compact = false,
-                airActive = airActive,
-                onAirActiveChange = onAirActiveChange
-            )
-        }
-        BottomTools(
-            actions = buttonLayout.actionsIn(ButtonZone.BOTTOM),
-            onTap = onTap,
-            nav = nav
-        )
+        PageLayout.DropState.FREE -> Unit
     }
 }
 
-// ==================== 方向盘两侧功能键 ====================
+// ==================== 横屏紧凑布局 ====================
 
+/**
+ * 横屏三栏：左栏音量 + 方向盘，中栏按键网格，右栏触控板。
+ *
+ * 横屏的自由坐标会被压扁导致按钮互相压叠，所以这里只读取页面"有哪些组件、哪些按键"，
+ * 位置由横屏自己重排。竖屏才是自由拖动的主场。
+ */
 @Composable
-private fun VolumeRail(
-    modifier: Modifier = Modifier,
-    keySize: Dp,
-    actions: List<ButtonAction>,
-    onTap: () -> Unit,
-    nav: NavActions
-) {
-    ActionRail(modifier, keySize, actions, onTap, nav)
-}
-
-@Composable
-private fun NavRail(
-    modifier: Modifier = Modifier,
-    keySize: Dp,
-    actions: List<ButtonAction>,
-    onTap: () -> Unit,
-    nav: NavActions
-) {
-    ActionRail(modifier, keySize, actions, onTap, nav)
-}
-
-/** 左右两侧功能列：由 action 列表驱动，外观与原 SideKey 一致。 */
-@Composable
-private fun ActionRail(
-    modifier: Modifier = Modifier,
-    keySize: Dp,
-    actions: List<ButtonAction>,
-    onTap: () -> Unit,
-    nav: NavActions
-) {
-    Column(modifier, verticalArrangement = Arrangement.Center) {
-        actions.forEachIndexed { i, action ->
-            if (i > 0) Spacer(Modifier.height(6.dp))
-            SideKey(action, keySize, onTap, nav)
-        }
-    }
-}
-
-@Composable
-private fun SideKey(
-    action: ButtonAction,
-    keySize: Dp,
-    onTap: () -> Unit,
-    nav: NavActions
-) {
-    val icon = actionIcon(action.icon)
-    // 与上方快捷键行按钮同样大小的正方形，三枚在 rail 内垂直居中
-    Column(
-        Modifier
-            .size(keySize)
-            .clip(RoundedCornerShape(8.dp))
-            .background(BgSurface)
-            .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(8.dp))
-            .actionPress(action, onTap, nav),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        if (icon != null) {
-            Icon(icon, action.label, tint = Accent, modifier = Modifier.size(20.dp))
-        } else {
-            Text(actionGlyph(action), color = Accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Spacer(Modifier.height(3.dp))
-        Text(action.label, color = TextTertiary, fontSize = 9.sp, maxLines = 1)
-    }
-}
-
-// ==================== 横屏（三栏） ====================
-
-@Composable
-private fun LandscapeLayout(
+private fun LandscapeRemote(
+    page: ControlPage,
     settings: SettingsStore,
+    nav: NavActions,
     onTap: () -> Unit,
-    onKeyboard: () -> Unit,
-    onShortcuts: () -> Unit,
-    onDevices: () -> Unit,
-    onSettings: () -> Unit,
-    availableWidth: Dp,
-    availableHeight: Dp,
     airActive: Boolean,
-    onAirActiveChange: (Boolean) -> Unit
+    onAirActiveChange: (Boolean) -> Unit,
+    editing: Boolean
 ) {
-    // 方向盘同时受屏高与左栏宽度约束，吃掉纵向剩余空间
-    val dpadSize = minOf(
-        (availableHeight - 92.dp).coerceIn(112.dp, 230.dp),
-        (availableWidth * 0.26f).coerceIn(112.dp, 230.dp)
-    )
-    Row(
-        // 底部多留 12dp：触控板整体上抬，不再贴着屏幕下沿
-        Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    val keys = page.items.filter { it.kind == ItemKind.KEY }.mapNotNull { it.action }
+    val hasDpad = page.items.any { it.kind == ItemKind.DPAD }
+    val hasTouchpad = page.items.any { it.kind == ItemKind.TOUCHPAD }
+    val hasVolume = page.items.any { it.kind == ItemKind.VOLUME }
+    val hasScroll = page.items.any { it.kind == ItemKind.SCROLL }
+    val interactive = !editing
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 10.dp)
     ) {
-        Column(
-            Modifier.weight(1f).fillMaxHeight(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            // 横屏左栏：音量条在上、方向盘在下（两者位置互换）
-            VolumeBar(onTap = onTap)
-            Spacer(Modifier.height(10.dp))
-            DpadSection(size = dpadSize, onTap = onTap)
+        val dpadSize = minOf(
+            (maxHeight - 92.dp).coerceIn(96.dp, 240.dp),
+            (maxWidth * 0.24f).coerceIn(96.dp, 240.dp)
+        )
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (hasDpad || hasVolume) {
+                Column(
+                    Modifier.weight(1f).fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    if (hasVolume) VolumeBar(Modifier.fillMaxWidth(), onTap, interactive)
+                    if (hasVolume && hasDpad) Spacer(Modifier.height(8.dp))
+                    if (hasDpad) DpadSection(size = dpadSize, interactive = interactive, onTap = onTap)
+                }
+            }
+            if (keys.isNotEmpty()) {
+                LandscapeKeyGrid(
+                    keys = keys,
+                    interactive = interactive,
+                    nav = nav,
+                    onTap = onTap,
+                    modifier = Modifier.width(198.dp).fillMaxHeight()
+                )
+            }
+            if (hasTouchpad) {
+                // 横屏同样保留触控板右侧的滚动条，比例沿用竖屏里的分隔设置
+                val pad = page.items.first { it.kind == ItemKind.TOUCHPAD }
+                val padShare = pad.split.coerceIn(0.65f, 0.88f)
+                val scrollSpeed by settings.scrollSpeed.collectAsState()
+                val naturalScroll by settings.naturalScroll.collectAsState()
+                val scrollHaptic by settings.scrollHaptic.collectAsState()
+                Row(Modifier.weight(1.5f).fillMaxHeight()) {
+                    TouchpadPanel(
+                        modifier = Modifier.weight(padShare).fillMaxHeight(),
+                        settings = settings,
+                        onTap = onTap,
+                        airActive = airActive,
+                        onAirActiveChange = onAirActiveChange,
+                        interactive = interactive
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    ScrollStrip(
+                        modifier = Modifier.weight(1f - padShare).fillMaxHeight(),
+                        scrollSpeed = scrollSpeed,
+                        naturalScroll = naturalScroll,
+                        hapticEnabled = scrollHaptic,
+                        interactive = interactive
+                    )
+                }
+            } else if (hasScroll) {
+                val scrollSpeed by settings.scrollSpeed.collectAsState()
+                val naturalScroll by settings.naturalScroll.collectAsState()
+                val scrollHaptic by settings.scrollHaptic.collectAsState()
+                ScrollStrip(
+                    modifier = Modifier.width(64.dp).fillMaxHeight(),
+                    scrollSpeed = scrollSpeed,
+                    naturalScroll = naturalScroll,
+                    hapticEnabled = scrollHaptic,
+                    interactive = interactive
+                )
+            }
         }
-        // 中栏：快捷键两列（与右侧触控板互换位置，右手拇指可直接够到触控板）
-        SideRail(
-            onTap = onTap,
-            onKeyboard = onKeyboard,
-            onShortcuts = onShortcuts,
-            onDevices = onDevices,
-            onSettings = onSettings,
-            modifier = Modifier.width(140.dp).fillMaxHeight()
-        )
-        // 右栏：触控板，滚动条放到左侧，避免贴屏幕右边缘
-        TouchpadPanel(
-            modifier = Modifier.weight(1.5f).fillMaxHeight(),
-            settings = settings,
-            onTap = onTap,
-            compact = true,
-            stripLeading = true,
-            airActive = airActive,
-            onAirActiveChange = onAirActiveChange
-        )
+        if (editing) {
+            Text(
+                "横屏为紧凑布局 · 竖屏可自由拖动",
+                color = Accent, fontSize = 10.sp,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+    }
+}
+
+/** 横屏按键网格：4 列，行高均分，放得下就放大、放不下就自动换行。 */
+@Composable
+private fun LandscapeKeyGrid(
+    keys: List<ButtonAction>,
+    interactive: Boolean,
+    nav: NavActions,
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cols = 4
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        keys.chunked(cols).forEach { row ->
+            Row(
+                Modifier.fillMaxWidth().weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                row.forEach { action ->
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        KeyTile(
+                            action = action,
+                            width = 44.dp,
+                            interactive = interactive,
+                            nav = nav,
+                            onTap = onTap
+                        )
+                    }
+                }
+                val missing = cols - row.size
+                if (missing > 0) {
+                    Spacer(Modifier.weight(missing.toFloat()))
+                }
+            }
+        }
     }
 }
 
 /**
- * 横屏右侧功能栏：6 行 × 2 列，行高均分整栏高度，
- * 不再出现按钮挤在上半截、下半截大片空白的情况。
+ * 画布上的一个元素：绝对定位 + 编辑态拖动。
+ *
+ * 拖动用 graphicsLayer 平移，不触发重新测量；松手后由手势层把位移折算成新坐标写回数据层，
+ * 位置变更才会引起一次真正的布局更新。
  */
 @Composable
-private fun SideRail(
+private fun ItemHost(
+    item: PageItem,
+    siblings: List<PageItem>,
+    canvasW: Float,
+    canvasH: Float,
+    canvasWDp: Dp,
+    canvasHDp: Dp,
+    originX: Float,
+    originY: Float,
+    settings: SettingsStore,
+    nav: NavActions,
     onTap: () -> Unit,
-    onKeyboard: () -> Unit,
-    onShortcuts: () -> Unit,
-    onDevices: () -> Unit,
-    onSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    airActive: Boolean,
+    onAirActiveChange: (Boolean) -> Unit,
+    edit: EditSession?
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        RailRow {
-            RailKey("Esc", Modifier.weight(1f)) { onTap(); HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_ESC) }
-            RailKey("F11", Modifier.weight(1f)) { onTap(); HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_F11) }
+    val density = LocalDensity.current
+    val drag = edit?.drag
+    // 缩放时读取实时尺寸（松手才写回数据层），拖动时读取像素偏移
+    val resizing = drag?.resizeId == item.id
+    val itemW = if (resizing) drag!!.rw else item.w
+    val itemH = if (resizing) drag!!.rh else item.h
+    val itemCx = if (resizing) drag!!.rcx else item.cx
+    val itemCy = if (resizing) drag!!.rcy else item.cy
+
+    // 所有元素都按网格换算尺寸：宽 1 格 = 1/5 屏宽，高 1 格 = 1/9 屏高。
+    // 每个元素在自己的格子里收进一点，给相邻按键留出缝隙，避免贴成一整块。
+    val cellWDp = canvasWDp * itemW
+    val cellHDp = canvasHDp * itemH.coerceAtLeast(0.03f)
+    val gapDp = if (item.kind == ItemKind.KEY) 6.dp else 4.dp
+    val wDp = (cellWDp - gapDp).coerceAtLeast(4.dp)
+    val hDp = (cellHDp - gapDp).coerceAtLeast(4.dp)
+    val cellWPx = with(density) { cellWDp.toPx() }
+    val cellHPx = with(density) { cellHDp.toPx() }
+    val gapPx = with(density) { gapDp.toPx() }
+    val wPx = with(density) { wDp.toPx() }
+    val leftPx = originX + itemCx * canvasW - cellWPx / 2f + gapPx / 2f
+    val topPx = originY + itemCy * canvasH - cellHPx / 2f + gapPx / 2f
+
+    val dragging = drag?.itemId == item.id
+    val dx = if (dragging) drag!!.dx else 0f
+    val dy = if (dragging) drag!!.dy else 0f
+    // 吸附后的落点状态：空位 / 可与压住的元素互换 / 放不下，描边颜色跟着变
+    val dropState = if (dragging && canvasW > 0f && canvasH > 0f) {        val targetLeft = snapToCellX(item.cx - item.w / 2f + dx / canvasW)
+            .coerceIn(0f, 1f - item.w)
+        val targetTop = snapToCellY(item.cy - item.h / 2f + dy / canvasH)
+            .coerceIn(0f, 1f - item.h)
+        PageLayout.dropState(
+            siblings, item.id,
+            targetLeft + item.w / 2f, targetTop + item.h / 2f, item.w, item.h
+        )
+    } else PageLayout.DropState.FREE
+
+    // 别的元素正在拖、落点又能和我互换：自己亮一圈绿边，提前告诉用户"松手就换位"
+    val swapTargeted = if (drag?.itemId != null && drag.itemId != item.id &&
+        drag.resizeId == null && drag.splitId == null && canvasW > 0f && canvasH > 0f
+    ) {
+        val dragged = siblings.firstOrNull { it.id == drag.itemId }
+        if (dragged != null) {
+            val l = snapToCellX(dragged.cx - dragged.w / 2f + drag.dx / canvasW)
+                .coerceIn(0f, 1f - dragged.w)
+            val t = snapToCellY(dragged.cy - dragged.h / 2f + drag.dy / canvasH)
+                .coerceIn(0f, 1f - dragged.h)
+            val mx = l + dragged.w / 2f
+            val my = t + dragged.h / 2f
+            PageLayout.dropState(siblings, dragged.id, mx, my, dragged.w, dragged.h) ==
+                PageLayout.DropState.SWAP &&
+                PageLayout.swapTarget(siblings, dragged.id, mx, my, dragged.w, dragged.h)?.id == item.id
+        } else false
+    } else false
+    val corner = if (item.kind == ItemKind.KEY) 13.dp else 16.dp
+    val editing = edit != null
+
+    Box(
+        Modifier
+            .offset { IntOffset((leftPx + dx).roundToInt(), (topPx + dy).roundToInt()) }
+            .size(wDp, hDp)
+            .zIndex(if (dragging || resizing) 100f else 0f)
+            .graphicsLayer {
+                scaleX = if (dragging) 1.07f else 1f
+                scaleY = if (dragging) 1.07f else 1f
+                alpha = if (dragging) 0.97f else 1f
+            }
+            .canvasEdit(item, edit, canvasW, canvasH),
+        contentAlignment = Alignment.Center
+    ) {
+        when (item.kind) {
+            ItemKind.KEY -> item.action?.let { action ->
+                KeyTile(
+                    action = action,
+                    width = wDp,
+                    height = hDp,
+                    interactive = !editing,
+                    nav = nav,
+                    onTap = onTap
+                )
+            }
+
+            // 方向盘按较窄的一边绘制，始终居中，不会被网格格子拉成椭圆
+            ItemKind.DPAD -> DpadSection(
+                size = minOf(wDp, hDp),
+                interactive = !editing,
+                onTap = onTap
+            )
+
+            ItemKind.TOUCHPAD -> {
+                // 触控板 + 滚动条合并成一个组件：左侧触控板，右侧滚动条，
+                // 中间的分隔线只在编辑态出现，可以拖动改变两者占比。
+                val minPad = 2f * PageGrid.CELL_W / itemW
+                val maxPad = 1f - 0.5f * PageGrid.CELL_W / itemW
+                val rawSplit = if (drag?.splitId == item.id) drag!!.splitRatio else item.split
+                val splitFrac = rawSplit.coerceIn(minPad.coerceAtMost(maxPad), maxPad)
+
+                val scrollSpeed by settings.scrollSpeed.collectAsState()
+                val naturalScroll by settings.naturalScroll.collectAsState()
+                val scrollHaptic by settings.scrollHaptic.collectAsState()
+
+                Box(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxSize()) {
+                        TouchpadPanel(
+                            modifier = Modifier.weight(splitFrac).fillMaxHeight(),
+                            settings = settings,
+                            onTap = onTap,
+                            airActive = airActive,
+                            onAirActiveChange = onAirActiveChange,
+                            interactive = !editing
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        ScrollStrip(
+                            modifier = Modifier.weight(1f - splitFrac).fillMaxHeight(),
+                            scrollSpeed = scrollSpeed,
+                            naturalScroll = naturalScroll,
+                            hapticEnabled = scrollHaptic,
+                            interactive = !editing
+                        )
+                    }
+
+                    if (editing) {
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterStart)
+                                .offset {
+                                    val half = 10.dp.toPx()
+                                    IntOffset((wPx * splitFrac - half).roundToInt(), 0)
+                                }
+                                .width(20.dp)
+                                .fillMaxHeight()
+                                .splitHandle(edit!!, item, wPx, canvasW / PageGrid.COLS),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxHeight()
+                                    .width(2.dp)
+                                    .background(Accent.copy(alpha = 0.8f))
+                            )
+                            // 中间的拖动小握把
+                            Box(
+                                Modifier
+                                    .size(width = 6.dp, height = 34.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Accent)
+                            )
+                        }
+                    }
+                }
+            }
+
+            ItemKind.SCROLL -> {
+                val scrollSpeed by settings.scrollSpeed.collectAsState()
+                val naturalScroll by settings.naturalScroll.collectAsState()
+                val scrollHaptic by settings.scrollHaptic.collectAsState()
+                ScrollStrip(
+                    modifier = Modifier.fillMaxSize(),
+                    scrollSpeed = scrollSpeed,
+                    naturalScroll = naturalScroll,
+                    hapticEnabled = scrollHaptic,
+                    interactive = !editing
+                )
+            }
+
+            ItemKind.VOLUME -> VolumeBar(
+                modifier = Modifier.fillMaxSize(),
+                onTap = onTap,
+                interactive = !editing,
+                vertical = true
+            )
         }
-        RailRow {
-            RailKey("F5", Modifier.weight(1f)) { onTap(); HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_F5) }
-            RailKey("Tab", Modifier.weight(1f)) { onTap(); HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_TAB) }
+
+        // 编辑态描边画在最上层，不影响组件自身的圆角与内容
+        Box(Modifier.matchParentSize().editFrame(edit, corner))
+
+        if (dragging) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .border(
+                        2.dp,
+                        when (dropState) {
+                            PageLayout.DropState.BLOCKED -> DangerRed
+                            PageLayout.DropState.SWAP -> OnlineGreen
+                            PageLayout.DropState.FREE -> Accent
+                        },
+                        RoundedCornerShape(corner)
+                    )
+            )
         }
-        RailRow {
-            RailHoldKey("⌫", Modifier.weight(1f), HidReportBuilder.KEY_BACKSPACE, onTap)
-            RailHoldKey("Del", Modifier.weight(1f), HidReportBuilder.KEY_DELETE, onTap)
+
+        // 互换目标：绿色内描边，和拖动中的元素区分开
+        if (swapTargeted) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .border(2.dp, OnlineGreen, RoundedCornerShape(corner))
+            )
         }
-        RailRow {
-            RailTool("开始", Modifier.weight(1f), icon = AppIcons.Windows) { onTap(); HidRemoteManager.sendGuiKey() }
-            RailTool("快捷键", Modifier.weight(1f), textIcon = "F1") { onTap(); onShortcuts() }
-        }
-        RailRow {
-            RailTool("键盘", Modifier.weight(1f), icon = AppIcons.Keyboard) { onTap(); onKeyboard() }
-            RailTool("设备", Modifier.weight(1f), icon = AppIcons.Bluetooth) { onTap(); onDevices() }
-        }
-        RailRow {
-            RailTool("设置", Modifier.weight(1f), icon = Icons.Default.Settings) { onTap(); onSettings() }
-            RailTool("桌面", Modifier.weight(1f), icon = Icons.Default.Home) {
-                onTap(); HidRemoteManager.sendHome()
+
+        // 右下角缩放手柄：拖动改尺寸，松手吸附网格
+        if (editing) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 3.dp, y = 3.dp)
+                    .size(30.dp)
+                    .resizeHandle(edit!!, item, siblings, canvasW, canvasH),
+                contentAlignment = Alignment.Center
+            ) {
+                ResizeHandleDot()
             }
         }
     }
+}
+
+/**
+ * 缩放计算：固定左上角，向右下扩展。
+ * 按键 / 方向盘按格子等比（1×1、3×3、4×4…），其他组件宽高各自按格。
+ *
+ * [snap] = false：返回连续尺寸，拖动过程 1:1 跟手，不会一格格跳；
+ * [snap] = true：把格数取整，只在松手时调用，完成"自动吸附"。
+ */
+private class ResizeBox(val left: Float, val top: Float, val w: Float, val h: Float)
+
+/** 从当前左上角出发，还能向右 / 向下占多少格（至少 1 格）。 */
+private fun maxColsFrom(left: Float): Int =
+    (((1f - left) / PageGrid.CELL_W) + 0.02f).toInt().coerceIn(1, PageGrid.COLS)
+
+private fun maxRowsFrom(top: Float): Int =
+    (((1f - top) / PageGrid.CELL_H) + 0.02f).toInt().coerceIn(1, PageGrid.ROWS)
+
+private fun resizeBox(
+    item: PageItem,
+    siblings: List<PageItem>,
+    dxPx: Float,
+    dyPx: Float,
+    canvasW: Float,
+    canvasH: Float,
+    snap: Boolean
+): ResizeBox {
+    val left = item.cx - item.w / 2f
+    val top = item.cy - item.h / 2f
+    val maxCols = maxColsFrom(left)
+    val maxRows = maxRowsFrom(top)
+
+    // 各类组件的最小尺寸：方向盘 2×2，触控板整体至少 3×2（内部再保证触控板 2 格、滚动条半格），
+    // 音量条至少 1×3（竖条太短不好按）
+    val minCols = when (item.kind) {
+        ItemKind.DPAD -> 2
+        ItemKind.TOUCHPAD -> 3
+        else -> 1
+    }
+    val minRows = when (item.kind) {
+        ItemKind.DPAD -> 2
+        ItemKind.TOUCHPAD -> 2
+        ItemKind.VOLUME -> 3
+        else -> 1
+    }
+
+    // 1. 按手指位移算出理想格数（snap = false 时是连续值，1:1 跟手）
+    var cols: Float
+    var rows: Float
+    if (item.kind.uniform) {
+        // 等比：横纵位移里取变化更大的方向，最终宽高格数相同
+        val dCols = dxPx / (canvasW * PageGrid.CELL_W)
+        val dRows = dyPx / (canvasH * PageGrid.CELL_H)
+        val d = if (abs(dCols) >= abs(dRows)) dCols else dRows
+        val limit = minOf(maxCols, maxRows)
+        val lo = minOf(minCols, limit)
+        val raw = (item.w / PageGrid.CELL_W + d).coerceIn(lo.toFloat(), limit.toFloat())
+        cols = raw
+        rows = raw
+    } else {
+        val loCols = minOf(minCols, maxCols)
+        val loRows = minOf(minRows, maxRows)
+        cols = (item.w / PageGrid.CELL_W + dxPx / (canvasW * PageGrid.CELL_W))
+            .coerceIn(loCols.toFloat(), maxCols.toFloat())
+        rows = (item.h / PageGrid.CELL_H + dyPx / (canvasH * PageGrid.CELL_H))
+            .coerceIn(loRows.toFloat(), maxRows.toFloat())
+    }
+
+    // 2. 已有元素挡路就停在它的边上：宽度看右侧、高度看下方，贴边不算重叠
+    val (maxW, maxH) = PageLayout.growLimit(
+        siblings, item.id, left, top,
+        cols * PageGrid.CELL_W, rows * PageGrid.CELL_H
+    )
+    cols = cols.coerceAtMost(maxW / PageGrid.CELL_W)
+    rows = rows.coerceAtMost(maxH / PageGrid.CELL_H)
+
+    if (item.kind.uniform) {
+        val k = minOf(cols, rows)
+        cols = k
+        rows = k
+    }
+
+    // 3. 松手时取整吸附。向上取整可能越过邻居边界，此时退回整格下限
+    if (snap) {
+        fun fits(c: Int, r: Int): Boolean = !PageLayout.isOccupied(
+            siblings, item.id,
+            left + c * PageGrid.CELL_W / 2f, top + r * PageGrid.CELL_H / 2f,
+            c * PageGrid.CELL_W, r * PageGrid.CELL_H
+        )
+        var c = cols.roundToInt().coerceAtLeast(minCols)
+        var r = rows.roundToInt().coerceAtLeast(minRows)
+        if (item.kind.uniform) {
+            val k = minOf(c, r)
+            c = k
+            r = k
+        }
+        if (!fits(c, r)) {
+            c = floor(cols + 0.001f).toInt().coerceAtLeast(minCols)
+            r = floor(rows + 0.001f).toInt().coerceAtLeast(minRows)
+            if (item.kind.uniform) {
+                val k = minOf(c, r)
+                c = k
+                r = k
+            }
+        }
+        cols = c.toFloat()
+        rows = r.toFloat()
+    }
+
+    return ResizeBox(left, top, cols * PageGrid.CELL_W, rows * PageGrid.CELL_H)
+}
+
+/**
+ * 触控板内部分隔线：左右拖动改变「触控板 / 滚动条」的宽度占比。
+ *
+ * 与缩放手柄一样用根坐标累计位移；松手才写回数据层。
+ */
+@Composable
+private fun Modifier.splitHandle(
+    session: EditSession,
+    item: PageItem,
+    widthPx: Float,
+    cellPx: Float
+): Modifier {
+    if (widthPx <= 0f || cellPx <= 0f) return this
+    val context = LocalContext.current
+    val drag = session.drag
+    val latest by rememberUpdatedState(item)
+    val latestWidth by rememberUpdatedState(widthPx)
+    val latestCell by rememberUpdatedState(cellPx)
+    val coords = remember { CoordRef() }
+
+    return this
+        .onGloballyPositioned { coords.value = it }
+        .pointerInput(item.id) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                val cur = latest
+                val w = latestWidth
+                val cell = latestCell
+                if (w <= 0f || cell <= 0f) return@awaitEachGesture
+
+                // 触控板至少 2 格、滚动条至少半格
+                val lo = (2f * cell / w).coerceIn(0.05f, 0.92f)
+                val hi = (1f - 0.5f * cell / w).coerceIn(lo, 0.95f)
+                val startRatio = (if (drag.splitId == cur.id) drag.splitRatio else cur.split)
+                    .coerceIn(lo, hi)
+                drag.beginSplit(cur.id, startRatio)
+                editLiftHaptic(context)
+
+                val startX = coords.toRoot(down.position).x
+                var ratio = startRatio
+                var moved = 0f
+                try {
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        moved = coords.toRoot(ch.position).x - startX
+                        ratio = (startRatio + moved / w).coerceIn(lo, hi)
+                        drag.updateSplit(ratio)
+                        if (!ch.pressed) break
+                        ch.consume()
+                    }
+                    if (abs(moved) > 2f) {
+                        drag.updateSplit(ratio)
+                        session.onCommitSplit(cur, ratio)
+                        editDropHaptic(context)
+                    }
+                } finally {
+                    drag.endSplit()
+                }
+            }
+        }
+}
+
+/**
+ * 右下角缩放手柄的手势：按下即锁定缩放，避免和长按移动同时生效。
+ *
+ * 位移必须用**根坐标**累计：元素变大时手柄会跟着往右下走，如果直接用
+ * `change.position`（相对手柄自身），手柄的位移会抵消手指的位移，
+ * 表现为"刚拖大一格，马上又缩回去"。
+ */
+@Composable
+private fun Modifier.resizeHandle(
+    session: EditSession,
+    item: PageItem,
+    siblings: List<PageItem>,
+    canvasW: Float,
+    canvasH: Float
+): Modifier {
+    val context = LocalContext.current
+    val drag = session.drag
+    val latest by rememberUpdatedState(item)
+    // 页面上其他元素：缩放时用来"顶住"邻居，不让自己覆盖别人
+    val latestSiblings by rememberUpdatedState(siblings)
+    val coords = remember { CoordRef() }
+
+    return this
+        .onGloballyPositioned { coords.value = it }
+        .pointerInput(item.id) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            down.consume()
+            val cur = latest
+            drag.beginResize(cur.id, cur.w, cur.h, cur.cx, cur.cy)
+            editLiftHaptic(context)
+
+            // 位移统一换算到根坐标，并且每次都用"当前帧坐标 - 按下时坐标"的绝对值，
+            // 不再逐帧累加：手柄随元素放大而移动时，局部坐标会跟着变，
+            // 累加会把这段位移一起算进去，表现为拖过可用范围后尺寸反而回缩。
+            fun rootOf(pos: Offset): Offset = coords.toRoot(pos)
+            val startRoot = rootOf(down.position)
+
+            var totalX = 0f
+            var totalY = 0f
+
+            // 尺寸包络：手指继续外扩时不允许回缩，避免邻居限制切换造成闪缩
+            var heldW = cur.w
+            var heldH = cur.h
+            var lastX = 0f
+            var lastY = 0f
+
+            while (true) {
+                val ev = awaitPointerEvent()
+                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                val root = rootOf(ch.position)
+                totalX = root.x - startRoot.x
+                totalY = root.y - startRoot.y
+
+                if (canvasW > 0f && canvasH > 0f) {
+                    val box = resizeBox(cur, latestSiblings, totalX, totalY, canvasW, canvasH, snap = false)
+                    var w = if (totalX >= lastX - 0.5f) maxOf(box.w, heldW) else box.w
+                    var h = if (totalY >= lastY - 0.5f) maxOf(box.h, heldH) else box.h
+                    if (cur.kind.uniform) {
+                        val k = maxOf(w, h)
+                        w = k; h = k
+                    }
+                    heldW = w
+                    heldH = h
+                    lastX = totalX
+                    lastY = totalY
+                    drag.updateResize(w, h, box.left + w / 2f, box.top + h / 2f)
+                }
+                if (!ch.pressed) break
+                ch.consume()
+            }
+
+            val moved = abs(totalX) > 2f || abs(totalY) > 2f
+            if (moved && canvasW > 0f && canvasH > 0f) {
+                // 松手先取整吸附，再把预览切到同一尺寸，最后落库，避免闪回
+                val box = resizeBox(cur, latestSiblings, totalX, totalY, canvasW, canvasH, snap = true)
+                val cx = box.left + box.w / 2f
+                val cy = box.top + box.h / 2f
+                drag.updateResize(box.w, box.h, cx, cy)
+                session.onCommitResize(cur, cx, cy, box.w, box.h)
+                editDropHaptic(context)
+            }
+            drag.endResize()
+        }
+    }
+}
+
+/** 手柄视觉：半透明圆角方块 + 右下角标，不抢内容的视觉重心。 */
+@Composable
+private fun ResizeHandleDot() {
+    Canvas(Modifier.size(18.dp)) {
+        drawRoundRect(
+            color = Accent.copy(alpha = 0.20f),
+            size = size,
+            cornerRadius = CornerRadius(9.dp.toPx())
+        )
+        drawRoundRect(
+            color = Accent.copy(alpha = 0.85f),
+            size = size,
+            cornerRadius = CornerRadius(9.dp.toPx()),
+            style = Stroke(1.dp.toPx())
+        )
+        val stroke = 1.6.dp.toPx()
+        drawLine(
+            Accent,
+            Offset(size.width * 0.36f, size.height * 0.64f),
+            Offset(size.width * 0.64f, size.height * 0.64f),
+            stroke
+        )
+        drawLine(
+            Accent,
+            Offset(size.width * 0.64f, size.height * 0.36f),
+            Offset(size.width * 0.64f, size.height * 0.64f),
+            stroke
+        )
+    }
+}
+
+/** 一个功能按键。尺寸随容器缩放，图标与文字同步放大，大按钮不会显得空。 */
+@Composable
+private fun KeyTile(
+    action: ButtonAction,
+    width: Dp,
+    height: Dp = width,
+    interactive: Boolean,
+    nav: NavActions,
+    onTap: () -> Unit
+) {
+    val icon = actionIcon(action.icon)
+    // 按键可以拉成 2×1、3×2 等任意宽高，字号按较短边缩放，扁按钮不会撑破
+    val scale = (minOf(width, height).value / 60f).coerceIn(0.80f, 2.4f)
+    val pressMod = if (interactive) Modifier.actionPress(action, onTap, nav) else Modifier
+    val bg = BgSurface
+    val edge = Color.White.copy(alpha = 0.06f)
+
+    // 键面文字为主、图标为辅：F5 / Esc / Tab / 空格这类键名才是按钮主体，
+    // 图标（如全屏）只做提示，缩小放在文字上方。
+    // 注意用 icon 是否为 null 判断：部分功能声明了 icon key 但暂无对应图标（如退格、鼠标键），
+    // 这类必须回退成文字，否则会取到 null 图标。
+    val face = action.keyFace.ifBlank { if (icon == null) actionGlyph(action) else "" }
+    val wide = width > height * 1.35f
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(13.dp))
+            .background(bg)
+            .border(1.dp, edge, RoundedCornerShape(13.dp))
+            .then(pressMod)
+            .padding(horizontal = 2.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        // 键面只留键名 / 功能名：组合键、功能说明这类小字统一放进按键详情，
+        // 小格子里堆三行反而看不清。
+        if (wide) {
+            // 扁平按键（3×1、2×1…）：图标 + 键名横向排列，竖向堆叠会挤爆
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (icon != null) {
+                    Icon(
+                        icon, action.label,
+                        tint = Accent.copy(alpha = 0.80f),
+                        modifier = Modifier.size((12 * scale).dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    if (face.isNotBlank()) face else action.label,
+                    color = Accent,
+                    fontSize = (15 * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else if (face.isNotBlank()) {
+            if (icon != null) {
+                Icon(
+                    icon, action.label,
+                    tint = Accent.copy(alpha = 0.80f),
+                    modifier = Modifier.size((12 * scale).dp)
+                )
+                Spacer(Modifier.height(1.dp))
+            }
+            Text(
+                face,
+                color = Accent,
+                fontSize = (17 * scale).sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else if (icon != null) {
+            Icon(
+                icon, action.label,
+                tint = Accent,
+                modifier = Modifier.size(minOf((19 * scale).dp, width * 0.46f))
+            )
+            Text(
+                action.label,
+                color = Accent,
+                fontSize = (12 * scale).sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else {
+            // 兜底：既没有图标也没有键名时，至少把功能名显示出来
+            Text(
+                action.label,
+                color = Accent,
+                fontSize = (15 * scale).sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+// ==================== 功能分发 ====================
+
+/** 页面导航回调，供功能按钮分发使用。 */
+private class NavActions(
+    val onShortcuts: () -> Unit,
+    val onKeyboard: () -> Unit
+)
+
+/** 执行一个按钮功能。repeatOnly=true 时只重发 HID 动作，不再触发震动与页面动作。 */
+private fun performAction(
+    action: ButtonAction,
+    onTap: () -> Unit,
+    nav: NavActions,
+    repeatOnly: Boolean = false
+) {
+    if (!repeatOnly) onTap()
+    // 字母 / 数字 / F 键 / 符号键 / 组合键都把键码挂在动作上，一条逻辑覆盖全部
+    if (action.hidKey != 0) {
+        HidRemoteManager.sendKeyPress(action.mod, action.hidKey)
+        return
+    }
+    when (action) {
+        ButtonAction.ESC -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_ESC)
+        ButtonAction.ENTER -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_ENTER)
+        ButtonAction.SPACE -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_SPACE)
+        ButtonAction.TAB -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_TAB)
+        ButtonAction.PAGE_UP -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_PAGE_UP)
+        ButtonAction.PAGE_DOWN -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_PAGE_DOWN)
+        ButtonAction.BLACK_SCREEN -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_B)
+        ButtonAction.BACKSPACE -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_BACKSPACE)
+        ButtonAction.DEL -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_DELETE)
+        ButtonAction.PLAY_PAUSE -> HidRemoteManager.sendConsumer(HidConstants.CONSUMER_PLAY_PAUSE)
+        ButtonAction.PREV_TRACK -> HidRemoteManager.sendConsumer(HidConstants.CONSUMER_PREV_TRACK)
+        ButtonAction.NEXT_TRACK -> HidRemoteManager.sendConsumer(HidConstants.CONSUMER_NEXT_TRACK)
+        ButtonAction.STOP -> HidRemoteManager.sendConsumer(HidConstants.CONSUMER_STOP)
+        ButtonAction.VOL_UP -> HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP)
+        ButtonAction.MUTE -> HidRemoteManager.sendConsumer(HidConstants.CONSUMER_MUTE)
+        ButtonAction.VOL_DOWN -> HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN)
+        ButtonAction.SWITCH_WIN -> HidRemoteManager.sendKeyPress(HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_TAB)
+        ButtonAction.DESKTOP -> HidRemoteManager.sendHome()
+        ButtonAction.BACK -> HidRemoteManager.sendBack()
+        ButtonAction.FORWARD -> HidRemoteManager.sendKeyPress(HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_RIGHT_ARROW)
+        ButtonAction.START -> HidRemoteManager.sendGuiKey()
+        ButtonAction.ANDROID_BACK -> HidRemoteManager.sendAndroidBack()
+        ButtonAction.ANDROID_HOME -> HidRemoteManager.sendAndroidHome()
+        ButtonAction.ANDROID_TASKS -> HidRemoteManager.sendAndroidTasks()
+        ButtonAction.LEFT_CLICK -> HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_LEFT)
+        ButtonAction.MIDDLE_CLICK -> HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_MIDDLE)
+        ButtonAction.RIGHT_CLICK -> HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_RIGHT)
+        ButtonAction.SCROLL_UP -> HidRemoteManager.sendScroll2(1, 0)
+        ButtonAction.SCROLL_DOWN -> HidRemoteManager.sendScroll2(-1, 0)
+        ButtonAction.SHORTCUTS -> if (!repeatOnly) nav.onShortcuts()
+        ButtonAction.KEYBOARD -> if (!repeatOnly) nav.onKeyboard()
+        else -> Unit
+    }
+}
+
+/** 图标 key → Compose 图标；返回 null 表示该按钮以文字图形展示。 */
+internal fun actionIcon(key: String): ImageVector? = when (key) {
+    "vol_up" -> Icons.Default.Add
+    "mute" -> AppIcons.VolumeOff
+    "vol_down" -> AppIcons.Remove
+    "play_pause" -> AppIcons.PlayPause
+    "prev_track" -> AppIcons.FastRewind
+    "next_track" -> AppIcons.FastForward
+    "switch" -> AppIcons.SwitchWindow
+    "home" -> Icons.Default.Home
+    "back" -> AppIcons.ArrowBack
+    "android_back" -> AppIcons.ArrowBack
+    "android_home" -> Icons.Default.Home
+    "android_tasks" -> AppIcons.Dashboard
+    "windows" -> AppIcons.Windows
+    "keyboard" -> AppIcons.Keyboard
+    "shortcuts" -> AppIcons.Shortcuts
+    "bluetooth" -> AppIcons.Bluetooth
+    "settings" -> Icons.Default.Settings
+    "page_up" -> AppIcons.KeyboardArrowUp
+    "page_down" -> AppIcons.KeyboardArrowDown
+    "scroll_up" -> AppIcons.KeyboardArrowUp
+    "scroll_down" -> AppIcons.KeyboardArrowDown
+    "fullscreen" -> AppIcons.Fullscreen
+    "mouse" -> AppIcons.Mouse
+    else -> null
+}
+
+/** 无图标按钮的文字图形。 */
+internal fun actionGlyph(action: ButtonAction): String = when (action) {
+    ButtonAction.SCROLL_UP -> "▲"
+    ButtonAction.SCROLL_DOWN -> "▼"
+    ButtonAction.BLACK_SCREEN -> "B"
+    else -> action.label
+}
+
+/** 按 action 的按压模式套上对应手势：单击 / 长按连发 / 按住不放。 */
+@Composable
+private fun Modifier.actionPress(
+    action: ButtonAction,
+    onTap: () -> Unit,
+    nav: NavActions
+): Modifier = when (action.press) {
+    PressMode.CLICK -> this.clickable { performAction(action, onTap, nav) }
+    PressMode.REPEAT -> this.repeatPress(
+        onFirst = { performAction(action, onTap, nav) },
+        onRepeat = { performAction(action, onTap, nav, repeatOnly = true) }
+    )
+    PressMode.HOLD -> this.holdPress(
+        onDown = {
+            onTap()
+            val code = if (action == ButtonAction.DEL) HidReportBuilder.KEY_DELETE
+            else HidReportBuilder.KEY_BACKSPACE
+            HidRemoteManager.sendKeyDown(0, code)
+        },
+        onUp = { HidRemoteManager.sendKeyUp() }
+    )
 }
 
 /**
@@ -427,256 +1230,10 @@ private fun Modifier.holdPress(onDown: () -> Unit, onUp: () -> Unit): Modifier =
         }
     }
 
-// ==================== 模块化按钮：功能分发 ====================
-// 按钮的「外观/所在位置」由 slot 决定，「行为」由绑定的 ButtonAction 决定。
-// 编辑界面暂不提供，但分发、持久化、渲染接入已全部打通，后续加编辑 UI 即可生效。
-
-/** 四个页面导航回调，供导航类按钮分发使用。 */
-private data class NavActions(
-    val onShortcuts: () -> Unit,
-    val onKeyboard: () -> Unit,
-    val onDevices: () -> Unit,
-    val onSettings: () -> Unit
-)
-
-/** 执行一个按钮功能。repeatOnly=true 时只重发 HID 动作，不再触发震动与页面跳转。 */
-private fun performAction(
-    action: ButtonAction,
-    onTap: () -> Unit,
-    nav: NavActions,
-    repeatOnly: Boolean = false
-) {
-    if (!repeatOnly) onTap()
-    when (action) {
-        ButtonAction.ESC -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_ESC)
-        ButtonAction.F11 -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_F11)
-        ButtonAction.F5 -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_F5)
-        ButtonAction.TAB -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_TAB)
-        ButtonAction.BACKSPACE -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_BACKSPACE)
-        ButtonAction.VOL_UP -> HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP)
-        ButtonAction.MUTE -> HidRemoteManager.sendConsumer(HidConstants.CONSUMER_MUTE)
-        ButtonAction.VOL_DOWN -> HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN)
-        ButtonAction.SWITCH_WIN -> HidRemoteManager.sendKeyPress(HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_TAB)
-        ButtonAction.DESKTOP -> HidRemoteManager.sendHome()
-        ButtonAction.BACK -> HidRemoteManager.sendBack()
-        ButtonAction.START -> HidRemoteManager.sendGuiKey()
-        ButtonAction.SHORTCUTS -> if (!repeatOnly) nav.onShortcuts()
-        ButtonAction.KEYBOARD -> if (!repeatOnly) nav.onKeyboard()
-        ButtonAction.DEVICES -> if (!repeatOnly) nav.onDevices()
-        ButtonAction.SETTINGS -> if (!repeatOnly) nav.onSettings()
-    }
-}
-
-/** 图标 key → Compose 图标；返回 null 表示该按钮以文字形式展示。 */
-private fun actionIcon(key: String): ImageVector? = when (key) {
-    "vol_up" -> Icons.Default.Add
-    "mute" -> AppIcons.VolumeOff
-    "vol_down" -> AppIcons.Remove
-    "switch" -> AppIcons.SwitchWindow
-    "home" -> Icons.Default.Home
-    "back" -> AppIcons.ArrowBack
-    "windows" -> AppIcons.Windows
-    "keyboard" -> AppIcons.Keyboard
-    "bluetooth" -> AppIcons.Bluetooth
-    "settings" -> Icons.Default.Settings
-    else -> null
-}
-
-/** 无图标按钮的文字图形（顶部文字键 / 快捷键 F1 用）。 */
-private fun actionGlyph(action: ButtonAction): String = when (action.icon) {
-    "f1" -> "F1"
-    else -> action.label
-}
-
-/** 按 action 的按压模式套上对应手势：单击 / 长按连发 / 按住不放。 */
-@Composable
-private fun Modifier.actionPress(
-    action: ButtonAction,
-    onTap: () -> Unit,
-    nav: NavActions
-): Modifier = when (action.press) {
-    PressMode.CLICK -> this.clickable { performAction(action, onTap, nav) }
-    PressMode.REPEAT -> this.repeatPress(
-        onFirst = { performAction(action, onTap, nav) },
-        onRepeat = { performAction(action, onTap, nav, repeatOnly = true) }
-    )
-    PressMode.HOLD -> this.holdPress(
-        onDown = {
-            onTap()
-            // 当前 HOLD 类型仅退格；如后续扩展可在此按 action 分派 keyDown。
-            HidRemoteManager.sendKeyDown(0, HidReportBuilder.KEY_BACKSPACE)
-        },
-        onUp = { HidRemoteManager.sendKeyUp() }
-    )
-}
-
-/** 可长按连续触发的侧栏键（退格 / Delete）。 */
-@Composable
-private fun RailHoldKey(
-    label: String,
-    modifier: Modifier = Modifier,
-    code: Int,
-    onTap: () -> Unit
-) {
-    Box(
-        modifier
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(10.dp))
-            .background(BgSurface)
-            .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(10.dp))
-            .holdPress(
-                onDown = { onTap(); HidRemoteManager.sendKeyDown(0, code) },
-                onUp = { HidRemoteManager.sendKeyUp() }
-            ),
-        contentAlignment = Alignment.Center
-    ) { Text(label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
-}
-
-@Composable
-private fun ColumnScope.RailRow(content: @Composable RowScope.() -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().weight(1f),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        content = content
-    )
-}
-
-@Composable
-private fun RailKey(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(
-        modifier
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(10.dp))
-            .background(BgSurface)
-            .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) { Text(label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
-}
-
-@Composable
-private fun RailTool(
-    label: String,
-    modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
-    textIcon: String? = null,
-    onClick: () -> Unit
-) {
-    // 横屏格子偏扁，图标与文字横向排列；无图标时保持纯文字居中
-    Row(
-        modifier
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(10.dp))
-            .background(BgSurface2)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        if (icon != null) {
-            Icon(icon, null, tint = TextSecondary, modifier = Modifier.size(16.dp))
-        } else if (textIcon != null) {
-            Text(textIcon, color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Spacer(Modifier.width(4.dp))
-        Text(label, color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-    }
-}
-
-// ==================== 快捷键行 ====================
-
-@Composable
-private fun KeyStrip(actions: List<ButtonAction>, onTap: () -> Unit, nav: NavActions) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        actions.forEach { action ->
-            Column(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(BgSurface)
-                    .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
-                    .actionPress(action, onTap, nav)
-                    .padding(vertical = 9.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(actionGlyph(action), color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(2.dp))
-                Text(action.hint, color = TextTertiary, fontSize = 10.sp)
-            }
-        }
-    }
-}
-
-// ==================== 音量条 ====================
-
-@Composable
-private fun VolumeBar(onTap: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(BgSurface)
-            .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(16.dp))
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        VolBtn(
-            AppIcons.Remove, "音量−", repeatable = true,
-            onRepeat = { HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN) }
-        ) {
-            onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN)
-        }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(AppIcons.VolumeUp, null, tint = Accent, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("音量", color = TextSecondary, fontSize = 13.sp)
-            }
-        }
-        VolBtn(AppIcons.VolumeOff, "静音") {
-            onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_MUTE)
-        }
-        VolBtn(
-            Icons.Default.Add, "音量+", repeatable = true,
-            onRepeat = { HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP) }
-        ) {
-            onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP)
-        }
-    }
-}
-
-@Composable
-private fun VolBtn(
-    icon: ImageVector,
-    desc: String,
-    repeatable: Boolean = false,
-    onRepeat: () -> Unit = {},
-    onClick: () -> Unit
-) {
-    val actionModifier = if (repeatable) {
-        Modifier.repeatPress(onFirst = onClick, onRepeat = onRepeat)
-    } else {
-        Modifier.clickable(onClick = onClick)
-    }
-    Box(
-        Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(BgSurface2)
-            .then(actionModifier),
-        contentAlignment = Alignment.Center
-    ) { Icon(icon, desc, tint = TextPrimary, modifier = Modifier.size(22.dp)) }
-}
-
 // ==================== 方向盘（中心确认） ====================
 
 @Composable
-private fun DpadSection(size: Dp, onTap: () -> Unit) {
+private fun DpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
     val px = with(LocalDensity.current) { size.toPx() }
     // 当前按下方位：0 无 / 1 上 / 2 下 / 3 左 / 4 右 / 5 中心
     var pressed by remember { mutableIntStateOf(0) }
@@ -708,49 +1265,49 @@ private fun DpadSection(size: Dp, onTap: () -> Unit) {
         Canvas(
             Modifier
                 .fillMaxSize()
-                .pointerInput(px) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        down.consume()
-                        // 按住即 keyDown 并保持：主机按键盘重复率自动连发，
-                        // 播放器的"长按方向键倍速播放"必须依赖按键持续按下，
-                        // 逐次 down/up 只会被当成一次次快进。
-                        var held = 0
-                        fun hold(dir: Int) {
-                            if (dir == 5) {
-                                // 中心 OK 保持单击语义，避免长按连续触发确认
-                                if (held != 0) { HidRemoteManager.sendKeyUp(); held = 0 }
-                                pressed = 5
-                                onTap()
-                                HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_ENTER)
-                                return
+                .then(
+                    if (!interactive) Modifier else Modifier.pointerInput(px) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            down.consume()
+                            // 按住即 keyDown 并保持：主机按键盘重复率自动连发，
+                            // 播放器的"长按方向键倍速播放"必须依赖按键持续按下。
+                            var held = 0
+                            fun hold(dir: Int) {
+                                if (dir == 5) {
+                                    // 中心 OK 保持单击语义，避免长按连续触发确认
+                                    if (held != 0) { HidRemoteManager.sendKeyUp(); held = 0 }
+                                    pressed = 5
+                                    onTap()
+                                    HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_ENTER)
+                                    return
+                                }
+                                if (dir == held) return
+                                if (held != 0) HidRemoteManager.sendKeyUp()
+                                held = dir
+                                pressed = dir
+                                if (dir != 0) {
+                                    onTap()
+                                    HidRemoteManager.sendKeyDown(0, codeOf(dir))
+                                }
                             }
-                            if (dir == held) return
-                            if (held != 0) HidRemoteManager.sendKeyUp()
-                            held = dir
-                            pressed = dir
-                            if (dir != 0) {
-                                onTap()
-                                HidRemoteManager.sendKeyDown(0, codeOf(dir))
-                            }
-                        }
 
-                        hold(hitTest(down.position))
-                        try {
-                            while (true) {
-                                val ev = awaitPointerEvent()
-                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                ch.consume()
-                                if (!ch.pressed) break
-                                // 手指滑到别的象限时切换按键（先松开旧的再按新的）
-                                hold(hitTest(ch.position))
+                            hold(hitTest(down.position))
+                            try {
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    ch.consume()
+                                    if (!ch.pressed) break
+                                    hold(hitTest(ch.position))
+                                }
+                            } finally {
+                                if (held != 0) HidRemoteManager.sendKeyUp()
+                                pressed = 0
                             }
-                        } finally {
-                            if (held != 0) HidRemoteManager.sendKeyUp()
-                            pressed = 0
                         }
                     }
-                }
+                )
         ) {
             val radius = this.size.minDimension / 2f
             val c = center
@@ -763,7 +1320,6 @@ private fun DpadSection(size: Dp, onTap: () -> Unit) {
                 style = Stroke(1.dp.toPx())
             )
             // 四个方向键各占 90° 扇形，平分整个圆盘（中心圆留给 OK）
-            // 内缘 0.36r：正好让开中心 OK（半径 0.35r），扇形不被遮挡、面积最大
             val inner = radius * 0.36f
             val outer = radius * 0.965f
             val mids = listOf(1 to -90f, 2 to 90f, 3 to 180f, 4 to 0f)
@@ -800,10 +1356,12 @@ private fun DpadSection(size: Dp, onTap: () -> Unit) {
                 .size(size * 0.35f)
                 .clip(CircleShape)
                 .background(AccentGradient)
-                .clickable {
-                    onTap()
-                    HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_ENTER)
-                },
+                .then(
+                    if (!interactive) Modifier else Modifier.clickable {
+                        onTap()
+                        HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_ENTER)
+                    }
+                ),
             contentAlignment = Alignment.Center
         ) {
             Text("OK", color = Color(0xFF0B0E14), fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -811,106 +1369,90 @@ private fun DpadSection(size: Dp, onTap: () -> Unit) {
     }
 }
 
-// ==================== 触控板 + 右侧滚动条 ====================
+// ==================== 触控板 + 滚动条 ====================
 
 @Composable
 private fun TouchpadPanel(
     modifier: Modifier = Modifier,
     settings: SettingsStore,
     onTap: () -> Unit,
-    compact: Boolean,
-    stripLeading: Boolean = false,
     airActive: Boolean,
-    onAirActiveChange: (Boolean) -> Unit
+    onAirActiveChange: (Boolean) -> Unit,
+    interactive: Boolean
 ) {
     val pointerSpeed by settings.pointerSpeed.collectAsState()
     val pointerInertia by settings.pointerInertia.collectAsState()
-    val scrollSpeed by settings.scrollSpeed.collectAsState()
-    val naturalScroll by settings.naturalScroll.collectAsState()
-    val stripWidth by settings.scrollStripWidth.collectAsState()
-    val scrollHaptic by settings.scrollHaptic.collectAsState()
     val airMouse by settings.airMouse.collectAsState()
     val airSens by settings.airMouseSensitivity.collectAsState()
     val invX by settings.airMouseInvertX.collectAsState()
     val invY by settings.airMouseInvertY.collectAsState()
 
     AirMouseEffect(
-        active = airMouse && airActive,
+        active = airActive,
         sensitivity = airSens,
         invertX = invX,
         invertY = invY
     )
 
-    // 横屏（compact）或设置里关闭飞鼠时，重置激活态，避免状态残留
-    LaunchedEffect(compact, airMouse) {
-        if ((compact || !airMouse) && airActive) onAirActiveChange(false)
-    }
-
-    Column(modifier) {
-        // 飞鼠开关入口：仅当设置里启用飞鼠且非横屏时显示，靠右对齐；关闭时整行不渲染，不留空白
-        if (!compact && airMouse) {
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End
-            ) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (airActive) Accent.copy(alpha = 0.18f) else BgSurface)
-                        .clickable { onAirActiveChange(!airActive) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        AppIcons.Mouse, null,
-                        tint = if (airActive) Accent else TextTertiary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (airActive) "飞鼠 开" else "飞鼠 关",
-                        color = if (airActive) Accent else TextTertiary,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-        }
-
-        val stripModifier = Modifier
-            .width(stripWidth.coerceIn(22f, 76f).dp)
-            .fillMaxHeight()
-        Row(
-            Modifier.fillMaxWidth().weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (stripLeading) {
-                ScrollStrip(
-                    modifier = stripModifier,
-                    scrollSpeed = scrollSpeed,
-                    naturalScroll = naturalScroll,
-                    hapticEnabled = scrollHaptic
-                )
-            }
-            TouchSurface(
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                pointerSpeed = pointerSpeed,
-                inertiaEnabled = pointerInertia,
-                airMouseActive = airMouse && airActive,
-                hint = if (airMouse && airActive) "转动手机 → 光标跟随移动"
-                else "滑动移动光标\n轻点左键 · 长按拖动 · 松手右键 · 双指中键",
-                onTap = onTap
+    // 触控板不再内嵌滚动条：滚动条是独立的 1×3 格组件，可单独摆放
+    Box(modifier) {
+        TouchSurface(
+            modifier = Modifier.fillMaxSize(),
+            pointerSpeed = pointerSpeed,
+            inertiaEnabled = pointerInertia,
+            airMouseActive = airActive,
+            interactive = interactive,
+            hint = if (airActive) "转动手机 → 光标跟随移动"
+            else if (interactive) "滑动移动光标\n轻点左键 · 长按拖动\n松手右键 · 双指中键"
+            else "轻点左键 · 长按拖动\n松手右键 · 双指中键",
+            onTap = onTap
+        )
+        if (!interactive) {
+            // 编辑态只压一层很淡的遮罩，名称收成左上角小标签，
+            // 不能盖在中间，否则会和触控板自己的手势提示叠字。
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black.copy(alpha = 0.10f))
             )
-            if (!stripLeading) {
-                ScrollStrip(
-                    modifier = stripModifier,
-                    scrollSpeed = scrollSpeed,
-                    naturalScroll = naturalScroll,
-                    hapticEnabled = scrollHaptic
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(BgSurface.copy(alpha = 0.92f))
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
+            ) {
+                Text("触控板", color = TextTertiary, fontSize = 9.sp)
+            }
+        }
+        // 飞鼠快捷开关：只有开启飞鼠设置时才出现
+        if (airMouse && interactive) {
+            Row(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (airActive) Accent.copy(alpha = 0.85f) else BgSurface.copy(alpha = 0.9f))
+                    .clickable { onAirActiveChange(!airActive) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    AppIcons.Mouse, null,
+                    tint = if (airActive) Color(0xFF0B0E14) else TextTertiary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                // 文案固定为「飞鼠」，开关只改配色，按钮尺寸不会跳
+                Text(
+                    "飞鼠",
+                    color = if (airActive) Color(0xFF0B0E14) else TextTertiary,
+                    fontSize = 10.sp
                 )
             }
         }
-        Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
     }
 }
 
@@ -920,6 +1462,7 @@ private fun TouchSurface(
     pointerSpeed: Float,
     inertiaEnabled: Boolean,
     airMouseActive: Boolean,
+    interactive: Boolean,
     hint: String,
     onTap: () -> Unit
 ) {
@@ -934,15 +1477,12 @@ private fun TouchSurface(
 
     /**
      * 惯性滑行：按松手瞬间的速度继续移动光标，每 16ms 衰减一次。
-     * releaseLeftAtEnd = true 时（拖动结束）滑行期间保持左键按下，等惯性走完再松开，
-     * 避免"手一松画面立刻钉死"的僵硬感。
+     * releaseLeftAtEnd = true 时（拖动结束）滑行期间保持左键按下，等惯性走完再松开。
      */
     fun startFling(vxIn: Float, vyIn: Float, releaseLeftAtEnd: Boolean) {
         var vx = vxIn.coerceIn(-46f, 46f)
         var vy = vyIn.coerceIn(-46f, 46f)
         flingJob?.cancel()
-        // 视觉停止点：低于 1.6px/帧（约 100px/s）时人眼已经看不出在动，
-        // 直接结束滑行并同步松开左键，避免"光标停住了手还按着"的拖尾。
         val stopSpeed = 1.6f
         if (abs(vx) < stopSpeed && abs(vy) < stopSpeed) {
             if (releaseLeftAtEnd) HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
@@ -967,9 +1507,9 @@ private fun TouchSurface(
                             HidReportBuilder.applySpeed(iy.toFloat(), pointerSpeed)
                         )
                     }
-                    vx *= 0.86f
-                    vy *= 0.86f
-                    // 弱轴直接归零，只让主方向滑完，减少慢速漂移造成的拖尾
+                    // 衰减系数越大滑得越远；0.83 比上一版 0.86 收得更快，滑行距离约短 18%
+                    vx *= 0.83f
+                    vy *= 0.83f
                     if (abs(vx) < 1f) vx = 0f
                     if (abs(vy) < 1f) vy = 0f
                 }
@@ -999,151 +1539,139 @@ private fun TouchSurface(
     val edgeColor = if (dragLocked) Accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.05f)
     Box(
         modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(Brush.verticalGradient(listOf(BgSurface, BgSurface2)))
-            .border(1.dp, edgeColor, RoundedCornerShape(18.dp))
-            .pointerInput(pointerSpeed, airMouseActive, inertiaEnabled) {
-                var carryX = 0f
-                var carryY = 0f
-                val moveSlop = 8.dp.toPx()
-                val dragSlop = 3.dp.toPx()
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    // 新手势立刻接管，终止上一段惯性滑行
-                    flingJob?.cancel()
-                    flingJob = null
-                    // 上一段拖动收尾还没松开左键：这里补上，避免一直按住
-                    if (flingPendingLeftRelease) {
-                        flingPendingLeftRelease = false
-                        HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
-                    }
-                    // 开始时是否已处于飞鼠拖动锁定
-                    val wasLocked = dragLocked
-                    // 双击窗口放宽到 420ms，第二次按下立刻进入拖动
-                    val doubleTap = !wasLocked && System.currentTimeMillis() - lastTapAt < 420L
-                    var totalMove = 0f
-                    var moved = false
-                    var maxPointers = 1
-                    var armed = false          // 长按已识别：松手=右键，一动=拖动
-                    var dragging = doubleTap
-                    // 甩动速度估计（折算成每帧 16ms 的位移）
-                    var velX = 0f
-                    var velY = 0f
-                    var lastT = System.currentTimeMillis()
-                    if (doubleTap) {
-                        lastTapAt = 0L
-                        HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
-                    }
+            .border(1.dp, edgeColor, RoundedCornerShape(16.dp))
+            .then(
+                if (!interactive) Modifier else Modifier.pointerInput(pointerSpeed, airMouseActive, inertiaEnabled) {
+                    var carryX = 0f
+                    var carryY = 0f
+                    val moveSlop = 8.dp.toPx()
+                    val dragSlop = 3.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        // 新手势立刻接管，终止上一段惯性滑行
+                        flingJob?.cancel()
+                        flingJob = null
+                        if (flingPendingLeftRelease) {
+                            flingPendingLeftRelease = false
+                            HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+                        }
+                        val wasLocked = dragLocked
+                        val doubleTap = !wasLocked && System.currentTimeMillis() - lastTapAt < 420L
+                        var totalMove = 0f
+                        var moved = false
+                        var maxPointers = 1
+                        var armed = false
+                        var dragging = doubleTap
+                        var velX = 0f
+                        var velY = 0f
+                        var lastT = System.currentTimeMillis()
+                        if (doubleTap) {
+                            lastTapAt = 0L
+                            HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
+                        }
 
-                    var longJob: Job? = null
-                    if (!doubleTap && !wasLocked) {
-                        longJob = gestureScope.launch {
-                            delay(if (airMouseActive) 360 else 520)
-                            if (!moved && maxPointers == 1) {
-                                if (airMouseActive) {
-                                    // 飞鼠模式：长按 = 按住左键并锁定，松手后保持，转手机继续拖
-                                    dragLocked = true
-                                    onTap()
-                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
-                                } else {
-                                    // 长按识别成功立即振动，此时还没发右键：不动松手才是右键
-                                    armed = true
-                                    onTap()
+                        var longJob: Job? = null
+                        if (!doubleTap && !wasLocked) {
+                            longJob = gestureScope.launch {
+                                delay(if (airMouseActive) 360 else 520)
+                                if (!moved && maxPointers == 1) {
+                                    if (airMouseActive) {
+                                        dragLocked = true
+                                        onTap()
+                                        HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
+                                    } else {
+                                        armed = true
+                                        onTap()
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        if (ev.changes.all { !it.pressed }) break
-                        maxPointers = maxOf(maxPointers, ev.changes.count { it.pressed })
-                        if (maxPointers > 1) {
-                            longJob?.cancel()
-                            armed = false
-                        }
-
-                        if (maxPointers == 1) {
-                            val c = ev.changes.firstOrNull { it.pressed } ?: break
-                            val dx = c.position.x - c.previousPosition.x
-                            val dy = c.position.y - c.previousPosition.y
-                            c.consume()
-                            totalMove += abs(dx) + abs(dy)
-                            if (totalMove > moveSlop) moved = true
-                            // 速度估计：瞬时位移折算到 16ms 一帧，再做轻量平滑
-                            val now = System.currentTimeMillis()
-                            val dtMs = (now - lastT).coerceIn(4L, 48L)
-                            lastT = now
-                            velX = velX * 0.55f + (dx / dtMs * 16f) * 0.45f
-                            velY = velY * 0.55f + (dy / dtMs * 16f) * 0.45f
-                            // 长按后只要移动 3dp 就按住左键拖动，不必先双击
-                            if (armed && !dragging && totalMove > dragSlop) {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            if (ev.changes.all { !it.pressed }) break
+                            maxPointers = maxOf(maxPointers, ev.changes.count { it.pressed })
+                            if (maxPointers > 1) {
+                                longJob?.cancel()
                                 armed = false
-                                dragging = true
-                                HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
                             }
-                            carryX += dx
-                            carryY += dy
-                            val mx = carryX.toInt()
-                            val my = carryY.toInt()
-                            carryX -= mx
-                            carryY -= my
-                            if (mx != 0 || my != 0) {
-                                HidRemoteManager.sendMouseMove(
-                                    HidReportBuilder.applySpeed(mx.toFloat(), pointerSpeed),
-                                    HidReportBuilder.applySpeed(my.toFloat(), pointerSpeed)
-                                )
-                            }
-                        } else {
-                            // 双指只吞事件（滚动统一走右侧滚动条），双指轻点 = 中键
-                            ev.changes.forEach { it.consume() }
-                        }
-                    }
 
-                    longJob?.cancel()
-                    when {
-                        // 锁定中轻点 = 结束拖动；有滑动则保持锁定，继续拖着走
-                        wasLocked -> {
-                            if (!moved) {
-                                dragLocked = false
-                                onTap()
-                                HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
-                            }
-                        }
-                        // 本次手势里刚锁定：松手继续保持按住
-                        dragLocked -> Unit
-                        dragging -> {
-                            // 拖动松手：左键不立刻放开，先按惯性滑完再松，画面不会瞬间停住
-                            lastTapAt = 0L
-                            if (inertiaEnabled) {
-                                startFling(velX, velY, releaseLeftAtEnd = true)
+                            if (maxPointers == 1) {
+                                val c = ev.changes.firstOrNull { it.pressed } ?: break
+                                val dx = c.position.x - c.previousPosition.x
+                                val dy = c.position.y - c.previousPosition.y
+                                c.consume()
+                                totalMove += abs(dx) + abs(dy)
+                                if (totalMove > moveSlop) moved = true
+                                val now = System.currentTimeMillis()
+                                val dtMs = (now - lastT).coerceIn(4L, 48L)
+                                lastT = now
+                                velX = velX * 0.55f + (dx / dtMs * 16f) * 0.45f
+                                velY = velY * 0.55f + (dy / dtMs * 16f) * 0.45f
+                                if (armed && !dragging && totalMove > dragSlop) {
+                                    armed = false
+                                    dragging = true
+                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
+                                }
+                                carryX += dx
+                                carryY += dy
+                                val mx = carryX.toInt()
+                                val my = carryY.toInt()
+                                carryX -= mx
+                                carryY -= my
+                                if (mx != 0 || my != 0) {
+                                    HidRemoteManager.sendMouseMove(
+                                        HidReportBuilder.applySpeed(mx.toFloat(), pointerSpeed),
+                                        HidReportBuilder.applySpeed(my.toFloat(), pointerSpeed)
+                                    )
+                                }
                             } else {
-                                HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+                                ev.changes.forEach { it.consume() }
                             }
                         }
-                        armed -> {
-                            onTap()
-                            HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_RIGHT)
-                        }
-                        maxPointers >= 2 && !moved -> {
-                            HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_MIDDLE)
-                        }
-                        !moved -> {
-                            // 轻点 = 左键单击，触控板不振动（避免频繁点击时的手感干扰）
-                            HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_LEFT)
-                            lastTapAt = System.currentTimeMillis()
-                        }
-                    }
 
-                    // 普通滑动松手后按甩动速度继续滑行（不涉及左键）
-                    if (inertiaEnabled && moved && maxPointers == 1 &&
-                        !wasLocked && !dragLocked && !dragging
-                    ) {
-                        startFling(velX, velY, releaseLeftAtEnd = false)
+                        longJob?.cancel()
+                        when {
+                            wasLocked -> {
+                                if (!moved) {
+                                    dragLocked = false
+                                    onTap()
+                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+                                }
+                            }
+                            dragLocked -> Unit
+                            dragging -> {
+                                lastTapAt = 0L
+                                if (inertiaEnabled) {
+                                    startFling(velX, velY, releaseLeftAtEnd = true)
+                                } else {
+                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+                                }
+                            }
+                            armed -> {
+                                onTap()
+                                HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_RIGHT)
+                            }
+                            maxPointers >= 2 && !moved -> {
+                                HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_MIDDLE)
+                            }
+                            !moved -> {
+                                HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_LEFT)
+                                lastTapAt = System.currentTimeMillis()
+                            }
+                        }
+
+                        if (inertiaEnabled && moved && maxPointers == 1 &&
+                            !wasLocked && !dragLocked && !dragging
+                        ) {
+                            startFling(velX, velY, releaseLeftAtEnd = false)
+                        }
                     }
                 }
-            },
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -1153,12 +1681,12 @@ private fun TouchSurface(
                 else -> hint
             },
             color = if (dragLocked) Accent else TextTertiary, fontSize = 11.sp, lineHeight = 17.sp,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 6.dp)
         )
     }
 }
 
-/** 触控板右侧滚动条：中间上下滑动滚页面、左右滑动横向平移；上下三角支持长按连续滚动。 */
 /**
  * 滚动条"表冠"振动：极短的低幅脉冲，速度越快幅度略高，
  * 慢速时更轻、快速滑动时段落感更实，模拟机械表冠的逐格回馈。
@@ -1172,7 +1700,6 @@ private fun scrollTick(context: Context, enabled: Boolean, speedPx: Float) {
         context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
     if (vib == null || !vib.hasVibrator()) return
-    // 固定轻幅度：单帧位移 0..40px 映射 0..1，快滑时略增（0.30 → 0.52），慢滑保持"点到为止"
     val boost = (speedPx / 40f).coerceIn(0f, 1f)
     val amp = ((0.30f + 0.22f * boost) * 255f).toInt().coerceIn(1, 255)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1187,22 +1714,20 @@ private fun scrollTick(context: Context, enabled: Boolean, speedPx: Float) {
     }
 }
 
+/** 滚动条：中间上下滑动滚页面、左右滑动横向平移；上下三角支持长按连续滚动。 */
 @Composable
 private fun ScrollStrip(
     modifier: Modifier,
     scrollSpeed: Float,
     naturalScroll: Boolean,
-    hapticEnabled: Boolean
+    hapticEnabled: Boolean,
+    interactive: Boolean
 ) {
     val context = LocalContext.current
-    // 用普通数组做节流时间戳，避免每次 tick 都触发重组
     val gate = remember { longArrayOf(0L) }
     val hapticOn by rememberUpdatedState(hapticEnabled)
     val scrollSign = if (naturalScroll) 1f else -1f
-    // 三角按钮单次滚动格数、拖动灵敏度共用同一个"滚动速度"设置
     val step = (scrollSpeed / 100f).roundToInt().coerceAtLeast(1)
-    // 拖动灵敏度：80% 时每 dp 位移约 0.24 格，按屏幕密度把 px 归一成 dp，
-    // 不同分辨率的手机手感一致（此前固定 0.45/px 且再乘一次速度，导致过快且调低无效）
     val density = LocalDensity.current.density.coerceAtLeast(1f)
     val dragScale = 0.30f * (scrollSpeed / 100f) / density
     Column(
@@ -1213,43 +1738,43 @@ private fun ScrollStrip(
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        RepeatScrollArrow("▲", 1, step, hapticEnabled, Modifier.fillMaxWidth())
+        RepeatScrollArrow("▲", 1, step, hapticEnabled, interactive, Modifier.fillMaxWidth())
         Box(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .pointerInput(scrollSpeed, naturalScroll) {
-                    var carryX = 0f
-                    var carryY = 0f
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        down.consume()
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            if (ev.changes.all { !it.pressed }) break
-                            val c = ev.changes.firstOrNull { it.pressed } ?: break
-                            val dx = c.position.x - c.previousPosition.x
-                            val dy = c.position.y - c.previousPosition.y
-                            c.consume()
-                            carryY += dy * dragScale * scrollSign
-                            carryX -= dx * dragScale * scrollSign
-                            val v = carryY.toInt()
-                            val h = carryX.toInt()
-                            carryY -= v
-                            carryX -= h
-                            if (v != 0 || h != 0) {
-                                // 灵敏度已在 dragScale 里乘过速度，这里不再二次缩放
-                                HidRemoteManager.sendScroll2(v, h)
-                                // 表冠段落感：每滚过一格一次轻脉冲，22ms 节流防止马达糊成一片
-                                val now = System.nanoTime() / 1_000_000L
-                                if (hapticOn && now - gate[0] >= 22L) {
-                                    gate[0] = now
-                                    scrollTick(context, true, abs(dy).coerceAtLeast(abs(dx)))
+                .then(
+                    if (!interactive) Modifier else Modifier.pointerInput(scrollSpeed, naturalScroll) {
+                        var carryX = 0f
+                        var carryY = 0f
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                if (ev.changes.all { !it.pressed }) break
+                                val c = ev.changes.firstOrNull { it.pressed } ?: break
+                                val dx = c.position.x - c.previousPosition.x
+                                val dy = c.position.y - c.previousPosition.y
+                                c.consume()
+                                carryY += dy * dragScale * scrollSign
+                                carryX -= dx * dragScale * scrollSign
+                                val v = carryY.toInt()
+                                val h = carryX.toInt()
+                                carryY -= v
+                                carryX -= h
+                                if (v != 0 || h != 0) {
+                                    HidRemoteManager.sendScroll2(v, h)
+                                    val now = System.nanoTime() / 1_000_000L
+                                    if (hapticOn && now - gate[0] >= 22L) {
+                                        gate[0] = now
+                                        scrollTick(context, true, abs(dy).coerceAtLeast(abs(dx)))
+                                    }
                                 }
                             }
                         }
                     }
-                },
+                ),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -1257,7 +1782,7 @@ private fun ScrollStrip(
                 lineHeight = 13.sp, textAlign = TextAlign.Center
             )
         }
-        RepeatScrollArrow("▼", -1, step, hapticEnabled, Modifier.fillMaxWidth())
+        RepeatScrollArrow("▼", -1, step, hapticEnabled, interactive, Modifier.fillMaxWidth())
     }
 }
 
@@ -1268,6 +1793,7 @@ private fun RepeatScrollArrow(
     direction: Int,
     step: Int,
     hapticEnabled: Boolean,
+    interactive: Boolean,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1288,14 +1814,16 @@ private fun RepeatScrollArrow(
             .height(30.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (pressed) Accent.copy(alpha = 0.20f) else Color.Transparent)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown().consume()
-                    pressed = true
-                    waitForUpOrCancellation()
-                    pressed = false
+            .then(
+                if (!interactive) Modifier else Modifier.pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown().consume()
+                        pressed = true
+                        waitForUpOrCancellation()
+                        pressed = false
+                    }
                 }
-            },
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -1306,7 +1834,98 @@ private fun RepeatScrollArrow(
     }
 }
 
-// ==================== 飞鼠：陀螺仪指向 ====================
+// ==================== 音量条 ====================
+
+@Composable
+private fun VolumeBar(
+    modifier: Modifier = Modifier,
+    onTap: () -> Unit,
+    interactive: Boolean,
+    vertical: Boolean = false
+) {
+    val container = modifier
+        .clip(RoundedCornerShape(16.dp))
+        .background(BgSurface)
+        .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(16.dp))
+        .padding(horizontal = 6.dp, vertical = 4.dp)
+
+    if (vertical) {
+        // 竖屏按 1 列 × 4 格摆放：音量加 / 静音 / 音量减 从上到下
+        Column(container, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            VolBtn(
+                Icons.Default.Add, "音量+", interactive, Modifier.weight(1f).fillMaxWidth(),
+                repeatable = true,
+                onRepeat = { HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP) }
+            ) {
+                onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP)
+            }
+            VolBtn(
+                AppIcons.VolumeOff, "静音", interactive, Modifier.weight(1f).fillMaxWidth()
+            ) {
+                onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_MUTE)
+            }
+            VolBtn(
+                AppIcons.Remove, "音量−", interactive, Modifier.weight(1f).fillMaxWidth(),
+                repeatable = true,
+                onRepeat = { HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN) }
+            ) {
+                onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN)
+            }
+        }
+        return
+    }
+
+    Row(container, verticalAlignment = Alignment.CenterVertically) {
+        VolBtn(
+            AppIcons.Remove, "音量−", interactive, repeatable = true,
+            onRepeat = { HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN) }
+        ) {
+            onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN)
+        }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(AppIcons.VolumeUp, null, tint = Accent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("音量", color = TextSecondary, fontSize = 12.sp)
+            }
+        }
+        VolBtn(AppIcons.VolumeOff, "静音", interactive) {
+            onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_MUTE)
+        }
+        VolBtn(
+            Icons.Default.Add, "音量+", interactive, repeatable = true,
+            onRepeat = { HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP) }
+        ) {
+            onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP)
+        }
+    }
+}
+
+@Composable
+private fun VolBtn(
+    icon: ImageVector,
+    desc: String,
+    interactive: Boolean,
+    modifier: Modifier = Modifier.size(40.dp),
+    repeatable: Boolean = false,
+    onRepeat: () -> Unit = {},
+    onClick: () -> Unit
+) {
+    val actionModifier = when {
+        !interactive -> Modifier
+        repeatable -> Modifier.repeatPress(onFirst = onClick, onRepeat = onRepeat)
+        else -> Modifier.clickable(onClick = onClick)
+    }
+    Box(
+        modifier
+            .clip(RoundedCornerShape(11.dp))
+            .background(BgSurface2)
+            .then(actionModifier),
+        contentAlignment = Alignment.Center
+    ) { Icon(icon, desc, tint = TextPrimary, modifier = Modifier.size(20.dp)) }
+}
+
+// ==================== 飞鼠：绝对姿态指向 ====================
 
 @Composable
 private fun AirMouseEffect(
@@ -1319,126 +1938,77 @@ private fun AirMouseEffect(
     DisposableEffect(active, sensitivity, invertX, invertY) {
         if (!active) return@DisposableEffect onDispose { }
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        val gyro = sm?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-        if (sm == null || gyro == null) return@DisposableEffect onDispose { }
+            ?: return@DisposableEffect onDispose { }
+        // 用绝对姿态而不是陀螺仪积分：手机头部指向哪，光标就往哪走。
+        // GAME_ROTATION_VECTOR 不含磁力计、抗室内干扰，优先；缺失时退回 ROTATION_VECTOR。
+        val rv = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+            ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            ?: return@DisposableEffect onDispose { }
 
-        var smoothPitch = 0f   // 重力对齐坐标系下的俯仰角速度
-        var smoothYaw = 0f     // 重力对齐坐标系下的水平角速度
+        val rot = FloatArray(9)
+        val pi = 3.1415927f
+        val twoPi = 6.2831855f
+
+        var baseAz = 0f
+        var baseEl = 0f
+        var hasBase = false
+        var startAt = 0L
+
+        var smoothTx = 0f
+        var smoothTy = 0f
+        var lastTx = 0f
+        var lastTy = 0f
         var carryX = 0f
         var carryY = 0f
-        var lastT = 0L
 
-        // 世界"上"在设备坐标中的单位向量：由重力传感器实时更新。
-        // 有了它，左右永远绕重力轴、上下永远绕水平横轴——竖持、平放、斜着拿灵敏度都一致。
-        var upX = 0f; var upY = 0f; var upZ = 1f
-        var hasGravity = false
-
-        // 重低通：0.72 的时间常数约 55ms，把陀螺仪的高频噪声压掉大半，光标更"定"
-        val alpha = 0.72f
-        // 100% 对应旧版 180 的 1.67 倍，整体更跟手；位移严格与转过的角度成正比
-        val gain = sensitivity / 100f * 3000f
-
-        // 运动门控（迟滞 + 保持）：一旦确认在动就 1:1 透传所有角速度，
-        // 只有真正静止 180ms 后才归零。逐帧死区会砍掉慢速移动的大半位移，这里不再使用。
-        val enter = 0.022f             // rad/s，越过即判定"开始移动"
-        val exit = 0.012f              // rad/s，低于此值持续 140ms 判定"已静止"
-        val quietMs = 140L
-        var yawMoving = false
-        var pitchMoving = false
-        var yawQuietAt = 0L
-        var pitchQuietAt = 0L
-        // 陀螺零偏：静止时缓慢吸收，避免 bias 悄悄抵消慢速移动、造成"慢移少走一截"
-        var biasYaw = 0f
-        var biasPitch = 0f
-
-        val gravityListener = object : SensorEventListener {
-            override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
-            override fun onSensorChanged(e: SensorEvent) {
-                val v = e.values
-                val n = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-                if (n < 1f) return
-                val nx = v[0] / n; val ny = v[1] / n; val nz = v[2] / n
-                if (!hasGravity) {
-                    upX = nx; upY = ny; upZ = nz; hasGravity = true
-                } else {
-                    // 权重 0.35 + 20ms 采样：时间常数约 40ms，倾斜手机时 up 立刻跟上，
-                    // 否则重力方向滞后会让倾斜动作"漏"进水平通道，表现为拿歪就飘。
-                    upX = upX * 0.65f + nx * 0.35f
-                    upY = upY * 0.65f + ny * 0.35f
-                    upZ = upZ * 0.65f + nz * 0.35f
-                    val m = sqrt(upX * upX + upY * upY + upZ * upZ).coerceAtLeast(0.001f)
-                    upX /= m; upY /= m; upZ /= m
-                }
-            }
-        }
+        // 灵敏度 80% 时，指向偏离中立位 20° 约对应 700px 位移
+        val pxPerRad = (sensitivity / 80f) * 2000f
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(e: SensorEvent) {
+                if (e.values.size < 3) return
+                SensorManager.getRotationMatrixFromVector(rot, e.values)
+                // 手机头部 = 设备 +y 轴，把它变换到世界坐标
+                val vx = rot[1]
+                val vy = rot[4]
+                val vz = rot[7]
+                val az = atan2(vx, vy)              // 水平方位：东为正
+                val el = asin(vz.coerceIn(-1f, 1f)) // 仰角：竖直向上为 +90°
+
                 val now = e.timestamp
-                val dt = if (lastT != 0L)
-                    ((now - lastT) / 1_000_000_000f).coerceIn(0.002f, 0.05f) else 0.016f
-                lastT = now
 
-                val gx = e.values[0]
-                val gy = e.values[1]
-                val gz = e.values[2]
-
-                // 左右：绕重力轴的角速度，与手机怎么拿无关
-                val rawYaw = gx * upX + gy * upY + gz * upZ
-                // 垂直于重力轴的分量 = 倾斜/俯仰动作的大小。倾斜占主导、水平分量只是"漏进来"的那点时，
-                // 说明用户只是在调整握姿，把水平分量压到 20%，避免拿歪就飘。
-                val mag2 = gx * gx + gy * gy + gz * gz
-                val tiltRate = sqrt((mag2 - rawYaw * rawYaw).coerceAtLeast(0f))
-                val yawRate =
-                    if (tiltRate > 0.30f && abs(rawYaw) < tiltRate * 0.35f) rawYaw * 0.2f
-                    else rawYaw
-                // 上下：水平面内垂直于机身朝向的轴；接近平放时该轴退化，退回设备 X 轴
-                var ax = -upY
-                var ay = upX
-                val an = sqrt(ax * ax + ay * ay)
-                val pitchRate: Float
-                if (an < 0.3f) {
-                    pitchRate = gx
-                } else {
-                    ax /= an; ay /= an
-                    pitchRate = gx * ax + gy * ay
+                // 开启后前 250ms 视为"摆姿势"：持续刷新基准，不输出位移
+                if (!hasBase || now - startAt < 250_000_000L) {
+                    if (!hasBase) startAt = now
+                    baseAz = az
+                    baseEl = el
+                    hasBase = true
+                    return
                 }
 
-                val cy = yawRate - biasYaw
-                val cp = pitchRate - biasPitch
-                smoothYaw = smoothYaw * alpha + cy * (1 - alpha)
-                smoothPitch = smoothPitch * alpha + cp * (1 - alpha)
+                var dAz = az - baseAz
+                if (dAz > pi) dAz -= twoPi
+                if (dAz < -pi) dAz += twoPi
+                val dEl = el - baseEl
 
-                val nowMs = now / 1_000_000L
-                if (abs(smoothYaw) > enter) {
-                    yawMoving = true; yawQuietAt = 0L
-                } else if (yawMoving && abs(smoothYaw) < exit) {
-                    if (yawQuietAt == 0L) yawQuietAt = nowMs
-                    else if (nowMs - yawQuietAt >= quietMs) { yawMoving = false; yawQuietAt = 0L }
-                }
-                if (abs(smoothPitch) > enter) {
-                    pitchMoving = true; pitchQuietAt = 0L
-                } else if (pitchMoving && abs(smoothPitch) < exit) {
-                    if (pitchQuietAt == 0L) pitchQuietAt = nowMs
-                    else if (nowMs - pitchQuietAt >= quietMs) { pitchMoving = false; pitchQuietAt = 0L }
-                }
+                // 位置映射：指向偏离中立位多少角度，光标就离开起点多少像素。
+                // 与转动快慢、保持时间无关；手停光标即停，指回原处光标回到原点。
+                var tx = dAz * pxPerRad
+                var ty = -dEl * pxPerRad
+                if (invertX) tx = -tx
+                if (invertY) ty = -ty
 
-                if (!yawMoving && !pitchMoving) {
-                    if (abs(cy) < 0.02f) biasYaw += cy * 0.03f
-                    if (abs(cp) < 0.02f) biasPitch += cp * 0.03f
-                }
+                // 低通只滤传感器噪声，权重偏向当前值以压低延迟
+                smoothTx = smoothTx * 0.35f + tx * 0.65f
+                smoothTy = smoothTy * 0.35f + ty * 0.65f
 
-                val yaw = if (yawMoving) smoothYaw else 0f
-                val pitch = if (pitchMoving) smoothPitch else 0f
-
-                // 左右与上下共用同一增益，八方向灵敏度严格一致
-                var dx = -yaw * gain * dt
-                var dy = -pitch * gain * dt
-                if (invertX) dx = -dx
-                if (invertY) dy = -dy
-
-                dx = dx.coerceIn(-55f, 55f)
-                dy = dy.coerceIn(-55f, 55f)
+                var dx = smoothTx - lastTx
+                var dy = smoothTy - lastTy
+                // 单帧限幅：姿态突变时也不让指针瞬移
+                dx = dx.coerceIn(-90f, 90f)
+                dy = dy.coerceIn(-90f, 90f)
+                lastTx += dx
+                lastTy += dy
 
                 carryX += dx
                 carryY += dy
@@ -1451,61 +2021,9 @@ private fun AirMouseEffect(
 
             override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
         }
-        sm.registerListener(listener, gyro, SensorManager.SENSOR_DELAY_GAME)
-        val gravitySensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
-            ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        if (gravitySensor != null) {
-            sm.registerListener(gravityListener, gravitySensor, SensorManager.SENSOR_DELAY_GAME)
-        }
+        sm.registerListener(listener, rv, SensorManager.SENSOR_DELAY_GAME)
         onDispose {
             sm.unregisterListener(listener)
-            sm.unregisterListener(gravityListener)
         }
-    }
-}
-
-// ==================== 底部工具栏 ====================
-
-@Composable
-private fun BottomTools(actions: List<ButtonAction>, onTap: () -> Unit, nav: NavActions) {
-    // 与上方快捷键行（KeyStrip）完全同款：一排等宽圆角卡片，由 action 列表驱动。
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        actions.forEach { action ->
-            ToolBtn(action, Modifier.weight(1f), onTap, nav)
-        }
-    }
-}
-
-@Composable
-private fun ToolBtn(
-    action: ButtonAction,
-    modifier: Modifier = Modifier,
-    onTap: () -> Unit,
-    nav: NavActions
-) {
-    val icon = actionIcon(action.icon)
-    Column(
-        modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(BgSurface)
-            .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
-            .actionPress(action, onTap, nav)
-            .padding(vertical = 9.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        if (icon != null) {
-            Icon(icon, action.label, tint = Accent, modifier = Modifier.size(20.dp))
-        } else {
-            Box(Modifier.height(20.dp), contentAlignment = Alignment.Center) {
-                Text(actionGlyph(action), color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-        Spacer(Modifier.height(3.dp))
-        Text(action.label, color = TextSecondary, fontSize = 10.sp, maxLines = 1)
     }
 }

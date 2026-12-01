@@ -40,7 +40,7 @@ fun DevicesScreen(
 
     val devices = remember(refreshTick) {
         // 固定按名称排序，避免每次进页顺序乱跳
-        HidRemoteManager.pairedDevices.sortedBy { (it.name ?: it.address).lowercase() }
+        HidRemoteManager.pairedDevices.sortedBy { it.safeName().lowercase() }
     }
     val connectedAddr = HidRemoteManager.connectedAddress
     val message by HidRemoteManager.lastMessage.collectAsState()
@@ -52,7 +52,7 @@ fun DevicesScreen(
             title = { Text("移除这个设备？", color = TextPrimary, fontSize = 17.sp) },
             text = {
                 Text(
-                    "「${device.name ?: device.address}」将从本 App 的设备列表移除。\n\n" +
+                    "「${device.safeName()}」将从本 App 的设备列表移除。\n\n" +
                         "手机系统里的蓝牙配对不受影响；如果以后还想遥控它，需要先在系统设置里取消配对，" +
                         "再从电脑端重新配对连接。",
                     color = TextSecondary, fontSize = 13.sp, lineHeight = 19.sp
@@ -182,7 +182,7 @@ fun DevicesScreen(
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        device.name ?: "未知设备",
+                        device.safeName(),
                         color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium
                     )
                     Spacer(Modifier.height(1.dp))
@@ -224,3 +224,11 @@ fun DevicesScreen(
         Spacer(Modifier.height(24.dp))
     }
 }
+
+/** 读取设备名需要 BLUETOOTH_CONNECT；权限被拒时退回地址，避免 SecurityException 崩溃。 */
+private fun BluetoothDevice.safeName(): String =
+    try {
+        name ?: address
+    } catch (_: SecurityException) {
+        address
+    }

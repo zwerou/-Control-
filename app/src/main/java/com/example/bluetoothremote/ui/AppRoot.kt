@@ -1,14 +1,20 @@
 package com.example.bluetoothremote.ui
 
 import android.content.res.Configuration
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -18,13 +24,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.bluetoothremote.ButtonAction
 import com.example.bluetoothremote.HidRemoteManager
 import com.example.bluetoothremote.SettingsStore
 import com.example.bluetoothremote.ui.theme.*
@@ -33,18 +43,56 @@ private enum class Page(val title: String) {
     Remote("遥控器"), Devices("设备"), Settings("设置")
 }
 
+/** 编辑态弹出的面板。 */
+private sealed interface PickerState {
+    /** itemId 为 null 表示「添加」；否则是替换该元素的功能 */
+    data class Action(val itemId: String?, val current: ButtonAction?) : PickerState
+    /** 点「详情说明」，查看这个按钮到底做什么 */
+    data class Detail(val itemId: String) : PickerState
+}
+
 /** 极简三页结构：遥控器 / 设备 / 设置。 */
 @Composable
 fun AppRoot(settings: SettingsStore) {
     var page by remember { mutableStateOf(Page.Remote) }
-    // 悬浮面板：0 无 / 1 键盘 / 2 快捷键。作为应用内覆盖层绘制，不依赖对话框窗口尺寸。
+    // 悬浮面板：0 无 / 1 键盘 / 2 快捷键 / 3 页面模板
     var overlay by remember { mutableIntStateOf(0) }
-    // 飞鼠开关提升到页面根：横竖屏切换会重建整棵布局树，留在触控板里会被重置为"关"
+    // 飞鼠开关提升到页面根：横竖屏切换会重建布局树，留在组件里会被重置
     var airActive by rememberSaveable { mutableStateOf(false) }
-    val hidState by HidRemoteManager.state.collectAsState()
+    // 布局编辑：关闭 / 编辑
+    var editMode by remember { mutableStateOf(EditMode.OFF) }
+    // 编辑态单击元素后打开的二级菜单
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var picker by remember { mutableStateOf<PickerState?>(null) }
+    val dragState = remember { DragState() }
+    val currentPage by settings.activePage.collectAsState()
 
-    // 系统返回键：先收起悬浮面板，再回到遥控器，最后才退出
+    val hidState by HidRemoteManager.state.collectAsState()
+    val context = LocalContext.current
+
+    fun exitEdit() {
+        editMode = EditMode.OFF
+        menuFor = null
+        picker = null
+        dragState.end()
+    }
+
+    // 离开遥控器页时结束编辑，避免顶栏入口消失后无法退出
+    LaunchedEffect(page) {
+        if (page != Page.Remote) exitEdit()
+    }
+
+    // 切换页面时收起二级菜单和面板，避免指向上一页的元素
+    LaunchedEffect(currentPage.id) {
+        menuFor = null
+        picker = null
+    }
+
+    // 系统返回键：面板 → 菜单 → 二级菜单 → 编辑 → 页面
     BackHandler(enabled = overlay != 0) { overlay = 0 }
+    BackHandler(enabled = picker != null) { picker = null }
+    BackHandler(enabled = menuFor != null) { menuFor = null }
+    BackHandler(enabled = editMode != EditMode.OFF) { exitEdit() }
     BackHandler(enabled = page != Page.Remote) { page = Page.Remote }
 
     // 退到后台 / 页面销毁时释放所有按住状态，避免电脑端鼠标键盘"卡住"
@@ -75,6 +123,46 @@ fun AppRoot(settings: SettingsStore) {
         ActivityResultContracts.StartActivityForResult()
     ) { }
 
+    val editSession = if (editMode != EditMode.OFF) {
+        EditSession(
+            mode = editMode,
+            drag = dragState,
+            menuFor = menuFor,
+            onMenu = { item -> menuFor = item.id },
+            onMenuDismiss = { menuFor = null },
+            onReplace = { item ->
+                menuFor = null
+                picker = PickerState.Action(item.id, item.action)
+            },
+            onRemove = { id ->
+                menuFor = null
+                editRemoveHaptic(context)
+                settings.removeItem(id)
+            },
+            onDetail = { item ->
+                menuFor = null
+                picker = PickerState.Detail(item.id)
+            },
+            onCommitMove = { item, cx, cy ->
+                // 空位直接落；压住别的元素时尝试互换，两边都放不下才弹回原位
+                when {
+                    settings.canPlace(item.id, cx, cy, item.w, item.h) -> {
+                        settings.moveItem(item.id, cx, cy)
+                        DropResult.PLACED
+                    }
+                    settings.swapWithTarget(item.id, cx, cy) -> DropResult.SWAPPED
+                    else -> DropResult.BLOCKED
+                }
+            },
+            onCommitResize = { item, cx, cy, w, h -> settings.setItemBox(item.id, cx, cy, w, h) },
+            onCommitSplit = { item, split -> settings.setItemSplit(item.id, split) },
+            onAdd = {
+                menuFor = null
+                picker = PickerState.Action(null, null)
+            }
+        )
+    } else null
+
     Box(Modifier.fillMaxSize().background(BgBase)) {
         Column(
             Modifier
@@ -83,11 +171,26 @@ fun AppRoot(settings: SettingsStore) {
         ) {
             AppHeader(
                 page = page,
+                pageName = currentPage.name,
                 connected = connected,
                 statusText = statusText,
                 needsRetry = needsRetry,
+                editMode = editMode,
                 onRetry = { HidRemoteManager.retryRegister() },
-                onBack = { page = Page.Remote }
+                onBack = { page = Page.Remote },
+                onSwitch = { overlay = 3 },
+                onEdit = {
+                    if (editMode == EditMode.OFF) editMode = EditMode.EDIT else exitEdit()
+                },
+                onDevices = { page = Page.Devices },
+                onSettings = { page = Page.Settings },
+                // 编辑态在顶栏多一个「＋ 添加」，和四个固定按钮排在同一行
+                onAdd = if (editMode != EditMode.OFF) {
+                    {
+                        menuFor = null
+                        picker = PickerState.Action(null, null)
+                    }
+                } else null
             )
 
             Box(Modifier.fillMaxSize().weight(1f)) {
@@ -95,12 +198,11 @@ fun AppRoot(settings: SettingsStore) {
                     Page.Remote -> RemoteScreen(
                         modifier = Modifier.fillMaxSize(),
                         settings = settings,
-                        onDevices = { page = Page.Devices },
-                        onSettings = { page = Page.Settings },
                         onKeyboard = { overlay = 1 },
                         onShortcuts = { overlay = 2 },
                         airActive = airActive,
-                        onAirActiveChange = { airActive = it }
+                        onAirActiveChange = { airActive = it },
+                        edit = editSession
                     )
                     Page.Devices -> DevicesScreen(
                         modifier = Modifier.fillMaxSize(),
@@ -117,24 +219,78 @@ fun AppRoot(settings: SettingsStore) {
         // 覆盖层放在安全区之外的最外层：遮罩能盖住状态栏，面板自身再按 safeDrawing 约束
         if (overlay == 1) FloatingKeyboardPanel(settings) { overlay = 0 }
         if (overlay == 2) FloatingShortcutPanel(settings) { overlay = 0 }
+        if (overlay == 3) PageMenuOverlay(settings) { overlay = 0 }
+
+        // 功能 / 组件 / 详情面板
+        when (val ps = picker) {
+            is PickerState.Action -> {
+                ActionPickerOverlay(
+                    title = if (ps.itemId == null) "添加元素" else "更换功能",
+                    current = ps.current,
+                    showWidgets = ps.itemId == null,
+                    onPickAction = { id ->
+                        val itemId = ps.itemId
+                        if (itemId != null) {
+                            settings.setItemAction(itemId, id)
+                        } else if (!settings.addAction(id)) {
+                            Toast.makeText(context, "当前页面没有空位了，先移除或缩小其他元素", Toast.LENGTH_SHORT).show()
+                        }
+                        picker = null
+                    },
+                    onPickWidget = { kind ->
+                        if (!settings.addWidget(kind)) {
+                            Toast.makeText(context, "放不下：已存在同类组件或页面没有空位", Toast.LENGTH_SHORT).show()
+                        }
+                        picker = null
+                    },
+                    onDismiss = { picker = null }
+                )
+            }
+
+            is PickerState.Detail -> {
+                val item = currentPage.items.find { it.id == ps.itemId }
+                if (item == null) {
+                    LaunchedEffect(ps.itemId) { picker = null }
+                } else {
+                    ItemDetailOverlay(
+                        item = item,
+                        onReplace = { picker = PickerState.Action(item.id, item.action) },
+                        onRemove = {
+                            settings.removeItem(item.id)
+                            picker = null
+                        },
+                        onDismiss = { picker = null }
+                    )
+                }
+            }
+
+            null -> Unit
+        }
     }
 }
 
 @Composable
 private fun AppHeader(
     page: Page,
+    pageName: String,
     connected: Boolean,
     statusText: String,
     needsRetry: Boolean,
+    editMode: EditMode,
     onRetry: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onSwitch: () -> Unit,
+    onEdit: () -> Unit,
+    onDevices: () -> Unit,
+    onSettings: () -> Unit,
+    onAdd: (() -> Unit)? = null
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Row(
         Modifier
             .fillMaxWidth()
             .padding(
-                start = 18.dp, end = 6.dp,
+                start = 18.dp, end = 10.dp,
                 top = if (landscape) 3.dp else 12.dp,
                 bottom = if (landscape) 3.dp else 6.dp
             ),
@@ -148,27 +304,165 @@ private fun AppHeader(
         }
 
         if (landscape) {
-            // 横屏把标题与连接状态并到一行，省下的高度全部留给遥控区
             Text(
                 if (page == Page.Remote) "掌控" else page.title,
                 color = TextPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(Modifier.width(14.dp))
-            StatusLine(connected, statusText, needsRetry, onRetry, Modifier.weight(1f))
+            if (page == Page.Remote) {
+                Spacer(Modifier.width(7.dp))
+                HeaderPageBadge(pageName)
+            }
+            Spacer(Modifier.width(12.dp))
+            HeaderStatus(
+                connected, statusText, needsRetry, editMode, landscape, onRetry,
+                Modifier.weight(1f)
+            )
         } else {
             Column(Modifier.weight(1f)) {
-                Text(
-                    if (page == Page.Remote) "掌控" else page.title,
-                    color = TextPrimary,
-                    fontSize = if (page != Page.Remote) 18.sp else 22.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (page == Page.Remote) "掌控" else page.title,
+                        color = TextPrimary,
+                        fontSize = if (page != Page.Remote) 18.sp else 22.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    // 当前页面名紧跟在「掌控」右边，切换后立即能确认在哪个布局
+                    if (page == Page.Remote) {
+                        Spacer(Modifier.width(8.dp))
+                        // weight(fill = false)：名字短就贴合内容，长则自动省略，不挤压右侧按钮
+                        Box(Modifier.weight(1f, fill = false)) {
+                            HeaderPageBadge(pageName)
+                        }
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
-                StatusLine(connected, statusText, needsRetry, onRetry)
+                HeaderStatus(connected, statusText, needsRetry, editMode, landscape, onRetry)
             }
         }
+
+        // 遥控器页的固定入口：编辑态多一个「＋ 添加」，和四个按钮排在同一行
+        if (page == Page.Remote) {
+            Spacer(Modifier.width(6.dp))
+            if (onAdd != null) {
+                HeaderAddButton(onAdd)
+                Spacer(Modifier.width(8.dp))
+            }
+            HeaderIconButton(
+                icon = if (editMode == EditMode.OFF) Icons.Default.Edit else AppIcons.Check,
+                desc = if (editMode == EditMode.OFF) "编辑布局" else "完成编辑",
+                active = editMode != EditMode.OFF,
+                tint = if (editMode != EditMode.OFF) OnlineGreen else null,
+                onClick = onEdit
+            )
+            Spacer(Modifier.width(8.dp))
+            HeaderIconButton(AppIcons.GridView, "切换页面", onClick = onSwitch)
+            Spacer(Modifier.width(8.dp))
+            HeaderIconButton(AppIcons.Bluetooth, "设备", onClick = onDevices)
+            Spacer(Modifier.width(8.dp))
+            HeaderIconButton(Icons.Default.Settings, "设置", onClick = onSettings)
+        }
+    }
+}
+
+/** 顶栏里的当前页面名小徽章：跟随「掌控」标题，过长自动省略。 */
+@Composable
+private fun HeaderPageBadge(name: String) {
+    Row(
+        Modifier
+            .widthIn(max = 104.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(Accent.copy(alpha = 0.13f))
+            .border(1.dp, Accent.copy(alpha = 0.30f), RoundedCornerShape(7.dp))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(Accent)
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            name,
+            color = Accent,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** 连接状态 / 编辑提示：编辑态下把状态行换成操作说明，不额外占高度。 */
+@Composable
+private fun HeaderStatus(
+    connected: Boolean,
+    statusText: String,
+    needsRetry: Boolean,
+    editMode: EditMode,
+    landscape: Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (editMode != EditMode.OFF) {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(7.dp).background(OnlineGreen, CircleShape))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (landscape) "横屏为紧凑布局 · 请竖屏编辑"
+                else "拖动 · 单击 · 缩放",
+                color = OnlineGreen, fontSize = 11.sp, maxLines = 1
+            )
+        }
+    } else {
+        StatusLine(connected, statusText, needsRetry, onRetry, modifier)
+    }
+}
+
+@Composable
+private fun HeaderAddButton(onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Accent.copy(alpha = 0.16f))
+            .border(1.dp, Accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(Icons.Default.Add, "添加元素", tint = Accent, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun HeaderIconButton(
+    icon: ImageVector,
+    desc: String,
+    active: Boolean = false,
+    tint: Color? = null,
+    onClick: () -> Unit
+) {
+    Box(
+        Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) OnlineGreen.copy(alpha = 0.16f) else BgSurface2)
+            .border(
+                1.dp,
+                if (active) OnlineGreen.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.06f),
+                RoundedCornerShape(10.dp)
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            icon, desc,
+            tint = tint ?: if (active) Accent else TextSecondary,
+            modifier = Modifier.size(19.dp)
+        )
     }
 }
 
