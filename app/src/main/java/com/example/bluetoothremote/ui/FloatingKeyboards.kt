@@ -12,17 +12,27 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.bluetoothremote.HidRemoteManager
@@ -49,6 +59,7 @@ internal fun vibrateFeedback(context: Context, enabled: Boolean, ms: Long = 12) 
 private fun PanelScaffold(
     title: String,
     onDismiss: () -> Unit,
+    header: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
@@ -120,6 +131,13 @@ private fun PanelScaffold(
                         )
                     }
                     // weight(fill=false)：内容不足时按内容高度收缩，超出时在面板内部滚动
+                    if (header != null) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = if (landscape) 10.dp else 12.dp)
+                        ) { header() }
+                    }
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -169,7 +187,90 @@ fun FloatingKeyboardPanel(settings: SettingsStore, onDismiss: () -> Unit) {
         HidRemoteManager.sendKeyDown(mod, code)
     }
 
-    PanelScaffold(title = "键盘", onDismiss = onDismiss) {
+    // ---- 输入框：调用安卓输入法打字，点发送后整段直接输入到电脑 ----
+    var draft by remember { mutableStateOf("") }
+    var notice by remember { mutableStateOf("") }
+    val imeController = LocalSoftwareKeyboardController.current
+    val fieldFocus = remember { FocusRequester() }
+
+    fun sendDraft() {
+        val body = draft
+        if (body.isBlank()) return
+        val supported = body.count { HidReportBuilder.charToKey(it) != null }
+        vibrateFeedback(context, keyVibrate, 14)
+        HidRemoteManager.sendText(body)
+        draft = ""
+        notice = if (supported < body.count { !it.isWhitespace() })
+            "已发送 $supported 个字符，中文/表情需在电脑上用输入法输入"
+        else "已发送 $supported 个字符"
+    }
+
+    // 面板收起时打断未发完的文字，避免退出后还在往电脑里敲
+    DisposableEffect(Unit) { onDispose { HidRemoteManager.cancelTyping() } }
+
+    PanelScaffold(title = "键盘", onDismiss = onDismiss, header = {
+        Column(Modifier.fillMaxWidth().padding(top = if (compactKeys) 4.dp else 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(if (compactKeys) 38.dp else 44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(BgSurface2)
+                        .clickable {
+                            fieldFocus.requestFocus()
+                            imeController?.show()
+                        }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (draft.isEmpty()) {
+                        Text(
+                            "点这里用输入法打字，发送到电脑",
+                            color = TextTertiary, fontSize = 14.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = { draft = it; notice = "" },
+                        singleLine = true,
+                        textStyle = TextStyle(color = TextPrimary, fontSize = 15.sp),
+                        cursorBrush = SolidColor(Accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { sendDraft() }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                val canSend = draft.isNotBlank()
+                Box(
+                    Modifier
+                        .height(if (compactKeys) 38.dp else 44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (canSend) Accent else BgButton)
+                        .clickable(enabled = canSend) {
+                            imeController?.show()
+                            sendDraft()
+                        }
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "发送",
+                        color = if (canSend) Color.White else TextTertiary,
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            if (notice.isNotEmpty()) {
+                Text(
+                    notice, color = TextSecondary, fontSize = 11.sp,
+                    modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                )
+            }
+        }
+    }) {
         // 修饰键
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ModKey("Ctrl", stickyMod and HidReportBuilder.MOD_LEFT_CTRL != 0, Modifier.weight(1f), modH) {
