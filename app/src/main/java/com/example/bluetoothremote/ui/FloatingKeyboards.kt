@@ -375,7 +375,9 @@ private data class ShortcutDef(
     val label: String,
     val combo: String,
     val modifier: Int,
-    val key: Int
+    val key: Int,
+    /** 语义动作：让「返回/桌面」在安卓模式下改发系统键，null 表示普通组合键 */
+    val semantic: String? = null
 )
 
 @Composable
@@ -410,11 +412,11 @@ fun FloatingShortcutPanel(settings: SettingsStore, onDismiss: () -> Unit) {
             ShortcutDef("刷新页面", "Ctrl+R", HidReportBuilder.MOD_LEFT_CTRL, HidReportBuilder.KEY_R),
             ShortcutDef("切换窗口", "Alt+Tab", HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_TAB),
             ShortcutDef("关闭窗口", "Alt+F4", HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_F4),
-            ShortcutDef("后退", "Alt+←", HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_LEFT_ARROW),
+            ShortcutDef("后退", "Alt+←", HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_LEFT_ARROW, semantic = "back"),
             ShortcutDef("前进", "Alt+→", HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_RIGHT_ARROW),
             ShortcutDef("任务管理器", "Ctrl+Shift+Esc",
                 HidReportBuilder.MOD_LEFT_CTRL or HidReportBuilder.MOD_LEFT_SHIFT, HidReportBuilder.KEY_ESC),
-            ShortcutDef("显示桌面", "Win+D", HidReportBuilder.MOD_LEFT_GUI, HidReportBuilder.KEY_D),
+            ShortcutDef("显示桌面", "Win+D", HidReportBuilder.MOD_LEFT_GUI, HidReportBuilder.KEY_D, semantic = "home"),
             ShortcutDef("资源管理", "Win+E", HidReportBuilder.MOD_LEFT_GUI, HidReportBuilder.KEY_E),
             ShortcutDef("锁定电脑", "Win+L", HidReportBuilder.MOD_LEFT_GUI, HidReportBuilder.KEY_L),
             ShortcutDef("任务视图", "Win+Tab", HidReportBuilder.MOD_LEFT_GUI, HidReportBuilder.KEY_TAB),
@@ -446,11 +448,15 @@ fun FloatingShortcutPanel(settings: SettingsStore, onDismiss: () -> Unit) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
                 row.forEach { sc ->
                     ShortcutKey(sc.label, sc.combo, Modifier.weight(1f), compactF) {
-                        if (sc.key == 0) {
-                            vibrateFeedback(context, keyVibrate, 10)
-                            HidRemoteManager.sendGuiKey()
-                        } else {
-                            press(sc.modifier, sc.key)
+                        when (sc.semantic) {
+                            "back" -> { vibrateFeedback(context, keyVibrate, 10); HidRemoteManager.sendBack() }
+                            "home" -> { vibrateFeedback(context, keyVibrate, 10); HidRemoteManager.sendHome() }
+                            else -> if (sc.key == 0) {
+                                vibrateFeedback(context, keyVibrate, 10)
+                                HidRemoteManager.sendGuiKey()
+                            } else {
+                                press(sc.modifier, sc.key)
+                            }
                         }
                     }
                 }
