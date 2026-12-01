@@ -1,0 +1,367 @@
+package com.example.bluetoothremote.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.bluetoothremote.R
+import com.example.bluetoothremote.SettingsStore
+import com.example.bluetoothremote.ui.theme.*
+
+/** 精简设置：只保留影响手感的核心项。 */
+@Composable
+fun SettingsScreen(settings: SettingsStore) {
+    val pointerSpeed by settings.pointerSpeed.collectAsState()
+    val inertia by settings.pointerInertia.collectAsState()
+    val scrollSpeed by settings.scrollSpeed.collectAsState()
+    val scrollHaptic by settings.scrollHaptic.collectAsState()
+    val naturalScroll by settings.naturalScroll.collectAsState()
+    val stripWidth by settings.scrollStripWidth.collectAsState()
+    val touchpadHeight by settings.touchpadHeight.collectAsState()
+    val vibrate by settings.vibrateOnTap.collectAsState()
+    val airSens by settings.airMouseSensitivity.collectAsState()
+    val airMouse by settings.airMouse.collectAsState()
+    val invX by settings.airMouseInvertX.collectAsState()
+    val invY by settings.airMouseInvertY.collectAsState()
+    val keyVibrate by settings.keyVibrate.collectAsState()
+    val reconnect by settings.reconnectOnStart.collectAsState()
+    val rotation by settings.allowRotation.collectAsState()
+    val fullscreen by settings.startFullscreen.collectAsState()
+
+    var showReset by remember { mutableStateOf(false) }
+    var showAbout by remember { mutableStateOf(false) }
+
+    if (showAbout) AboutDialog(onDismiss = { showAbout = false })
+
+    if (showReset) {
+        AlertDialog(
+            onDismissRequest = { showReset = false },
+            title = { Text("恢复默认设置？", color = TextPrimary) },
+            text = { Text("所有速度和开关将回到初始状态。", color = TextSecondary, fontSize = 14.sp) },
+            confirmButton = {
+                TextButton(onClick = { settings.resetAll(); showReset = false }) {
+                    Text("恢复", color = DangerRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReset = false }) { Text("取消", color = TextSecondary) }
+            },
+            containerColor = BgSurface
+        )
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 4.dp)
+    ) {
+        Section("触控板") {
+            SliderSetting(
+                title = "指针速度",
+                valueText = "${pointerSpeed.toInt()}%",
+                value = pointerSpeed,
+                range = 40f..200f
+            ) { settings.setPointerSpeed(it) }
+            DividerLine()
+            SwitchSetting(
+                "指针惯性",
+                "松手后光标按滑动速度继续滑行并逐渐减速，快速横移更顺滑",
+                inertia
+            ) { settings.setPointerInertia(it) }
+            DividerLine()
+            SliderSetting(
+                title = "滚动速度",
+                valueText = "${scrollSpeed.toInt()}%",
+                value = scrollSpeed,
+                range = 40f..200f
+            ) { settings.setScrollSpeed(it) }
+            DividerLine()
+            SwitchSetting(
+                "滚动振动",
+                "滚动条每滚过一格给一次轻微触感，快速滑动时更密集",
+                scrollHaptic
+            ) { settings.setScrollHaptic(it) }
+            DividerLine()
+            SliderSetting(
+                title = "右侧滚动条宽度",
+                // 以百分比显示：65dp 对应 80%，范围与底层 22–76dp 一一对应
+                valueText = "${(stripWidth / 65f * 80f).toInt()}%",
+                value = stripWidth / 65f * 80f,
+                range = (22f / 65f * 80f)..(76f / 65f * 80f)
+            ) { settings.setScrollStripWidth(it / 80f * 65f) }
+            DividerLine()
+            SliderSetting(
+                title = "触控板高度",
+                valueText = if (touchpadHeight >= 100f) "全高" else "${touchpadHeight.toInt()}%",
+                value = touchpadHeight,
+                range = 35f..100f
+            ) { settings.setTouchpadHeight(it) }
+            DividerLine()
+            SwitchSetting(
+                "自然滚动",
+                "开启：内容跟随手指方向；关闭：传统鼠标滚轮方向",
+                naturalScroll
+            ) { settings.setNaturalScroll(it) }
+            DividerLine()
+            SwitchSetting("点击振动", "轻点触控板时给出触觉反馈", vibrate) {
+                settings.setVibrateOnTap(it)
+            }
+        }
+
+        Section("飞鼠（陀螺仪指向）") {
+            SwitchSetting("启用飞鼠", "遥控器页触控板右上角会出现「飞鼠」开关", airMouse) {
+                settings.setAirMouse(it)
+            }
+            DividerLine()
+            Text(
+                "开启后转动手机：手机头部指向哪个方向，光标就往哪个方向移动。",
+                color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+            SliderSetting(
+                title = "飞鼠灵敏度",
+                valueText = "${airSens.toInt()}%",
+                value = airSens,
+                range = 10f..100f
+            ) { settings.setAirMouseSensitivity(it) }
+            DividerLine()
+            SwitchSetting("左右反转", "光标左右方向与手感相反时打开", invX) {
+                settings.setAirMouseInvertX(it)
+            }
+            DividerLine()
+            SwitchSetting("上下反转", "光标上下方向与手感相反时打开", invY) {
+                settings.setAirMouseInvertY(it)
+            }
+        }
+
+        Section("键盘") {
+            SwitchSetting("按键振动", "按下虚拟按键时振动", keyVibrate) {
+                settings.setKeyVibrate(it)
+            }
+        }
+
+        Section("通用") {
+            SwitchSetting("启动自动重连", "打开 App 时自动连接上次的设备", reconnect) {
+                settings.setReconnectOnStart(it)
+            }
+            DividerLine()
+            SwitchSetting("允许屏幕旋转", "关闭则始终竖屏", rotation) {
+                settings.setAllowRotation(it)
+            }
+            DividerLine()
+            SwitchSetting("启动全屏", "隐藏状态栏，获得更大操作区域", fullscreen) {
+                settings.setStartFullscreen(it)
+            }
+        }
+
+        Section("其他") {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { showReset = true }
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("恢复默认设置", color = DangerRed, fontSize = 14.sp)
+            }
+            DividerLine()
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { showAbout = true }
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("关于掌控", color = TextPrimary, fontSize = 14.sp)
+                    Spacer(Modifier.height(2.dp))
+                    Text("开发者 Just L · 版本 1.0.3", color = TextTertiary, fontSize = 11.sp)
+                }
+                Text("›", color = TextTertiary, fontSize = 20.sp)
+            }
+        }
+
+        Text(
+            "掌控 · 蓝牙 HID 遥控\n无需电脑端安装任何软件，配对即用",
+            color = TextTertiary, fontSize = 11.sp, lineHeight = 17.sp,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp)
+        )
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Text(
+            title, color = TextTertiary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(BgSurface)
+                .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(18.dp))
+        ) { content() }
+    }
+}
+
+@Composable
+private fun DividerLine() {
+    HorizontalDivider(color = BgSurface2, modifier = Modifier.padding(start = 16.dp))
+}
+
+@Composable
+private fun SliderSetting(
+    title: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = TextPrimary, fontSize = 14.sp)
+            Spacer(Modifier.weight(1f))
+            Text(valueText, color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = Accent,
+                activeTrackColor = Accent,
+                inactiveTrackColor = BgElevated
+            )
+        )
+    }
+}
+
+@Composable
+private fun SwitchSetting(
+    title: String,
+    desc: String? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TextPrimary, fontSize = 14.sp)
+            if (desc != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(desc, color = TextTertiary, fontSize = 11.sp, lineHeight = 15.sp)
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color(0xFF0B0E14),
+                checkedTrackColor = Accent,
+                uncheckedThumbColor = TextSecondary,
+                uncheckedTrackColor = BgElevated
+            )
+        )
+    }
+}
+
+// ==================== 关于 ====================
+
+@Composable
+private fun AboutDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BgSurface,
+        shape = RoundedCornerShape(24.dp),
+        text = {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 470.dp)
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Spacer(Modifier.height(6.dp))
+                Image(
+                    painter = painterResource(R.drawable.avatar_developer),
+                    contentDescription = "Just L 头像",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(96.dp)
+                        .clip(CircleShape)
+                        .border(2.dp, Accent.copy(alpha = 0.55f), CircleShape)
+                )
+                Spacer(Modifier.height(12.dp))
+                Text("Just L", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(3.dp))
+                Text("开发者", color = Accent, fontSize = 10.sp, letterSpacing = 3.sp)
+                Spacer(Modifier.height(18.dp))
+                Text("掌控", color = TextPrimary, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(3.dp))
+                Text("蓝牙 HID 遥控 · v1.0.3", color = TextTertiary, fontSize = 11.sp)
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "把手机变成电脑与电视的蓝牙遥控器。\n无需在电脑端安装任何软件，通过标准蓝牙 HID 协议配对即用。",
+                    color = TextSecondary, fontSize = 12.sp, lineHeight = 19.sp,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(16.dp))
+                AboutFeature("方向盘", "上下左右 + 中心确认，轻松掌控电视与演示")
+                AboutFeature("触控板", "指针、单击、拖动、双指滚动，右侧滚动条可调宽度")
+                AboutFeature("飞鼠", "转动手机即可指向，灵敏度与方向可校准")
+                AboutFeature("键盘", "全键盘悬浮窗，支持文字直输与功能键")
+                AboutFeature("快捷键", "F1–F12 与常用组合键一键直达")
+                Spacer(Modifier.height(18.dp))
+                Text("© 2026 Just L · 保留所有权利", color = TextTertiary, fontSize = 10.sp)
+                Spacer(Modifier.height(6.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭", color = Accent) }
+        }
+    )
+}
+
+@Composable
+private fun AboutFeature(title: String, desc: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.Top) {
+        Box(
+            Modifier
+                .padding(top = 6.dp)
+                .size(4.dp)
+                .background(Accent, CircleShape)
+        )
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(title, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(desc, color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp)
+        }
+    }
+}

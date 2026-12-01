@@ -1,0 +1,620 @@
+package com.example.bluetoothremote
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothHidDevice
+import android.bluetooth.BluetoothHidDeviceAppQosSettings
+import android.bluetooth.BluetoothHidDeviceAppSdpSettings
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * 蓝牙 HID 连接与报告发送（进程级单例）。
+ * 关键修复：实现 onGetReport/onSetReport 响应、专用发送线程、空闲唤醒、
+ * 自动重连、发送诊断计数 —— 解决"连上却没反应"的问题。
+ */
+@SuppressLint("MissingPermission")
+object HidRemoteManager {
+
+    sealed interface HidState {
+        data object Idle : HidState
+        data object Registering : HidState
+        data object Registered : HidState
+        data class Connected(val deviceName: String) : HidState
+        data class Error(val message: String) : HidState
+    }
+
+    private var appContext: Context? = null
+    private var hidDevice: BluetoothHidDevice? = null
+    private var connectedDevice: BluetoothDevice? = null
+    @Volatile private var userInitiatedDisconnect = false
+    var appRegistered = false
+        private set
+    private var profileProxyConnected = false
+    private var pendingDevice: BluetoothDevice? = null
+    // “让手机可被发现”后的窗口期内，电脑侧发起的配对视为遥控目标设备
+    @Volatile
+    private var discoverableUntilMs = 0L
+    private val discoverWindowMs = 15 * 60 * 1000L
+    private var bondReceiverRegistered = false
+    private var bluetoothStateReceiverRegistered = false
+    @Volatile private var recoveryInProgress = false
+    /** 是否允许自动重连（由设置页同步，关闭后不会偷偷连回上次设备） */
+    @Volatile var autoReconnectEnabled: Boolean = true
+    private val bluetoothStateReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            if (state == BluetoothAdapter.STATE_ON) {
+                // 蓝牙被重新打开 → 复位并重新注册 HID
+                hidDevice = null; connectedDevice = null
+                appRegistered = false; profileProxyConnected = false
+                appContext?.let { init(it) }
+            }
+        }
+    }
+    private val bondReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
+            val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+            else @Suppress("DEPRECATION") intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+            val state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
+            if (device != null && state == BluetoothDevice.BOND_BONDED &&
+                System.currentTimeMillis() < discoverableUntilMs
+            ) {
+                rememberRemoteDevice(device)
+                _lastMessage.value = "已添加遥控设备：${device.name ?: device.address}"
+            }
+        }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val executor = Executors.newSingleThreadExecutor()
+
+    // 专用发送线程，避免阻塞主线程 & 保证报告顺序
+    private val sendThread = HandlerThread("HID-Send").also { it.start() }
+    private val sendHandler = Handler(sendThread.looper)
+
+    @Volatile
+    var currentButtons: Int = 0
+        private set
+
+    private val accumDx = AtomicInteger(0)
+    private val accumDy = AtomicInteger(0)
+    @Volatile
+    private var mouseSendScheduled = false
+    @Volatile
+    private var lastSendTimeMs = 0L
+    private val idleThresholdMs = 2000L
+    private val mouseIntervalMs = 8L
+
+    private val _state = MutableStateFlow<HidState>(HidState.Idle)
+    val state: StateFlow<HidState> = _state.asStateFlow()
+
+    private val _lastMessage = MutableStateFlow("")
+    val lastMessage: StateFlow<String> = _lastMessage.asStateFlow()
+
+    private lateinit var prefs: SharedPreferences
+    private val PREF_LAST_DEVICE = "last_device_address"
+    private val PREF_REMOTE_DEVICES = "remote_device_addresses"  // 本 App 遥控目标设备白名单
+    // 连接失败冷却（地址 → 时间戳）：只短暂拒绝，避免一次失败后自动重连全被挡住
+    private val connectFailedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val connectCooldownMs = 2500L
+    // profile 连接进行中标记：onCreate 与 onResume 会连续调用 init，重复 getProfileProxy
+    // 会导致重复注册、白白多等一两秒，这里做去重
+    @Volatile private var initializing = false
+    @Volatile private var initStartedAt = 0L
+    // registerApp 进行中标记：避免 onResume 与失败重试同时发起两次注册
+    @Volatile private var registering = false
+
+    val isConnected: Boolean get() = connectedDevice != null
+    val connectedAddress: String? get() = connectedDevice?.address
+
+    /**
+     * 只返回本 App 白名单中、且系统仍配对着的设备；不再暴露手机全部蓝牙设备。
+     * 系统里已取消配对的地址会顺手从白名单剔除，所以"取消配对"后列表自动少一项。
+     */
+    val pairedDevices: Set<BluetoothDevice>
+        get() {
+            if (!::prefs.isInitialized) return emptySet()
+            return try {
+                val bonded = (appContext?.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)
+                    ?.adapter?.bondedDevices ?: emptySet()
+                val whitelist = prefs.getStringSet(PREF_REMOTE_DEVICES, emptySet()) ?: emptySet()
+                val bondedAddrs = bonded.map { it.address }.toSet()
+                val stale = whitelist.filterNot { it in bondedAddrs }
+                if (stale.isNotEmpty()) {
+                    val kept = whitelist.toMutableSet().apply { removeAll(stale.toSet()) }
+                    prefs.edit().putStringSet(PREF_REMOTE_DEVICES, kept).apply()
+                    val ca = connectedAddress
+                    if (ca != null && stale.contains(ca)) disconnect()
+                }
+                bonded.filter { it.address in bondedAddrs && it.address in whitelist }.toSet()
+            } catch (e: Exception) { emptySet() }
+        }
+
+    /** 把一个设备登记为本 App 的遥控目标（连接成功或用户手动添加时调用） */
+    fun rememberRemoteDevice(device: BluetoothDevice) {
+        if (!::prefs.isInitialized) return
+        val set = (prefs.getStringSet(PREF_REMOTE_DEVICES, emptySet()) ?: emptySet()).toMutableSet()
+        if (set.add(device.address)) prefs.edit().putStringSet(PREF_REMOTE_DEVICES, set).apply()
+    }
+
+    /** 仅从本 App 白名单移除，绝不调用系统 removeBond，避免删掉手机的蓝牙配对 */
+    fun forgetRemoteDevice(address: String) {
+        if (!::prefs.isInitialized) return
+        val set = (prefs.getStringSet(PREF_REMOTE_DEVICES, emptySet()) ?: emptySet()).toMutableSet()
+        set.remove(address)
+        prefs.edit().putStringSet(PREF_REMOTE_DEVICES, set).apply()
+        if (connectedAddress == address) disconnect()
+    }
+
+    /** 系统里已配对、但尚未加入本 App 白名单的设备（供“添加设备”选择） */
+    fun bondCandidates(): List<BluetoothDevice> {
+        if (!::prefs.isInitialized) return emptyList()
+        return try {
+            val bonded = (appContext?.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)
+                ?.adapter?.bondedDevices ?: emptySet()
+            val whitelist = prefs.getStringSet(PREF_REMOTE_DEVICES, emptySet()) ?: emptySet()
+            bonded.filter { it.address !in whitelist }.toList()
+        } catch (e: Exception) { emptyList() }
+    }
+
+    /**
+     * 页面回到前台时调用：确保 HID 代理与注册仍然有效，失效则自动重建。
+     * 解决“动不动就未就绪、必须退出重进”的问题。
+     */
+    fun ensureReady() {
+        val ctx = appContext ?: return
+        if (appRegistered && hidDevice != null && profileProxyConnected) {
+            // 已就绪，若没连着则尝试自动重连上次设备
+            if (connectedDevice == null) autoReconnectLastDevice()
+            return
+        }
+        init(ctx)
+    }
+
+    fun init(context: Context): Boolean {
+        appContext = context.applicationContext
+        prefs = context.applicationContext.getSharedPreferences("hid_state", Context.MODE_PRIVATE)
+        if (!bluetoothStateReceiverRegistered) {
+            try {
+                val filter = android.content.IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    appContext!!.registerReceiver(bluetoothStateReceiver, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    @Suppress("UnspecifiedRegisterReceiverFlag")
+                    appContext!!.registerReceiver(bluetoothStateReceiver, filter)
+                }
+                bluetoothStateReceiverRegistered = true
+            } catch (e: Exception) { }
+        }
+        if (!bondReceiverRegistered) {
+            try {
+                val filter = android.content.IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    appContext!!.registerReceiver(bondReceiver, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    @Suppress("UnspecifiedRegisterReceiverFlag")
+                    appContext!!.registerReceiver(bondReceiver, filter)
+                }
+                bondReceiverRegistered = true
+            } catch (e: Exception) { }
+        }
+        val adapter = (appContext!!.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+            ?: run { _state.value = HidState.Error("本设备不支持蓝牙"); return false }
+        if (!adapter.isEnabled) {
+            _state.value = HidState.Error("请先打开系统蓝牙")
+            return false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(appContext!!, Manifest.permission.BLUETOOTH_CONNECT)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            _state.value = HidState.Error("缺少蓝牙连接权限，请授权")
+            return false
+        }
+        if (profileProxyConnected && hidDevice != null) {
+            if (!appRegistered) {
+                // 代理已就绪但注册未完成（或失败过）：补一次注册，不要重复请求 profile
+                registerHidApp()
+                return true
+            }
+            if (connectedDevice != null) {
+                _state.value = HidState.Connected(connectedDevice!!.name ?: "已连接设备")
+            } else {
+                _state.value = HidState.Registered
+                autoReconnectLastDevice()
+            }
+            return true
+        }
+        // 已经在建立 profile 连接：直接复用，不要重复请求（重复请求会造成重复 registerApp）
+        if (initializing && System.currentTimeMillis() - initStartedAt < 4000L) return true
+        initializing = true
+        initStartedAt = System.currentTimeMillis()
+        _state.value = HidState.Registering
+        val requested = try {
+            adapter.getProfileProxy(appContext, serviceListener, BluetoothProfile.HID_DEVICE)
+        } catch (e: Exception) { false }
+        if (!requested) initializing = false
+        return requested
+    }
+
+    private val serviceListener = object : BluetoothProfile.ServiceListener {
+        override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
+            if (profile == BluetoothProfile.HID_DEVICE && proxy is BluetoothHidDevice) {
+                hidDevice = proxy
+                profileProxyConnected = true
+                initializing = false
+                try { registerHidApp() }
+                catch (e: SecurityException) { _state.value = HidState.Error("蓝牙权限未就绪，请重试") }
+            } else {
+                initializing = false
+            }
+        }
+
+        override fun onServiceDisconnected(profile: Int) {
+            hidDevice = null
+            connectedDevice = null
+            appRegistered = false
+            profileProxyConnected = false
+            initializing = false
+            registering = false
+            _state.value = HidState.Idle
+            scheduleRecovery(1200)
+        }
+    }
+
+    /** 延迟自恢复：profile 被系统临时断开时自动重建，避免卡在“未就绪” */
+    private fun scheduleRecovery(delayMs: Long = 1500) {
+        if (recoveryInProgress) return
+        recoveryInProgress = true
+        mainHandler.postDelayed({
+            recoveryInProgress = false
+            val ctx = appContext ?: return@postDelayed
+            val adapter = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+            if (adapter == null || !adapter.isEnabled) return@postDelayed
+            if (!appRegistered || hidDevice == null) init(ctx)
+        }, delayMs)
+    }
+
+    private fun registerHidApp() {
+        val hid = hidDevice ?: return
+        if (registering) return
+        registering = true
+        val sdp = BluetoothHidDeviceAppSdpSettings(
+            "BT Remote", "Bluetooth Keyboard Mouse Remote", "OpenSource",
+            BluetoothHidDevice.SUBCLASS1_COMBO, HidConstants.HID_DESCRIPTOR
+        )
+        // 直接用数值避免不同 API 版本常量名差异：serviceType=1 (BEST_EFFORT), delayVariation=0
+        val qos = BluetoothHidDeviceAppQosSettings(1, 800, 9, 0, 11250, 0)
+        val ok = try { hid.registerApp(sdp, null, qos, executor, hidCallback) }
+                 catch (e: SecurityException) { false }
+        if (ok == true) {
+            // 注册请求成功即放行后续流程，不等系统回调，冷启动可省下几百毫秒
+            onRegistered(clearFailures = false)
+        } else {
+            // 可能被系统判定为重复注册；先注销再重试一次，避免卡死
+            _state.value = HidState.Registering
+            mainHandler.postDelayed({
+                try { hid.unregisterApp() } catch (e: Exception) { }
+                val retry = try { hid.registerApp(sdp, null, qos, executor, hidCallback) }
+                             catch (e: SecurityException) { false }
+                if (retry == true) {
+                    onRegistered(clearFailures = false)
+                } else {
+                    appRegistered = false
+                    initializing = false
+                    registering = false
+                    _state.value = HidState.Error("HID 注册失败，点状态栏重试")
+                }
+            }, 350)
+        }
+    }
+
+    /**
+     * 注册成功后的统一入口：标记已注册、结束初始化态，并立刻连接待连设备或上次设备。
+     * 连接失败冷却在系统确认注册（onAppStatusChanged）时会被清掉，保证回调到达后必定重试一次。
+     */
+    private fun onRegistered(clearFailures: Boolean) {
+        appRegistered = true
+        initializing = false
+        registering = false
+        if (clearFailures) connectFailedAt.clear()
+        if (_state.value !is HidState.Connected) _state.value = HidState.Registered
+        mainHandler.post {
+            val pending = pendingDevice
+            if (pending != null) {
+                pendingDevice = null
+                connectToDevice(pending)
+            } else if (connectedDevice == null) {
+                autoReconnectLastDevice()
+            }
+        }
+    }
+
+    private val hidCallback = object : BluetoothHidDevice.Callback() {
+
+        override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
+            if (registered) {
+                // 系统真正就绪：清掉失败冷却，再兜一次连接（幂等，已连则跳过）
+                onRegistered(clearFailures = true)
+            } else {
+                appRegistered = false
+                initializing = false
+                registering = false
+                _state.value = HidState.Idle
+                scheduleRecovery(1200)
+            }
+        }
+
+        override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
+            when (state) {
+                BluetoothProfile.STATE_CONNECTED -> {
+                    connectedDevice = device
+                    currentButtons = 0
+                    lastSendTimeMs = System.currentTimeMillis()
+                    connectFailedAt.clear()
+                    if (::prefs.isInitialized) {
+                        prefs.edit().putString(PREF_LAST_DEVICE, device.address).apply()
+                    }
+                    rememberRemoteDevice(device)
+                    _state.value = HidState.Connected(device.name ?: "已连接设备")
+                }
+                BluetoothProfile.STATE_DISCONNECTED -> {
+                    connectedDevice = null
+                    currentButtons = 0
+                    _state.value = HidState.Registered
+                    // 主机临时断开（待机/休眠）时自动重连；用户主动断开则跳过
+                    if (!userInitiatedDisconnect) {
+                        mainHandler.postDelayed({ autoReconnectLastDevice() }, 1000)
+                    }
+                    userInitiatedDisconnect = false
+                }
+            }
+        }
+
+        /** 主机请求报告时须应答，否则主机判定设备异常、忽略输入 —— 关键修复 */
+        override fun onGetReport(device: BluetoothDevice?, type: Byte, id: Byte, bufferSize: Int) {
+            val reply = when (id.toInt()) {
+                HidConstants.REPORT_ID_KEYBOARD -> ByteArray(8)
+                // 鼠标报告为 5 字节：buttons + X + Y + Wheel + Pan，长度必须与描述符一致
+                HidConstants.REPORT_ID_MOUSE -> ByteArray(5)
+                HidConstants.REPORT_ID_CONSUMER -> ByteArray(2)
+                else -> null
+            }
+            if (reply != null) hidDevice?.replyReport(device, type, id, reply)
+            else hidDevice?.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+        }
+
+        override fun onSetReport(device: BluetoothDevice?, type: Byte, id: Byte, data: ByteArray?) {
+            hidDevice?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS)
+        }
+
+        override fun onInterruptData(device: BluetoothDevice?, reportId: Byte, data: ByteArray?) {}
+    }
+
+    /** 让手机可被发现（主机侧添加设备是推荐的配对方式） */
+    fun getDiscoverableIntent(durationSeconds: Int = 300): Intent {
+        discoverableUntilMs = System.currentTimeMillis() + durationSeconds * 1000L + discoverWindowMs
+        return Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+            .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, durationSeconds)
+    }
+
+    fun connectToDevice(device: BluetoothDevice) {
+        val hid = hidDevice
+        if (hid == null || !appRegistered) {
+            pendingDevice = device
+            if (!profileProxyConnected) appContext?.let { init(it) }
+            _lastMessage.value = "HID 服务准备中，请稍候…"
+            return
+        }
+        val connState = try { hid.getConnectionState(device) } catch (e: Exception) { -1 }
+        if (connState == BluetoothProfile.STATE_CONNECTED) {
+            connectedDevice = device
+            _state.value = HidState.Connected(device.name ?: "已连接设备")
+            return
+        }
+        val now = System.currentTimeMillis()
+        val failAt = connectFailedAt[device.address]
+        if (failAt != null && now - failAt < connectCooldownMs) {
+            _lastMessage.value = "请让手机可被发现，然后在电脑/电视的蓝牙设置里添加本手机"
+            return
+        }
+        val result = try { hid.connect(device) } catch (e: Exception) { false }
+        if (!result) {
+            connectFailedAt[device.address] = now
+            _lastMessage.value = "主动连接被拒绝：请在手机点“让手机可被发现”，再从电脑侧添加设备"
+        } else {
+            _lastMessage.value = "正在连接 ${device.name ?: "设备"}…"
+        }
+    }
+
+    /** 直接按上次地址取设备对象，避免遍历全部已配对设备，冷启动重连更快 */
+    private fun autoReconnectLastDevice() {
+        // 设置里的「启动自动重连」关掉后，任何自动重连都不执行（用户手点设备仍可连接）
+        if (!autoReconnectEnabled) return
+        if (!::prefs.isInitialized) return
+        if (connectedDevice != null) return
+        val lastAddr = prefs.getString(PREF_LAST_DEVICE, null) ?: return
+        // 仍须在白名单里：用户「忘记设备」后不再自动连回（与设备页语义一致）
+        val whitelist = prefs.getStringSet(PREF_REMOTE_DEVICES, emptySet()) ?: emptySet()
+        if (lastAddr !in whitelist) return
+        val device = try {
+            (appContext?.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)
+                ?.adapter?.getRemoteDevice(lastAddr)
+        } catch (e: Exception) { null } ?: return
+        val stillBonded = try { device.bondState == BluetoothDevice.BOND_BONDED } catch (e: Exception) { false }
+        if (!stillBonded) return
+        connectToDevice(device)
+    }
+
+    fun disconnect() {
+        val device = connectedDevice
+        if (device == null) {
+            // 没连着就点断开：不要留下「用户主动断开」标记，否则下次断线不会自动重连
+            userInitiatedDisconnect = false
+            return
+        }
+        userInitiatedDisconnect = true
+        hidDevice?.disconnect(device)
+    }
+
+    /** 手动重试注册（供状态栏点击调用） */
+    fun retryRegister() {
+        appRegistered = false
+        profileProxyConnected = false
+        hidDevice = null
+        initializing = false
+        registering = false
+        connectFailedAt.clear()   // 重试时允许再次主动连接，避免一次失败后永久拒绝
+        appContext?.let { init(it) }
+    }
+
+    // ============ 报告发送（含空闲唤醒） ============
+    private fun rawSend(reportId: Int, report: ByteArray) {
+        val hid = hidDevice ?: return
+        val device = connectedDevice ?: return
+        // 发送失败不做统计（每条报告都更新 StateFlow 会白白产生大量对象与重组检查）
+        try { hid.sendReport(device, reportId, report) } catch (e: Exception) { }
+    }
+
+    private fun wakeIfIdle() {
+        val now = System.currentTimeMillis()
+        if (now - lastSendTimeMs > idleThresholdMs) {
+            // 用完整 5 字节鼠标报告唤醒，长度必须和描述符一致，否则主机会丢弃
+            rawSend(
+                HidConstants.REPORT_ID_MOUSE,
+                HidReportBuilder.mouseReport(currentButtons, 0, 0, 0)
+            )
+        }
+        lastSendTimeMs = now
+    }
+
+    // ---- 鼠标 ----
+    fun sendMouseMove(dx: Int, dy: Int) {
+        if (connectedDevice == null) return
+        accumDx.addAndGet(dx)
+        accumDy.addAndGet(dy)
+        if (mouseSendScheduled) return
+        mouseSendScheduled = true
+        sendHandler.postDelayed({
+            mouseSendScheduled = false
+            val mx = accumDx.getAndSet(0)
+            val my = accumDy.getAndSet(0)
+            if (mx != 0 || my != 0) {
+                wakeIfIdle()
+                rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons, mx, my, 0))
+            }
+        }, mouseIntervalMs)
+    }
+
+    fun sendScroll(amount: Int) {
+        sendHandler.post {
+            wakeIfIdle()
+            rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons, 0, 0, amount))
+        }
+    }
+
+    /** 同时发送垂直 + 水平滚动（方向盘中心滚轮用）。 */
+    fun sendScroll2(v: Int, h: Int) {
+        if (v == 0 && h == 0) return
+        sendHandler.post {
+            wakeIfIdle()
+            rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons, 0, 0, v, h))
+        }
+    }
+
+    /** 单独按一下左 Win / Command 键（Windows 开始菜单、macOS 聚焦）。 */
+    fun sendGuiKey() {
+        sendHandler.post {
+            wakeIfIdle()
+            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardReport(HidReportBuilder.MOD_LEFT_GUI))
+            Thread.sleep(40)
+            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
+        }
+    }
+
+    fun sendMouseButton(button: Int, pressed: Boolean) {
+        currentButtons = if (pressed) currentButtons or button else currentButtons and button.inv()
+        sendHandler.post {
+            wakeIfIdle()
+            val dx = accumDx.getAndSet(0)
+            val dy = accumDy.getAndSet(0)
+            rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons, dx, dy, 0))
+        }
+    }
+
+    fun sendMouseClick(button: Int) {
+        sendHandler.post {
+            wakeIfIdle()
+            rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons or button, 0, 0, 0))
+            Thread.sleep(50)
+            rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons, 0, 0, 0))
+        }
+    }
+
+    // ---- 键盘 ----
+    fun sendKeyPress(modifier: Int, keyCode: Int) {
+        sendHandler.post {
+            wakeIfIdle()
+            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardReport(modifier, keyCode))
+            Thread.sleep(50)
+            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
+        }
+    }
+
+    fun sendKeyDown(modifier: Int, keyCode: Int) {
+        sendHandler.post {
+            wakeIfIdle()
+            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardReport(modifier, keyCode))
+        }
+    }
+
+    fun sendKeyUp() {
+        sendHandler.post { rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease()) }
+    }
+
+    // ---- 媒体 ----
+    fun sendConsumer(usage: Int) {
+        sendHandler.post {
+            wakeIfIdle()
+            rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(usage))
+            Thread.sleep(50)
+            rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(0))
+        }
+    }
+
+    /**
+     * 兜底释放全部按键与鼠标按钮。
+     * 用于拖动锁定中退到后台 / 切页 / 断开连接的场景，避免电脑端一直处于"按住"状态。
+     */
+    fun releaseAll() {
+        currentButtons = 0
+        sendHandler.post {
+            try {
+                rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(0, 0, 0, 0))
+                rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
+                rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(0))
+            } catch (e: Exception) { }
+        }
+    }
+}

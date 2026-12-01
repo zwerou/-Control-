@@ -1,0 +1,88 @@
+package com.example.bluetoothremote
+
+import kotlin.math.roundToInt
+
+/** HID 报告字节构建 + ASCII 到 HID KeyCode 映射 */
+object HidReportBuilder {
+
+    const val MOD_LEFT_CTRL = 0x01
+    const val MOD_LEFT_SHIFT = 0x02
+    const val MOD_LEFT_ALT = 0x04
+    const val MOD_LEFT_GUI = 0x08
+    const val MOD_RIGHT_CTRL = 0x10
+    const val MOD_RIGHT_SHIFT = 0x20
+    const val MOD_RIGHT_ALT = 0x40
+    const val MOD_RIGHT_GUI = 0x80
+
+    // 字母
+    const val KEY_A = 0x04; const val KEY_B = 0x05; const val KEY_C = 0x06
+    const val KEY_D = 0x07; const val KEY_E = 0x08; const val KEY_F = 0x09
+    const val KEY_G = 0x0A; const val KEY_H = 0x0B; const val KEY_I = 0x0C
+    const val KEY_J = 0x0D; const val KEY_K = 0x0E; const val KEY_L = 0x0F
+    const val KEY_M = 0x10; const val KEY_N = 0x11; const val KEY_O = 0x12
+    const val KEY_P = 0x13; const val KEY_Q = 0x14; const val KEY_R = 0x15
+    const val KEY_S = 0x16; const val KEY_T = 0x17; const val KEY_U = 0x18
+    const val KEY_V = 0x19; const val KEY_W = 0x1A; const val KEY_X = 0x1B
+    const val KEY_Y = 0x1C; const val KEY_Z = 0x1D
+
+    // 数字
+    const val KEY_1 = 0x1E; const val KEY_2 = 0x1F; const val KEY_3 = 0x20
+    const val KEY_4 = 0x21; const val KEY_5 = 0x22; const val KEY_6 = 0x23
+    const val KEY_7 = 0x24; const val KEY_8 = 0x25; const val KEY_9 = 0x26
+    const val KEY_0 = 0x27
+
+    // 常用
+    const val KEY_ENTER = 0x28; const val KEY_ESC = 0x29
+    const val KEY_BACKSPACE = 0x2A; const val KEY_TAB = 0x2B; const val KEY_SPACE = 0x2C
+    const val KEY_MINUS = 0x2D; const val KEY_EQUAL = 0x2E
+    const val KEY_LEFT_BRACKET = 0x2F; const val KEY_RIGHT_BRACKET = 0x30
+    const val KEY_BACKSLASH = 0x31; const val KEY_SEMICOLON = 0x32
+    const val KEY_QUOTE = 0x33; const val KEY_BACKTICK = 0x34
+    const val KEY_COMMA = 0x36; const val KEY_DOT = 0x37; const val KEY_SLASH = 0x38
+    const val KEY_CAPS_LOCK = 0x39
+
+    // 功能键
+    const val KEY_F1 = 0x3A; const val KEY_F2 = 0x3B; const val KEY_F3 = 0x3C
+    const val KEY_F4 = 0x3D; const val KEY_F5 = 0x3E; const val KEY_F6 = 0x3F
+    const val KEY_F7 = 0x40; const val KEY_F8 = 0x41; const val KEY_F9 = 0x42
+    const val KEY_F10 = 0x43; const val KEY_F11 = 0x44; const val KEY_F12 = 0x45
+
+    // 导航
+    const val KEY_INSERT = 0x49; const val KEY_HOME = 0x4A
+    const val KEY_PAGE_UP = 0x4B; const val KEY_DELETE = 0x4C
+    const val KEY_END = 0x4D; const val KEY_PAGE_DOWN = 0x4E
+    const val KEY_RIGHT_ARROW = 0x4F; const val KEY_LEFT_ARROW = 0x50
+    const val KEY_DOWN_ARROW = 0x51; const val KEY_UP_ARROW = 0x52
+
+    // 鼠标按键位
+    const val MOUSE_LEFT = 0x01
+    const val MOUSE_RIGHT = 0x02
+    const val MOUSE_MIDDLE = 0x04
+
+    fun keyboardReport(modifier: Int, vararg keys: Int): ByteArray {
+        val report = ByteArray(8)
+        report[0] = modifier.toByte()
+        keys.take(6).forEachIndexed { index, key -> report[2 + index] = key.toByte() }
+        return report
+    }
+
+    fun keyboardRelease(): ByteArray = ByteArray(8)
+
+    fun mouseReport(buttons: Int, dx: Int, dy: Int, wheel: Int, pan: Int = 0): ByteArray = byteArrayOf(
+        (buttons and 0x07).toByte(),
+        dx.coerceIn(-127, 127).toByte(),
+        dy.coerceIn(-127, 127).toByte(),
+        wheel.coerceIn(-127, 127).toByte(),
+        pan.coerceIn(-127, 127).toByte()
+    )
+
+    fun consumerReport(usage: Int): ByteArray = byteArrayOf(
+        (usage and 0xFF).toByte(),
+        ((usage shr 8) and 0xFF).toByte()
+    )
+
+    fun clampByte(v: Int): Byte = v.coerceIn(-127, 127).toByte()
+
+    fun applySpeed(delta: Float, speedPercent: Float): Int =
+        (delta * (speedPercent / 100f)).roundToInt()
+}

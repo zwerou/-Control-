@@ -1,0 +1,226 @@
+package com.example.bluetoothremote.ui
+
+import android.bluetooth.BluetoothDevice
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.bluetoothremote.HidRemoteManager
+import com.example.bluetoothremote.ui.theme.*
+
+@Composable
+fun DevicesScreen(
+    modifier: Modifier = Modifier,
+    onMakeDiscoverable: () -> Unit,
+    connected: Boolean
+) {
+    var refreshTick by remember { mutableIntStateOf(0) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycle) {
+        val observer = object : androidx.lifecycle.DefaultLifecycleObserver {
+            // 从系统蓝牙设置回来时刷新：已取消配对的设备会被自动清理掉
+            override fun onResume(owner: androidx.lifecycle.LifecycleOwner) { refreshTick++ }
+        }
+        lifecycle.lifecycle.addObserver(observer)
+        onDispose { lifecycle.lifecycle.removeObserver(observer) }
+    }
+
+    val devices = remember(refreshTick) {
+        // 固定按名称排序，避免每次进页顺序乱跳
+        HidRemoteManager.pairedDevices.sortedBy { (it.name ?: it.address).lowercase() }
+    }
+    val connectedAddr = HidRemoteManager.connectedAddress
+    val message by HidRemoteManager.lastMessage.collectAsState()
+
+    var pendingRemove by remember { mutableStateOf<BluetoothDevice?>(null) }
+    pendingRemove?.let { device ->
+        AlertDialog(
+            onDismissRequest = { pendingRemove = null },
+            title = { Text("移除这个设备？", color = TextPrimary, fontSize = 17.sp) },
+            text = {
+                Text(
+                    "「${device.name ?: device.address}」将从本 App 的设备列表移除。\n\n" +
+                        "手机系统里的蓝牙配对不受影响；如果以后还想遥控它，需要先在系统设置里取消配对，" +
+                        "再从电脑端重新配对连接。",
+                    color = TextSecondary, fontSize = 13.sp, lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    HidRemoteManager.forgetRemoteDevice(device.address)
+                    pendingRemove = null
+                    refreshTick++
+                }) { Text("移除", color = DangerRed) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemove = null }) {
+                    Text("取消", color = TextSecondary)
+                }
+            },
+            containerColor = BgSurface,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary
+        )
+    }
+
+    Column(
+        modifier.padding(horizontal = 16.dp).verticalScroll(rememberScrollState())
+    ) {
+        // 已配对设备无法直接遥控的说明
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Accent.copy(alpha = 0.07f))
+                .border(1.dp, Accent.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    AppIcons.HelpOutline, null,
+                    tint = Accent, modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("已配对的设备不能直接遥控", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "如果电脑之前已经和这台手机配对过，请先在手机的「设置 → 蓝牙」里找到它并取消配对，" +
+                    "再回到这里点「让手机可被发现」，从电脑端重新配对连接。",
+                color = TextSecondary, fontSize = 12.sp, lineHeight = 18.sp
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+
+        // 让手机可被发现（主操作）
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(Accent)
+                .clickable { onMakeDiscoverable() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text("让手机可被发现", color = Color(0xFF0B0E14), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+
+        if (message.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(message, color = Accent, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        if (devices.isEmpty()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(BgSurface)
+                    .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(18.dp))
+                    .padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(AppIcons.Bluetooth, null, tint = TextTertiary, modifier = Modifier.size(34.dp))
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "还没有遥控设备\n先让手机可被发现，再从电脑端配对连接",
+                    color = TextTertiary, fontSize = 12.sp, lineHeight = 18.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+        }
+
+        devices.forEach { device ->
+            val isThisConnected = connected && device.address == connectedAddr
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(BgSurface)
+                    .border(
+                        1.dp,
+                        if (isThisConnected) OnlineGreen.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.05f),
+                        RoundedCornerShape(16.dp)
+                    )
+                    .clickable {
+                        if (isThisConnected) HidRemoteManager.disconnect()
+                        else HidRemoteManager.connectToDevice(device)
+                        refreshTick++
+                    }
+                    .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (isThisConnected) OnlineGreen.copy(alpha = 0.14f) else BgSurface2),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        AppIcons.Bluetooth, null,
+                        tint = if (isThisConnected) OnlineGreen else TextSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        device.name ?: "未知设备",
+                        color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        if (isThisConnected) "已连接 · 点按断开" else "点按连接",
+                        color = if (isThisConnected) OnlineGreen else TextTertiary,
+                        fontSize = 11.sp
+                    )
+                }
+                // 删除按钮：只从 App 列表移除，不动系统配对
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(BgSurface2)
+                        .clickable { pendingRemove = device }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        AppIcons.DeleteOutline, null,
+                        tint = DangerRed.copy(alpha = 0.9f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("移除", color = DangerRed.copy(alpha = 0.9f), fontSize = 11.sp)
+                }
+            }
+        }
+
+        if (devices.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "在手机系统设置里取消配对后，对应设备会自动从列表消失。",
+                color = TextTertiary, fontSize = 11.sp, lineHeight = 17.sp,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+
+        Spacer(Modifier.height(24.dp))
+    }
+}

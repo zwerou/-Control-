@@ -1,0 +1,25 @@
+# ===== 签名私钥与本地密钥（绝不入库）=====
+keystore/
+*.jks
+*.keystore
+local.properties
+
+# ===== Gradle / 构建产物 =====
+.gradle/
+build/
+app/build/
+*.apk
+!apks/掌控-v1.0.41.apk
+.cxx/
+
+# ===== IDE =====
+.idea/
+*.iml
+.vscode/
+
+# ===== 构建日志 =====
+*.log
+
+# ===== 系统文件 =====
+.DS_Store
+Thumbs.db
