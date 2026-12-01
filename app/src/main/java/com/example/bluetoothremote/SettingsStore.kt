@@ -517,7 +517,6 @@ class SettingsStore(context: Context) {
     fun setAllowRotation(v: Boolean) { _allowRotation.value = v; save { putBoolean("allowRotation", v) } }
     fun setStartFullscreen(v: Boolean) { _startFullscreen.value = v; save { putBoolean("startFullscreen", v) } }
     fun setReconnectOnStart(v: Boolean) { _reconnectOnStart.value = v; save { putBoolean("reconnectOnStart", v) } }
-    fun setAndroidDevice(v: Boolean) { _androidDevice.value = v; save { putBoolean("androidDevice", v) } }
 
     fun resetAll() {
         save {

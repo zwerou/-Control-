@@ -58,12 +58,6 @@ object HidRemoteManager {
     @Volatile private var recoveryInProgress = false
     /** 是否允许自动重连（由设置页同步，关闭后不会偷偷连回上次设备） */
     @Volatile var autoReconnectEnabled: Boolean = true
-    /**
-     * 目标设备是否为安卓（由设置页同步）。
-     * true 时「返回」「桌面」改发 Android 识别的 Consumer AC Back / AC Home，
-     * 否则沿用 Windows 的 Alt+← / Win+D。
-     */
-    @Volatile var androidMode: Boolean = false
     private val bluetoothStateReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
