@@ -632,37 +632,6 @@ object HidRemoteManager {
         sendHandler.post { rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease()) }
     }
 
-    /** 输入框直发用的令牌：每次新发送都作废旧队列，长文本也能中途打断。 */
-    @Volatile private var typingToken = 0
-
-    /**
-     * 把一整段文字当作键盘输入直接发给电脑：逐字符发送，字符间留出节奏，
-     * 避免 Windows 把过快按键当成重复而丢字。只支持 ASCII，中文需电脑端输入法。
-     */
-    fun sendText(text: String) {
-        val token = ++typingToken
-        sendHandler.post {
-            wakeIfIdle()
-            for (ch in text) {
-                if (token != typingToken) return@post
-                val k = HidReportBuilder.charToKey(ch)
-                if (k == null) continue
-                rawSend(
-                    HidConstants.REPORT_ID_KEYBOARD,
-                    HidReportBuilder.keyboardReport(k.modifier, k.code)
-                )
-                Thread.sleep(14)
-                rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
-                Thread.sleep(14)
-            }
-        }
-    }
-
-    /** 打断正在进行的文字发送（关闭面板、断开连接、再次点发送时调用）。 */
-    fun cancelTyping() {
-        typingToken++
-    }
-
     // ---- 媒体 ----
     fun sendConsumer(usage: Int) {
         sendHandler.post {

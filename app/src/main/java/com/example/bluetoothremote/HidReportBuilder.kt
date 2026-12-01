@@ -62,56 +62,6 @@ object HidReportBuilder {
     const val MOUSE_RIGHT = 0x02
     const val MOUSE_MIDDLE = 0x04
 
-    /** 一个待输入的字符：修饰键位 + HID 键码。 */
-    data class TypedKey(val modifier: Int, val code: Int)
-
-    /**
-     * ASCII 字符到 HID 键码的映射，供输入框「整段文字直发电脑」使用。
-     * 只覆盖美式键盘可打出的 0x20–0x7E；中文等非 ASCII 字符返回 null（需电脑端输入法）。
-     */
-    fun charToKey(ch: Char): TypedKey? = when (ch) {
-        ' ' -> TypedKey(0, KEY_SPACE)
-        '\n' -> TypedKey(0, KEY_ENTER)
-        '\t' -> TypedKey(0, KEY_TAB)
-        in 'a'..'z' -> TypedKey(0, KEY_A + (ch - 'a'))
-        in 'A'..'Z' -> TypedKey(MOD_LEFT_SHIFT, KEY_A + (ch - 'A'))
-        in '1'..'9' -> TypedKey(0, KEY_1 + (ch - '1'))
-        '0' -> TypedKey(0, KEY_0)
-        '`' -> TypedKey(0, KEY_BACKTICK)
-        '~' -> TypedKey(MOD_LEFT_SHIFT, KEY_BACKTICK)
-        '-' -> TypedKey(0, KEY_MINUS)
-        '_' -> TypedKey(MOD_LEFT_SHIFT, KEY_MINUS)
-        '=' -> TypedKey(0, KEY_EQUAL)
-        '+' -> TypedKey(MOD_LEFT_SHIFT, KEY_EQUAL)
-        '[' -> TypedKey(0, KEY_LEFT_BRACKET)
-        '{' -> TypedKey(MOD_LEFT_SHIFT, KEY_LEFT_BRACKET)
-        ']' -> TypedKey(0, KEY_RIGHT_BRACKET)
-        '}' -> TypedKey(MOD_LEFT_SHIFT, KEY_RIGHT_BRACKET)
-        '\\' -> TypedKey(0, KEY_BACKSLASH)
-        '|' -> TypedKey(MOD_LEFT_SHIFT, KEY_BACKSLASH)
-        ';' -> TypedKey(0, KEY_SEMICOLON)
-        ':' -> TypedKey(MOD_LEFT_SHIFT, KEY_SEMICOLON)
-        '\'' -> TypedKey(0, KEY_QUOTE)
-        '"' -> TypedKey(MOD_LEFT_SHIFT, KEY_QUOTE)
-        ',' -> TypedKey(0, KEY_COMMA)
-        '<' -> TypedKey(MOD_LEFT_SHIFT, KEY_COMMA)
-        '.' -> TypedKey(0, KEY_DOT)
-        '>' -> TypedKey(MOD_LEFT_SHIFT, KEY_DOT)
-        '/' -> TypedKey(0, KEY_SLASH)
-        '?' -> TypedKey(MOD_LEFT_SHIFT, KEY_SLASH)
-        '!' -> TypedKey(MOD_LEFT_SHIFT, KEY_1)
-        '@' -> TypedKey(MOD_LEFT_SHIFT, KEY_2)
-        '#' -> TypedKey(MOD_LEFT_SHIFT, KEY_3)
-        '$' -> TypedKey(MOD_LEFT_SHIFT, KEY_4)
-        '%' -> TypedKey(MOD_LEFT_SHIFT, KEY_5)
-        '^' -> TypedKey(MOD_LEFT_SHIFT, KEY_6)
-        '&' -> TypedKey(MOD_LEFT_SHIFT, KEY_7)
-        '*' -> TypedKey(MOD_LEFT_SHIFT, KEY_8)
-        '(' -> TypedKey(MOD_LEFT_SHIFT, KEY_9)
-        ')' -> TypedKey(MOD_LEFT_SHIFT, KEY_0)
-        else -> null
-    }
-
     fun keyboardReport(modifier: Int, vararg keys: Int): ByteArray {
         val report = ByteArray(8)
         report[0] = modifier.toByte()
