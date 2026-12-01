@@ -874,12 +874,9 @@ private fun Modifier.resizeHandle(
             var totalX = 0f
             var totalY = 0f
 
-            // 尺寸包络：手指继续外扩时不允许回缩，避免邻居限制切换造成闪缩
-            var heldW = cur.w
-            var heldH = cur.h
-            var lastX = 0f
-            var lastY = 0f
-
+            // 预览尺寸完全由 resizeBox(总位移) 推导，松手时用同一套计算取整落库。
+            // 不再做"只许变大"的包络：那样往里拖时预览不动，松手又按真实位移取整，
+            // 表现就是尺寸乱跳、看着永远调不了。
             while (true) {
                 val ev = awaitPointerEvent()
                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
@@ -889,17 +886,7 @@ private fun Modifier.resizeHandle(
 
                 if (canvasW > 0f && canvasH > 0f) {
                     val box = resizeBox(cur, latestSiblings, totalX, totalY, canvasW, canvasH, snap = false)
-                    var w = if (totalX >= lastX - 0.5f) maxOf(box.w, heldW) else box.w
-                    var h = if (totalY >= lastY - 0.5f) maxOf(box.h, heldH) else box.h
-                    if (cur.kind.uniform) {
-                        val k = maxOf(w, h)
-                        w = k; h = k
-                    }
-                    heldW = w
-                    heldH = h
-                    lastX = totalX
-                    lastY = totalY
-                    drag.updateResize(w, h, box.left + w / 2f, box.top + h / 2f)
+                    drag.updateResize(box.w, box.h, box.left + box.w / 2f, box.top + box.h / 2f)
                 }
                 if (!ch.pressed) break
                 ch.consume()
