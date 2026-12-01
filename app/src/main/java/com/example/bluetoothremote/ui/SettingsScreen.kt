@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.bluetoothremote.BuildConfig
 import com.example.bluetoothremote.R
 import com.example.bluetoothremote.SettingsStore
 import com.example.bluetoothremote.ui.theme.*
@@ -193,7 +194,7 @@ fun SettingsScreen(settings: SettingsStore) {
                 Column(Modifier.weight(1f)) {
                     Text("关于掌控", color = TextPrimary, fontSize = 14.sp)
                     Spacer(Modifier.height(2.dp))
-                    Text("开发者 Just L · 版本 1.0.3", color = TextTertiary, fontSize = 11.sp)
+                    Text("开发者 Just L · 版本 ${BuildConfig.VERSION_NAME}", color = TextTertiary, fontSize = 11.sp)
                 }
                 Text("›", color = TextTertiary, fontSize = 20.sp)
             }
@@ -325,7 +326,7 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                 Spacer(Modifier.height(18.dp))
                 Text("掌控", color = TextPrimary, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(3.dp))
-                Text("蓝牙 HID 遥控 · v1.0.3", color = TextTertiary, fontSize = 11.sp)
+                Text("蓝牙 HID 遥控 · v${BuildConfig.VERSION_NAME}", color = TextTertiary, fontSize = 11.sp)
                 Spacer(Modifier.height(14.dp))
                 Text(
                     "把手机变成电脑与电视的蓝牙遥控器。\n无需在电脑端安装任何软件，通过标准蓝牙 HID 协议配对即用。",
