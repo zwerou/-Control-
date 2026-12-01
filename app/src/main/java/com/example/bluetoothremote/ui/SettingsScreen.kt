@@ -43,6 +43,7 @@ fun SettingsScreen(settings: SettingsStore) {
     val invY by settings.airMouseInvertY.collectAsState()
     val keyVibrate by settings.keyVibrate.collectAsState()
     val reconnect by settings.reconnectOnStart.collectAsState()
+    val androidDevice by settings.androidDevice.collectAsState()
     val rotation by settings.allowRotation.collectAsState()
     val fullscreen by settings.startFullscreen.collectAsState()
 
@@ -160,6 +161,12 @@ fun SettingsScreen(settings: SettingsStore) {
         }
 
         Section("通用") {
+            SwitchSetting(
+                "安卓设备模式",
+                "遥控安卓手机/电视/盒子时开启：「返回」「桌面」键将发送安卓系统能识别的返回/主屏信号；遥控 Windows/Mac 时保持关闭",
+                androidDevice
+            ) { settings.setAndroidDevice(it) }
+            DividerLine()
             SwitchSetting("启动自动重连", "打开 App 时自动连接上次的设备", reconnect) {
                 settings.setReconnectOnStart(it)
             }

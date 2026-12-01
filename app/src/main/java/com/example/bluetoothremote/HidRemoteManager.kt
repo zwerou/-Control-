@@ -58,6 +58,12 @@ object HidRemoteManager {
     @Volatile private var recoveryInProgress = false
     /** 是否允许自动重连（由设置页同步，关闭后不会偷偷连回上次设备） */
     @Volatile var autoReconnectEnabled: Boolean = true
+    /**
+     * 目标设备是否为安卓（由设置页同步）。
+     * true 时「返回」「桌面」改发 Android 识别的 Consumer AC Back / AC Home，
+     * 否则沿用 Windows 的 Alt+← / Win+D。
+     */
+    @Volatile var androidMode: Boolean = false
     private val bluetoothStateReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
@@ -383,8 +389,13 @@ object HidRemoteManager {
                     connectedDevice = null
                     currentButtons = 0
                     _state.value = HidState.Registered
-                    // 主机临时断开（待机/休眠）时自动重连；用户主动断开则跳过
-                    if (!userInitiatedDisconnect) {
+                    // 切换设备：旧设备断开后，立刻连上用户新点的设备（无需手动先断开）
+                    val target = pendingDevice
+                    if (target != null) {
+                        pendingDevice = null
+                        mainHandler.postDelayed({ connectToDevice(target) }, 250)
+                    } else if (!userInitiatedDisconnect) {
+                        // 主机临时断开（待机/休眠）时自动重连；用户主动断开则跳过
                         mainHandler.postDelayed({ autoReconnectLastDevice() }, 1000)
                     }
                     userInitiatedDisconnect = false
@@ -431,6 +442,16 @@ object HidRemoteManager {
         if (connState == BluetoothProfile.STATE_CONNECTED) {
             connectedDevice = device
             _state.value = HidState.Connected(device.name ?: "已连接设备")
+            return
+        }
+        // HID 一次只能连一个主机：已连着别的设备时，先断开旧设备，
+        // 记下目标，等 STATE_DISCONNECTED 回调后再连——无需用户手动断开。
+        val current = connectedDevice
+        if (current != null && current.address != device.address) {
+            pendingDevice = device
+            userInitiatedDisconnect = true   // 阻止断开后自动重连回旧设备
+            try { hid.disconnect(current) } catch (e: Exception) { }
+            _lastMessage.value = "正在切换到 ${device.name ?: "设备"}…"
             return
         }
         val now = System.currentTimeMillis()
@@ -541,6 +562,24 @@ object HidRemoteManager {
             wakeIfIdle()
             rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons, 0, 0, v, h))
         }
+    }
+
+    /**
+     * 「返回」键：安卓设备发 Consumer AC Back（系统级返回），
+     * 电脑沿用 Alt+←（浏览器/资源管理器后退）。
+     */
+    fun sendBack() {
+        if (androidMode) sendConsumer(HidConstants.CONSUMER_BACK)
+        else sendKeyPress(HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_LEFT_ARROW)
+    }
+
+    /**
+     * 「桌面 / Home」键：安卓设备发 Consumer AC Home（回主屏），
+     * 电脑沿用 Win+D（显示桌面）。
+     */
+    fun sendHome() {
+        if (androidMode) sendConsumer(HidConstants.CONSUMER_HOME)
+        else sendKeyPress(HidReportBuilder.MOD_LEFT_GUI, HidReportBuilder.KEY_D)
     }
 
     /** 单独按一下左 Win / Command 键（Windows 开始菜单、macOS 聚焦）。 */

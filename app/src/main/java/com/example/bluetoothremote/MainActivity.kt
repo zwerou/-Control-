@@ -33,6 +33,7 @@ class MainActivity : ComponentActivity() {
         settings = SettingsStore(applicationContext)
         // 先同步设置再初始化：保证冷启动的第一轮自动重连就遵循「启动自动重连」开关
         HidRemoteManager.autoReconnectEnabled = settings.reconnectOnStart.value
+        HidRemoteManager.androidMode = settings.androidDevice.value
         requestBluetoothPermissions()
         HidRemoteManager.init(applicationContext)
 
@@ -42,9 +43,13 @@ class MainActivity : ComponentActivity() {
                 val rotation by settings.allowRotation.collectAsState()
                 val fullscreen by settings.startFullscreen.collectAsState()
                 val autoReconnect by settings.reconnectOnStart.collectAsState()
+                val androidDevice by settings.androidDevice.collectAsState()
                 LaunchedEffect(rotation, fullscreen) { applyWindowSettings() }
                 LaunchedEffect(autoReconnect) {
                     HidRemoteManager.autoReconnectEnabled = autoReconnect
+                }
+                LaunchedEffect(androidDevice) {
+                    HidRemoteManager.androidMode = androidDevice
                 }
                 AppRoot(settings = settings)
             }

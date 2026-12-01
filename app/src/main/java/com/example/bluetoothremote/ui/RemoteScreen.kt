@@ -363,7 +363,7 @@ private fun SideRail(
         RailRow {
             RailTool("设置", Modifier.weight(1f), icon = Icons.Default.Settings) { onTap(); onSettings() }
             RailTool("桌面", Modifier.weight(1f), icon = Icons.Default.Home) {
-                onTap(); HidRemoteManager.sendKeyPress(HidReportBuilder.MOD_LEFT_GUI, HidReportBuilder.KEY_D)
+                onTap(); HidRemoteManager.sendHome()
             }
         }
     }
@@ -457,8 +457,8 @@ private fun performAction(
         ButtonAction.MUTE -> HidRemoteManager.sendConsumer(HidConstants.CONSUMER_MUTE)
         ButtonAction.VOL_DOWN -> HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN)
         ButtonAction.SWITCH_WIN -> HidRemoteManager.sendKeyPress(HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_TAB)
-        ButtonAction.DESKTOP -> HidRemoteManager.sendKeyPress(HidReportBuilder.MOD_LEFT_GUI, HidReportBuilder.KEY_D)
-        ButtonAction.BACK -> HidRemoteManager.sendKeyPress(HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_LEFT_ARROW)
+        ButtonAction.DESKTOP -> HidRemoteManager.sendHome()
+        ButtonAction.BACK -> HidRemoteManager.sendBack()
         ButtonAction.START -> HidRemoteManager.sendGuiKey()
         ButtonAction.SHORTCUTS -> if (!repeatOnly) nav.onShortcuts()
         ButtonAction.KEYBOARD -> if (!repeatOnly) nav.onKeyboard()

@@ -81,6 +81,13 @@ class SettingsStore(context: Context) {
     private val _reconnectOnStart = MutableStateFlow(bool("reconnectOnStart", true))
     val reconnectOnStart: StateFlow<Boolean> = _reconnectOnStart.asStateFlow()
 
+    /**
+     * 目标设备系统：false=Windows/Mac 电脑（默认），true=安卓设备（手机/电视/盒子）。
+     * 影响「返回」「桌面」两个键：电脑用 Alt+← / Win+D，安卓用 HID Consumer 的 AC Back(0x224)/AC Home(0x223)。
+     */
+    private val _androidDevice = MutableStateFlow(bool("androidDevice", false))
+    val androidDevice: StateFlow<Boolean> = _androidDevice.asStateFlow()
+
     // ---------- 模块化按钮布局 ----------
     /** 按钮网格布局：位置(slot) → 功能(action)。编辑界面暂不提供，但底层读写 API 已就绪。 */
     private val _buttonLayout = MutableStateFlow(
@@ -129,6 +136,7 @@ class SettingsStore(context: Context) {
     fun setAllowRotation(v: Boolean) { _allowRotation.value = v; save { putBoolean("allowRotation", v) } }
     fun setStartFullscreen(v: Boolean) { _startFullscreen.value = v; save { putBoolean("startFullscreen", v) } }
     fun setReconnectOnStart(v: Boolean) { _reconnectOnStart.value = v; save { putBoolean("reconnectOnStart", v) } }
+    fun setAndroidDevice(v: Boolean) { _androidDevice.value = v; save { putBoolean("androidDevice", v) } }
 
     fun resetAll() {
         save {
@@ -140,6 +148,7 @@ class SettingsStore(context: Context) {
             putBoolean("keyVibrate", true)
             putBoolean("allowRotation", true); putBoolean("startFullscreen", true)
             putBoolean("reconnectOnStart", true)
+            putBoolean("androidDevice", false)
             putString("buttonLayout", ButtonLayout.DEFAULT.serialize())
         }
         _vibrateOnTap.value = true; _pointerSpeed.value = 100f; _scrollSpeed.value = 80f
@@ -150,6 +159,7 @@ class SettingsStore(context: Context) {
         _keyVibrate.value = true
         _allowRotation.value = true; _startFullscreen.value = true
         _reconnectOnStart.value = true
+        _androidDevice.value = false
         _buttonLayout.value = ButtonLayout.DEFAULT
     }
 }
