@@ -4,7 +4,7 @@
 
 > 纯开源、免费、无广告、无账号、无网络请求。**电脑端无需安装任何软件**——手机通过标准蓝牙 HID 协议被识别为键盘和鼠标，配对即可用。
 
-- 现成安装包：[apks/掌控-v1.0.41.apk](apks/掌控-v1.0.41.apk)（正式签名，可直接覆盖安装）
+- 现成安装包：从 [GitHub Releases](https://github.com/zwerou/-Control-/releases) 下载 `Control.apk`（正式签名，可直接覆盖安装）
 - 自行编译：见 [编译](#编译) 与 [签名说明](SIGNING.md)
 - 当前版本：**v1.0.41**（versionCode 55），包名 `com.example.bluetoothremote`
 
@@ -26,7 +26,7 @@
 
 ### 1. 安装
 
-下载 [apks/掌控-v1.0.41.apk](apks/掌控-v1.0.41.apk) 直接安装，或从源码自行编译（见[编译](#编译)）。要求 Android 9（API 28）及以上。
+前往 [GitHub Releases](https://github.com/zwerou/-Control-/releases) 下载最新的 `Control.apk` 直接安装，或从源码自行编译（见[编译](#编译)）。要求 Android 9（API 28）及以上。
 
 ### 2. 连接（关键）
 
