@@ -351,7 +351,9 @@ internal fun Modifier.canvasEdit(
             if (aborted) return@awaitEachGesture
 
             if (lifted == false) {
-                // 轻点不再弹二级菜单（说明/移除/更换都收进元素左上角的 ? 圆按钮与详情页）
+                // 轻点组件本体：直接打开该元素的详情页（说明 / 移除 / 更换）。
+                // 不再用左上角 ? 圆按钮，改为点本体，交互更直接。
+                session.onDetail(latestItem)
                 return@awaitEachGesture
             }
 

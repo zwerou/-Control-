@@ -171,6 +171,34 @@ fun SettingsScreen(settings: SettingsStore) {
             }
         }
 
+        Section("音量键映射") {
+            SwitchSetting(
+                "启用音量键映射",
+                "开启后手机音量键改为遥控目标设备，长按可连发；手机系统音量不受影响",
+                volMapEnabled
+            ) { settings.setVolumeKeyMapEnabled(it) }
+            if (volMapEnabled) {
+                DividerLine()
+                VolumeKeyRow(
+                    title = "音量加键",
+                    action = currentVolAction(volUpActionId),
+                    fallbackId = volUpActionId
+                ) { pickVolumeKey = "up" }
+                DividerLine()
+                VolumeKeyRow(
+                    title = "音量减键",
+                    action = currentVolAction(volDownActionId),
+                    fallbackId = volDownActionId
+                ) { pickVolumeKey = "down" }
+                DividerLine()
+                Text(
+                    "映射打开时，音量键不会改变手机音量。关闭后恢复为系统音量键。",
+                    color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
+
         Section("飞鼠（陀螺仪指向）") {
             SwitchSetting("启用飞鼠", "遥控器页触控板右上角会出现「飞鼠」开关", airMouse) {
                 settings.setAirMouse(it)
@@ -200,34 +228,6 @@ fun SettingsScreen(settings: SettingsStore) {
         Section("键盘") {
             SwitchSetting("按键振动", "按下虚拟按键时振动", keyVibrate) {
                 settings.setKeyVibrate(it)
-            }
-        }
-
-        Section("音量键映射") {
-            SwitchSetting(
-                "启用音量键映射",
-                "开启后手机音量键改为遥控目标设备，长按可连发；手机系统音量不受影响",
-                volMapEnabled
-            ) { settings.setVolumeKeyMapEnabled(it) }
-            if (volMapEnabled) {
-                DividerLine()
-                VolumeKeyRow(
-                    title = "音量加键",
-                    action = currentVolAction(volUpActionId),
-                    fallbackId = volUpActionId
-                ) { pickVolumeKey = "up" }
-                DividerLine()
-                VolumeKeyRow(
-                    title = "音量减键",
-                    action = currentVolAction(volDownActionId),
-                    fallbackId = volDownActionId
-                ) { pickVolumeKey = "down" }
-                DividerLine()
-                Text(
-                    "映射打开时，音量键不会改变手机音量。关闭后恢复为系统音量键。",
-                    color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                )
             }
         }
 

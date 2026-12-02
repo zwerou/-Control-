@@ -629,37 +629,28 @@ private fun ItemHost(
             )
         }
 
-        // 左上角说明圆按钮：点击直接打开该组件的功能与说明（详情面板内含移除/更换）。
-        // 与右下角缩放标对称，取消原来的点击二级菜单。
-        if (editing) {
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .offset(x = (-3).dp, y = (-3).dp)
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(BgSurface.copy(alpha = 0.92f))
-                    .border(1.dp, Accent.copy(alpha = 0.55f), CircleShape)
-                    .clickable { edit!!.onDetail(item) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "?", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold
-                )
-            }
-        }
+        // 详情改为轻点组件本体（见 canvasEdit），不再显示左上角 ? 圆按钮。
 
-        // 右下角缩放手柄：拖动改尺寸，松手吸附网格
+        // 四角缩放手柄：只画一枚朝外的小箭头，紧贴边角、四方向都能拖。
+        // 触控区缩小并往角外偏，把中心留给「轻点本体打开详情」。
         if (editing) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = 3.dp, y = 3.dp)
-                    .size(30.dp)
-                    .resizeHandle(edit!!, item, siblings, canvasW, canvasH),
-                contentAlignment = Alignment.Center
-            ) {
-                ResizeHandleDot()
+            val handles = listOf(
+                Triple(Alignment.TopStart, ResizeCorner.TL, IntOffset(-5, -5)),
+                Triple(Alignment.TopEnd, ResizeCorner.TR, IntOffset(5, -5)),
+                Triple(Alignment.BottomStart, ResizeCorner.BL, IntOffset(-5, 5)),
+                Triple(Alignment.BottomEnd, ResizeCorner.BR, IntOffset(5, 5))
+            )
+            handles.forEach { (align, c, off) ->
+                Box(
+                    Modifier
+                        .align(align)
+                        .offset { off }
+                        .size(24.dp)
+                        .resizeHandle(edit!!, item, siblings, canvasW, canvasH, c),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ResizeHandleArrow(c)
+                }
             }
         }
     }
@@ -673,6 +664,47 @@ private fun ItemHost(
  * [snap] = true：把格数取整，只在松手时调用，完成"自动吸附"。
  */
 private class ResizeBox(val left: Float, val top: Float, val w: Float, val h: Float)
+
+/** 缩放角：拖哪个角，就固定对面的角。 */
+private enum class ResizeCorner { TL, TR, BL, BR }
+
+/**
+ * 四角缩放：用镜像变换把「上 / 左」方向的角都翻成右下角，
+ * 复用 [resizeBox] 那套已验证的锚点 / 邻居 / 吸附约束，再把结果镜像回来。
+ *
+ * 水平镜像 x' = 1 - x（左列角），垂直镜像 y' = 1 - y（上行角）；
+ * 镜像后「向外拖」= 镜像空间里的「向右下拖」，位移相应取反。
+ */
+private fun resizeBoxAtCorner(
+    item: PageItem,
+    siblings: List<PageItem>,
+    corner: ResizeCorner,
+    dxPx: Float,
+    dyPx: Float,
+    canvasW: Float,
+    canvasH: Float,
+    snap: Boolean
+): ResizeBox {
+    val mirrorX = corner == ResizeCorner.TL || corner == ResizeCorner.BL
+    val mirrorY = corner == ResizeCorner.TL || corner == ResizeCorner.TR
+
+    fun mirror(it: PageItem): PageItem = it.copy(
+        cx = if (mirrorX) 1f - it.cx else it.cx,
+        cy = if (mirrorY) 1f - it.cy else it.cy
+    )
+
+    val box = resizeBox(
+        mirror(item),
+        if (mirrorX || mirrorY) siblings.map { mirror(it) } else siblings,
+        if (mirrorX) -dxPx else dxPx,
+        if (mirrorY) -dyPx else dyPx,
+        canvasW, canvasH, snap
+    )
+
+    val left = if (mirrorX) 1f - box.left - box.w else box.left
+    val top = if (mirrorY) 1f - box.top - box.h else box.top
+    return ResizeBox(left, top, box.w, box.h)
+}
 
 /** 从当前左上角出发，还能向右 / 向下占多少格（至少 1 格）。 */
 private fun maxColsFrom(left: Float): Int =
@@ -887,10 +919,10 @@ private fun Modifier.splitHandle(
 }
 
 /**
- * 右下角缩放手柄的手势：按下即锁定缩放，避免和长按移动同时生效。
+ * 四角缩放手柄的手势：按下即锁定缩放，避免和长按移动同时生效。
  *
  * 这里刻意用 MotionEvent 的 **rawX / rawY**（屏幕绝对坐标）算位移，而不是
- * Compose 的 `change.position`。手柄挂在元素右下角，元素一边放大手柄一边往右下走，
+ * Compose 的 `change.position`。手柄挂在元素角上，元素一边放大手柄一边跟着走，
  * `change.position` 是相对手柄自身的局部坐标，会把手柄自己挪动的距离一起算进去，
  * 于是每帧位移被抵消、总位移忽大忽小——表现就是尺寸乱跳、松手回到原样。
  * raw 坐标只跟手指在屏幕上的位置有关，与元素怎么伸缩无关。
@@ -902,7 +934,8 @@ private fun Modifier.resizeHandle(
     item: PageItem,
     siblings: List<PageItem>,
     canvasW: Float,
-    canvasH: Float
+    canvasH: Float,
+    corner: ResizeCorner
 ): Modifier {
     val context = LocalContext.current
     val drag = session.drag
@@ -933,8 +966,8 @@ private fun Modifier.resizeHandle(
                     val dy = ev.rawY - gesture.startY
                     if (abs(dx) > 3f || abs(dy) > 3f) gesture.moved = true
                     if (latestCanvasW > 0f && latestCanvasH > 0f) {
-                        val box = resizeBox(
-                            cur, latestSiblings, dx, dy,
+                        val box = resizeBoxAtCorner(
+                            cur, latestSiblings, corner, dx, dy,
                             latestCanvasW, latestCanvasH, snap = false
                         )
                         drag.updateResize(box.w, box.h, box.left + box.w / 2f, box.top + box.h / 2f)
@@ -951,8 +984,8 @@ private fun Modifier.resizeHandle(
                     val dx = ev.rawX - gesture.startX
                     val dy = ev.rawY - gesture.startY
                     // 松手取整：预览与落库用同一套计算，避免松手瞬间跳一下
-                    val box = resizeBox(
-                        cur, latestSiblings, dx, dy,
+                    val box = resizeBoxAtCorner(
+                        cur, latestSiblings, corner, dx, dy,
                         latestCanvasW, latestCanvasH, snap = true
                     )
                     val cx = box.left + box.w / 2f
@@ -979,34 +1012,24 @@ private class ResizeGesture {
     var moved = false
 }
 
-/** 手柄视觉：半透明圆角方块 + 右下角标，不抢内容的视觉重心。 */
+/**
+ * 四角缩放箭头：只画一枚朝角外侧的折角箭头，没有圆框，尽量不遮挡内容。
+ * 箭头顶点贴在角上，两条短线沿边指向元素外侧，暗示「往这个方向拖」。
+ */
 @Composable
-private fun ResizeHandleDot() {
-    Canvas(Modifier.size(18.dp)) {
-        drawRoundRect(
-            color = Accent.copy(alpha = 0.20f),
-            size = size,
-            cornerRadius = CornerRadius(9.dp.toPx())
-        )
-        drawRoundRect(
-            color = Accent.copy(alpha = 0.85f),
-            size = size,
-            cornerRadius = CornerRadius(9.dp.toPx()),
-            style = Stroke(1.dp.toPx())
-        )
-        val stroke = 1.6.dp.toPx()
-        drawLine(
-            Accent,
-            Offset(size.width * 0.36f, size.height * 0.64f),
-            Offset(size.width * 0.64f, size.height * 0.64f),
-            stroke
-        )
-        drawLine(
-            Accent,
-            Offset(size.width * 0.64f, size.height * 0.36f),
-            Offset(size.width * 0.64f, size.height * 0.64f),
-            stroke
-        )
+private fun ResizeHandleArrow(corner: ResizeCorner) {
+    val sx = if (corner == ResizeCorner.TL || corner == ResizeCorner.BL) -1f else 1f
+    val sy = if (corner == ResizeCorner.TL || corner == ResizeCorner.TR) -1f else 1f
+    Canvas(Modifier.size(16.dp)) {
+        val stroke = 1.8.dp.toPx()
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val arm = size.width * 0.30f
+        // 箭头顶点朝角外，两条臂往中心收
+        val tipX = cx + sx * arm
+        val tipY = cy + sy * arm
+        drawLine(Accent, Offset(cx - sx * arm, tipY), Offset(tipX, tipY), stroke)
+        drawLine(Accent, Offset(tipX, cy - sy * arm), Offset(tipX, tipY), stroke)
     }
 }
 
@@ -1700,8 +1723,18 @@ private fun TouchSurface(
                         // 会被双击窗口吞掉，表现为长按一次正常、下一次没反应。
                         var maybeDouble = doubleTap
                         var dragging = false
-                        // 判定「进入拖动」的那一帧：arm 已被清掉，但这一帧位移也必须冻结，
-                        // 否则快速滑动时单帧位移很大，左键按下瞬间光标已经跳出原点。
+                        // 双击第二下是否已在「按下瞬间」提前按下左键（仅非飞鼠）。
+                        // 触控板双击拖动：若等滑动超过阈值才按左键，判定延迟会让光标先跑掉、
+                        // 起点偏移；改为按下即按左键，位移从第一帧连续跟手，不冻结。
+                        // 飞鼠模式双击拖动走传感器路径（原点已验证正常），这里不碰。
+                        var doubleLeftHeld = false
+                        if (doubleTap && !airMouseActive) {
+                            HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
+                            doubleLeftHeld = true
+                            airHold.dragButton = HidReportBuilder.MOUSE_LEFT
+                        }
+                        // 判定「进入长按拖动」的那一帧：arm 已被清掉，但这一帧位移也必须冻结，
+                        // 否则快速滑动时单帧位移很大，右键按下瞬间光标已经跳出原点。
                         var dragJustStarted = false
                         var velX = 0f
                         var velY = 0f
@@ -1759,6 +1792,12 @@ private fun TouchSurface(
                                 armed = false
                                 airHold.armed = false
                                 airHold.releaseButton()
+                                // 双击提前按下的左键也要释放，并取消待拖状态
+                                if (doubleLeftHeld) {
+                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+                                    doubleLeftHeld = false
+                                    if (airHold.dragButton == HidReportBuilder.MOUSE_LEFT) airHold.dragButton = 0
+                                }
                             }
 
                             if (maxPointers == 1) {
@@ -1787,21 +1826,29 @@ private fun TouchSurface(
                                         dragJustStarted = true
                                         beginDrag(HidReportBuilder.MOUSE_RIGHT)
                                     } else if (maybeDouble) {
-                                        // 双击的第二下按住并移动 → 双击拖动，走左键。
-                                        // 双击不冻结位移：光标从第二下按下起就连续跟手，
-                                        // 左键在当前光标位置按下，拖动起点恒为按下点。
-                                        // （若像长按那样冻结判定帧，快速滑动时该帧位移大、
-                                        // 被丢弃得多，起点就会随速度跑偏——正是本问题的根因。）
+                                        // 双击第二下滑动 → 左键已在按下瞬间锁定（见 doubleLeftHeld），
+                                        // 这里只标记进入拖动，绝不能重复 sendMouseButton(true)。
                                         longJob?.cancel()
                                         maybeDouble = false
-                                        beginDrag(HidReportBuilder.MOUSE_LEFT)
+                                        if (doubleLeftHeld) {
+                                            // 已在原点按下左键，直接置拖动状态，位移继续跟手
+                                            dragging = true
+                                            airHold.armed = false
+                                            airHold.doublePending = false
+                                            if (!airHold.dragging) {
+                                                airHold.dragging = true
+                                                airHold.dragButton = HidReportBuilder.MOUSE_LEFT
+                                            }
+                                        } else {
+                                            beginDrag(HidReportBuilder.MOUSE_LEFT)
+                                        }
                                     }
                                 }
                                 // 冻结只用于长按（用户认可长按从原点起拖）：
                                 //  1) 长按已触发、尚未判定拖动 —— 光标留在原点；
                                 //  2) 判定长按拖动的那一帧 —— 该帧位移可能很大，丢弃以保证原点。
-                                // 双击拖动不冻结：光标从第二下按下起连续跟手，起点恒为按下点，
-                                // 不会因滑动快慢（每帧位移大小）而跑偏。
+                                // 双击拖动不冻结：左键在按下瞬间就锁定，位移从第一帧连续跟手，
+                                // 起点恒为按下点，没有「等阈值判定」带来的延迟偏移。
                                 if ((armed && !dragging) || dragJustStarted) {
                                     // 冻结，不累加也不发送
                                 } else {
@@ -1844,6 +1891,13 @@ private fun TouchSurface(
                                 } else if (dragBtn != 0) {
                                     HidRemoteManager.sendMouseButton(dragBtn, false)
                                 }
+                            }
+                            doubleLeftHeld -> {
+                                // 双击第二下按下即按了左键，但没进入拖动（纯双击 / 微小移动）：
+                                // 松手释放这次按下即构成一次完整单击，不能再用 sendMouseClick 重复按。
+                                HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+                                // 保留双击节奏：这一下算有效单击，供后续可能的连续双击
+                                lastTapAt = System.currentTimeMillis()
                             }
                             armed -> {
                                 // 长按后手指没滑动、陀螺仪也只是微抖：无条件振动 + 右键。
