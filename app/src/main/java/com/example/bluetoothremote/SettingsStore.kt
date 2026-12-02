@@ -381,17 +381,33 @@ class SettingsStore(context: Context) {
     fun setItemBox(itemId: String, cx: Float, cy: Float, w: Float, h: Float) {
         mutateActive { page ->
             val cur = page.items.firstOrNull { it.id == itemId } ?: return@mutateActive page
-            val left = (cx - w / 2f).coerceIn(0f, 1f)
-            val top = (cy - h / 2f).coerceIn(0f, 1f)
-            // 兜底：放大不得压住邻居，按最近的一条边截断（手势层已实时夹过，这里防脏数据）
-            val (maxW, maxH) = PageLayout.growLimit(page.items, itemId, left, top, w, h)
-            val fw = if (maxW >= PageGrid.CELL_W) w.coerceAtMost(maxW) else w
-            val fh = if (maxH >= PageGrid.CELL_H) h.coerceAtMost(maxH) else h
+            var fw = w.coerceIn(0.06f, 1f)
+            var fh = h.coerceIn(0.04f, 1f)
+            // 方向盘这类等比组件强制正方形，避免历史数据里 2×3 这种被拉扁的形态
+            if (cur.kind.uniform) {
+                val side = minOf(fw, fh)
+                fw = side
+                fh = side
+            }
+            val left = (cx - fw / 2f).coerceIn(0f, (1f - fw).coerceAtLeast(0f))
+            val top = (cy - fh / 2f).coerceIn(0f, (1f - fh).coerceAtLeast(0f))
+
+            // 与邻居的重叠数量：只有在"变得更糟"时才拒绝写入。
+            // 允许不变或变少，这样历史上已经被压住的元素可以靠缩小自己救回来。
+            fun overlapCount(l: Float, t: Float, ww: Float, hh: Float): Int = page.items.count {
+                it.id != itemId && PageLayout.overlaps(
+                    l + ww / 2f, t + hh / 2f, ww, hh, it.cx, it.cy, it.w, it.h
+                )
+            }
+            val before = overlapCount(cur.cx - cur.w / 2f, cur.cy - cur.h / 2f, cur.w, cur.h)
+            val after = overlapCount(left, top, fw, fh)
+            if (after > before) return@mutateActive page
+
             val updated = cur.copy(
                 cx = (left + fw / 2f).coerceIn(0f, 1f),
                 cy = (top + fh / 2f).coerceIn(0f, 1f),
-                w = fw.coerceIn(0.06f, 1f),
-                h = fh.coerceIn(0f, 1f)
+                w = fw,
+                h = fh
             )
             page.withItems(page.items.map { if (it.id == itemId) updated else it })
         }

@@ -9,6 +9,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.view.MotionEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,6 +70,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -686,8 +688,9 @@ private fun resizeBox(
 ): ResizeBox {
     val left = item.cx - item.w / 2f
     val top = item.cy - item.h / 2f
-    val maxCols = maxColsFrom(left)
-    val maxRows = maxRowsFrom(top)
+
+    val curCols = (item.w / PageGrid.CELL_W).coerceAtLeast(0.5f)
+    val curRows = (item.h / PageGrid.CELL_H).coerceAtLeast(0.5f)
 
     // 各类组件的最小尺寸：方向盘 2×2，触控板整体至少 3×2（内部再保证触控板 2 格、滚动条半格），
     // 音量条至少 1×3（竖条太短不好按）
@@ -703,67 +706,103 @@ private fun resizeBox(
         else -> 1
     }
 
-    // 1. 按手指位移算出理想格数（snap = false 时是连续值，1:1 跟手）
+    // 手指位移换算成格数变化
+    val dCols = dxPx / (canvasW * PageGrid.CELL_W)
+    val dRows = dyPx / (canvasH * PageGrid.CELL_H)
+    val dUniform = if (abs(dCols) >= abs(dRows)) dCols else dRows
+
+    // 网格右 / 下边界
+    val gridMaxCols = maxColsFrom(left).toFloat()
+    val gridMaxRows = maxRowsFrom(top).toFloat()
+
+    /**
+     * 邻居边界：**只限制放大**。
+     * 旧实现把结果无条件 `coerceAtMost`，一旦页面里已经有一点重叠，
+     * 邻居算出来的上限会比最小尺寸还小，缩小时会把触控板一路压成 1 格宽。
+     * 缩小只需要尊重 min，放大才需要停在邻居边上。
+     */
+    fun limitGrow(cols: Float, rows: Float): Pair<Float, Float> {
+        val (maxW, maxH) = PageLayout.growLimit(
+            siblings, item.id, left, top,
+            cols * PageGrid.CELL_W, rows * PageGrid.CELL_H
+        )
+        var c = cols
+        var r = rows
+        if (c > curCols) c = minOf(c, maxW / PageGrid.CELL_W)
+        if (r > curRows) r = minOf(r, maxH / PageGrid.CELL_H)
+        return c to r
+    }
+
     var cols: Float
     var rows: Float
     if (item.kind.uniform) {
         // 等比：横纵位移里取变化更大的方向，最终宽高格数相同
-        val dCols = dxPx / (canvasW * PageGrid.CELL_W)
-        val dRows = dyPx / (canvasH * PageGrid.CELL_H)
-        val d = if (abs(dCols) >= abs(dRows)) dCols else dRows
-        val limit = minOf(maxCols, maxRows)
-        val lo = minOf(minCols, limit)
-        val raw = (item.w / PageGrid.CELL_W + d).coerceIn(lo.toFloat(), limit.toFloat())
-        cols = raw
-        rows = raw
+        cols = (curCols + dUniform).coerceAtLeast(minCols.toFloat())
+        rows = cols
+        if (cols > curCols) {
+            val k = minOf(cols, gridMaxCols, gridMaxRows)
+            // 邻邻居：先按正方形探一次，再复用同一上限
+            val (c2, r2) = limitGrow(k, k)
+            val k2 = minOf(c2, r2)
+            cols = k2
+            rows = k2
+        } else {
+            rows = cols
+        }
     } else {
-        val loCols = minOf(minCols, maxCols)
-        val loRows = minOf(minRows, maxRows)
-        cols = (item.w / PageGrid.CELL_W + dxPx / (canvasW * PageGrid.CELL_W))
-            .coerceIn(loCols.toFloat(), maxCols.toFloat())
-        rows = (item.h / PageGrid.CELL_H + dyPx / (canvasH * PageGrid.CELL_H))
-            .coerceIn(loRows.toFloat(), maxRows.toFloat())
+        cols = (curCols + dCols).coerceAtLeast(minCols.toFloat()).coerceAtMost(gridMaxCols)
+        rows = (curRows + dRows).coerceAtLeast(minRows.toFloat()).coerceAtMost(gridMaxRows)
+        val (c2, r2) = limitGrow(cols, rows)
+        cols = c2
+        rows = r2
     }
 
-    // 2. 已有元素挡路就停在它的边上：宽度看右侧、高度看下方，贴边不算重叠
-    val (maxW, maxH) = PageLayout.growLimit(
-        siblings, item.id, left, top,
-        cols * PageGrid.CELL_W, rows * PageGrid.CELL_H
-    )
-    cols = cols.coerceAtMost(maxW / PageGrid.CELL_W)
-    rows = rows.coerceAtMost(maxH / PageGrid.CELL_H)
-
-    if (item.kind.uniform) {
-        val k = minOf(cols, rows)
-        cols = k
-        rows = k
-    }
-
-    // 3. 松手时取整吸附。向上取整可能越过邻居边界，此时退回整格下限
+    // 松手时取整吸附。按拖动方向决定进 / 退，避免"只差一点点就整格跳回去"
     if (snap) {
-        fun fits(c: Int, r: Int): Boolean = !PageLayout.isOccupied(
-            siblings, item.id,
-            left + c * PageGrid.CELL_W / 2f, top + r * PageGrid.CELL_H / 2f,
-            c * PageGrid.CELL_W, r * PageGrid.CELL_H
-        )
-        var c = cols.roundToInt().coerceAtLeast(minCols)
-        var r = rows.roundToInt().coerceAtLeast(minRows)
+        fun snapAxis(v: Float, d: Float, lo: Int): Float {
+            val n = when {
+                d > 0.25f -> ceil(v - 0.001f)
+                d < -0.25f -> floor(v + 0.001f)
+                else -> v.roundToInt().toFloat()
+            }
+            return n.coerceAtLeast(lo.toFloat())
+        }
+        var c = snapAxis(cols, if (item.kind.uniform) dUniform else dCols, minCols)
+        var r = snapAxis(rows, if (item.kind.uniform) dUniform else dRows, minRows)
         if (item.kind.uniform) {
             val k = minOf(c, r)
             c = k
             r = k
         }
-        if (!fits(c, r)) {
-            c = floor(cols + 0.001f).toInt().coerceAtLeast(minCols)
-            r = floor(rows + 0.001f).toInt().coerceAtLeast(minRows)
+        if (c > curCols) c = minOf(c, gridMaxCols, floor(gridMaxCols + 0.001f))
+        if (r > curRows) r = minOf(r, gridMaxRows, floor(gridMaxRows + 0.001f))
+
+        fun fits(cc: Int, rr: Int): Boolean = !PageLayout.isOccupied(
+            siblings, item.id,
+            left + cc * PageGrid.CELL_W / 2f, top + rr * PageGrid.CELL_H / 2f,
+            cc * PageGrid.CELL_W, rr * PageGrid.CELL_H
+        )
+        if (!fits(c.toInt(), r.toInt())) {
+            c = floor(cols + 0.001f).coerceAtLeast(minCols.toFloat())
+            r = floor(rows + 0.001f).coerceAtLeast(minRows.toFloat())
             if (item.kind.uniform) {
                 val k = minOf(c, r)
                 c = k
                 r = k
             }
         }
-        cols = c.toFloat()
-        rows = r.toFloat()
+        // 实在放不下就保持原尺寸，绝不能把重叠的脏数据写回去
+        if (!fits(c.toInt(), r.toInt())) {
+            c = curCols
+            r = curRows
+        }
+        cols = c
+        rows = r
+        if (item.kind.uniform) {
+            val k = minOf(cols, rows)
+            cols = k
+            rows = k
+        }
     }
 
     return ResizeBox(left, top, cols * PageGrid.CELL_W, rows * PageGrid.CELL_H)
@@ -836,10 +875,13 @@ private fun Modifier.splitHandle(
 /**
  * 右下角缩放手柄的手势：按下即锁定缩放，避免和长按移动同时生效。
  *
- * 位移必须用**根坐标**累计：元素变大时手柄会跟着往右下走，如果直接用
- * `change.position`（相对手柄自身），手柄的位移会抵消手指的位移，
- * 表现为"刚拖大一格，马上又缩回去"。
+ * 这里刻意用 MotionEvent 的 **rawX / rawY**（屏幕绝对坐标）算位移，而不是
+ * Compose 的 `change.position`。手柄挂在元素右下角，元素一边放大手柄一边往右下走，
+ * `change.position` 是相对手柄自身的局部坐标，会把手柄自己挪动的距离一起算进去，
+ * 于是每帧位移被抵消、总位移忽大忽小——表现就是尺寸乱跳、松手回到原样。
+ * raw 坐标只跟手指在屏幕上的位置有关，与元素怎么伸缩无关。
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun Modifier.resizeHandle(
     session: EditSession,
@@ -853,58 +895,74 @@ private fun Modifier.resizeHandle(
     val latest by rememberUpdatedState(item)
     // 页面上其他元素：缩放时用来"顶住"邻居，不让自己覆盖别人
     val latestSiblings by rememberUpdatedState(siblings)
-    val coords = remember { CoordRef() }
+    val latestCanvasW by rememberUpdatedState(canvasW)
+    val latestCanvasH by rememberUpdatedState(canvasH)
+    val gesture = remember { ResizeGesture() }
 
-    return this
-        .onGloballyPositioned { coords.value = it }
-        .pointerInput(item.id) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            down.consume()
-            val cur = latest
-            drag.beginResize(cur.id, cur.w, cur.h, cur.cx, cur.cy)
-            editLiftHaptic(context)
+    return this.pointerInteropFilter { ev ->
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val cur = latest
+                gesture.item = cur
+                gesture.startX = ev.rawX
+                gesture.startY = ev.rawY
+                gesture.moved = false
+                drag.beginResize(cur.id, cur.w, cur.h, cur.cx, cur.cy)
+                editLiftHaptic(context)
+                true
+            }
 
-            // 位移统一换算到根坐标，并且每次都用"当前帧坐标 - 按下时坐标"的绝对值，
-            // 不再逐帧累加：手柄随元素放大而移动时，局部坐标会跟着变，
-            // 累加会把这段位移一起算进去，表现为拖过可用范围后尺寸反而回缩。
-            fun rootOf(pos: Offset): Offset = coords.toRoot(pos)
-            val startRoot = rootOf(down.position)
-
-            var totalX = 0f
-            var totalY = 0f
-
-            // 预览尺寸完全由 resizeBox(总位移) 推导，松手时用同一套计算取整落库。
-            // 不再做"只许变大"的包络：那样往里拖时预览不动，松手又按真实位移取整，
-            // 表现就是尺寸乱跳、看着永远调不了。
-            while (true) {
-                val ev = awaitPointerEvent()
-                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                val root = rootOf(ch.position)
-                totalX = root.x - startRoot.x
-                totalY = root.y - startRoot.y
-
-                if (canvasW > 0f && canvasH > 0f) {
-                    val box = resizeBox(cur, latestSiblings, totalX, totalY, canvasW, canvasH, snap = false)
-                    drag.updateResize(box.w, box.h, box.left + box.w / 2f, box.top + box.h / 2f)
+            MotionEvent.ACTION_MOVE -> {
+                val cur = gesture.item
+                if (cur != null) {
+                    val dx = ev.rawX - gesture.startX
+                    val dy = ev.rawY - gesture.startY
+                    if (abs(dx) > 3f || abs(dy) > 3f) gesture.moved = true
+                    if (latestCanvasW > 0f && latestCanvasH > 0f) {
+                        val box = resizeBox(
+                            cur, latestSiblings, dx, dy,
+                            latestCanvasW, latestCanvasH, snap = false
+                        )
+                        drag.updateResize(box.w, box.h, box.left + box.w / 2f, box.top + box.h / 2f)
+                    }
                 }
-                if (!ch.pressed) break
-                ch.consume()
+                true
             }
 
-            val moved = abs(totalX) > 2f || abs(totalY) > 2f
-            if (moved && canvasW > 0f && canvasH > 0f) {
-                // 松手先取整吸附，再把预览切到同一尺寸，最后落库，避免闪回
-                val box = resizeBox(cur, latestSiblings, totalX, totalY, canvasW, canvasH, snap = true)
-                val cx = box.left + box.w / 2f
-                val cy = box.top + box.h / 2f
-                drag.updateResize(box.w, box.h, cx, cy)
-                session.onCommitResize(cur, cx, cy, box.w, box.h)
-                editDropHaptic(context)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val cur = gesture.item
+                if (cur != null && ev.actionMasked == MotionEvent.ACTION_UP &&
+                    gesture.moved && latestCanvasW > 0f && latestCanvasH > 0f
+                ) {
+                    val dx = ev.rawX - gesture.startX
+                    val dy = ev.rawY - gesture.startY
+                    // 松手取整：预览与落库用同一套计算，避免松手瞬间跳一下
+                    val box = resizeBox(
+                        cur, latestSiblings, dx, dy,
+                        latestCanvasW, latestCanvasH, snap = true
+                    )
+                    val cx = box.left + box.w / 2f
+                    val cy = box.top + box.h / 2f
+                    drag.updateResize(box.w, box.h, cx, cy)
+                    session.onCommitResize(cur, cx, cy, box.w, box.h)
+                    editDropHaptic(context)
+                }
+                gesture.item = null
+                drag.endResize()
+                true
             }
-            drag.endResize()
+
+            else -> true
         }
     }
+}
+
+/** 一次缩放手势的临时状态：起点屏幕坐标 + 按下时的元素快照。 */
+private class ResizeGesture {
+    var startX = 0f
+    var startY = 0f
+    var item: PageItem? = null
+    var moved = false
 }
 
 /** 手柄视觉：半透明圆角方块 + 右下角标，不抢内容的视觉重心。 */
