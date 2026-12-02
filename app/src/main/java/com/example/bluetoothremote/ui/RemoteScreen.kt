@@ -717,14 +717,12 @@ private fun resizeBox(
 
     /**
      * 邻居边界：**只限制放大**。
-     * 旧实现把结果无条件 `coerceAtMost`，一旦页面里已经有一点重叠，
-     * 邻居算出来的上限会比最小尺寸还小，缩小时会把触控板一路压成 1 格宽。
-     * 缩小只需要尊重 min，放大才需要停在邻居边上。
+     * 判定用的宽高固定为按下时的尺寸，整个手势期间不随预览变大而变，
+     * 否则目标越大纳入判断的邻居越多、上限越小，继续外拖就会缩回去。
      */
     fun limitGrow(cols: Float, rows: Float): Pair<Float, Float> {
         val (maxW, maxH) = PageLayout.growLimit(
-            siblings, item.id, left, top,
-            cols * PageGrid.CELL_W, rows * PageGrid.CELL_H
+            siblings, item.id, left, top, item.w, item.h
         )
         var c = cols
         var r = rows
@@ -733,25 +731,22 @@ private fun resizeBox(
         return c to r
     }
 
+    // 等比组件的「墙」：沿对角线第一次碰到邻居或画布边界，手势期间恒定
+    val uniformCap = PageLayout.uniformGrowLimit(
+        siblings, item.id, left, top, PageGrid.CELL_W, PageGrid.CELL_H
+    ).toFloat()
+
     var cols: Float
     var rows: Float
     if (item.kind.uniform) {
         // 等比：横纵位移里取变化更大的方向，最终宽高格数相同
-        cols = (curCols + dUniform).coerceAtLeast(minCols.toFloat())
-        rows = cols
-        if (cols > curCols) {
-            val k = minOf(cols, gridMaxCols, gridMaxRows)
-            // 邻居：先按正方形探一次，再复用同一上限
-            val (c2, r2) = limitGrow(k, k)
-            // 被邻居或画布边界卡住时停在当前尺寸。
-            // 不能直接用 minOf(c2, r2)：继续往外拖时上限可能比当前还小，
-            // 预览就会"越拖越小"，正是方向盘拖到最大后再拖一点突然缩小的原因。
-            val k2 = minOf(c2, r2).coerceAtLeast(curCols)
-            cols = k2
-            rows = k2
-        } else {
-            rows = cols
+        var k = (curCols + dUniform).coerceAtLeast(minCols.toFloat())
+        if (k > curCols) {
+            // 上限低于当前尺寸说明历史布局本来就压着邻居，保持原样（不回缩也不放大）
+            k = minOf(k, if (uniformCap >= curCols) uniformCap else curCols)
         }
+        cols = k
+        rows = k
     } else {
         cols = (curCols + dCols).coerceAtLeast(minCols.toFloat()).coerceAtMost(gridMaxCols)
         rows = (curRows + dRows).coerceAtLeast(minRows.toFloat()).coerceAtMost(gridMaxRows)
@@ -770,15 +765,17 @@ private fun resizeBox(
             }
             return n.coerceAtLeast(lo.toFloat())
         }
-        var c = snapAxis(cols, if (item.kind.uniform) dUniform else dCols, minCols)
-        var r = snapAxis(rows, if (item.kind.uniform) dUniform else dRows, minRows)
+        var c: Float
+        var r: Float
         if (item.kind.uniform) {
-            val k = minOf(c, r)
+            var k = snapAxis(cols, dUniform, minCols)
+            if (k > curCols) k = minOf(k, if (uniformCap >= curCols) uniformCap else curCols)
             c = k
             r = k
+        } else {
+            c = snapAxis(cols, dCols, minCols).coerceAtMost(gridMaxCols)
+            r = snapAxis(rows, dRows, minRows).coerceAtMost(gridMaxRows)
         }
-        if (c > curCols) c = minOf(c, gridMaxCols, floor(gridMaxCols + 0.001f))
-        if (r > curRows) r = minOf(r, gridMaxRows, floor(gridMaxRows + 0.001f))
 
         // 判定标准必须是「重叠不比当前更糟」，而不是「完全不许重叠」。
         // 旧实现用 isOccupied：只要方向盘原本就压着邻居（历史布局或邻居放大过），
@@ -815,16 +812,6 @@ private fun resizeBox(
             val k = minOf(cols, rows)
             cols = k
             rows = k
-        }
-
-        // 放大手势绝不回缩：上面的边界 / 邻居 / 取整限制如果算出比按下时还小，
-        // 说明是"卡住了"而不是用户想缩小——保持当前边长，避免拖到最大后再拖一点突然变小。
-        if (item.kind.uniform && dUniform > 0.25f) {
-            val keep = minOf(curCols, curRows).coerceAtLeast(minCols.toFloat())
-            if (cols < keep) {
-                cols = keep
-                rows = keep
-            }
         }
     }
 

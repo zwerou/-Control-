@@ -2,6 +2,7 @@ package com.example.bluetoothremote
 
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -462,6 +463,44 @@ object PageLayout {
             }
         }
         return maxW.coerceAtLeast(0f) to maxH.coerceAtLeast(0f)
+    }
+
+    /**
+     * 固定左上角、按格子等比向右下放大时，最大能放到几格（正方形）。
+     *
+     * 与 [growLimit] 的关键区别：这里算的是「沿对角线扫过去第一次碰到邻居」的墙，
+     * 结果只跟左上角和邻居位置有关，**不随每帧目标尺寸变化**。
+     * 旧实现把每帧目标宽高带进 growLimit，目标越大覆盖到的邻居越多、算出的上限越小，
+     * 于是拖到某一格后继续往外拖，预览反而缩回去。
+     */
+    fun uniformGrowLimit(
+        items: List<PageItem>,
+        ignoreId: String,
+        left: Float,
+        top: Float,
+        cellW: Float,
+        cellH: Float
+    ): Int {
+        // 画布右 / 下边界
+        var cap = minOf(
+            ((1f - left) / cellW + 0.001f).toInt(),
+            ((1f - top) / cellH + 0.001f).toInt()
+        ).coerceAtLeast(1)
+
+        items.forEach {
+            if (it.id == ignoreId) return@forEach
+            val l = it.cx - it.w / 2f
+            val r = it.cx + it.w / 2f
+            val t = it.cy - it.h / 2f
+            val b = it.cy + it.h / 2f
+            // 完全在左上方向，向右下扩张永远碰不到
+            if (r <= left + EPS || b <= top + EPS) return@forEach
+
+            // 第几格开始压上：横纵分别算，取先到的那个
+            val reach = maxOf((l - left) / cellW, (t - top) / cellH)
+            cap = if (reach <= 0f) 0 else minOf(cap, floor(reach + 0.001f).toInt())
+        }
+        return cap.coerceAtLeast(0)
     }
 
     /** 两个矩形的交叠面积（归一化坐标，不相交为 0）。 */
