@@ -223,23 +223,6 @@ private fun PortraitCanvas(
                 )
             }
 
-            // 单击元素后弹出的二级菜单：贴在元素旁边，像桌面图标的长按菜单
-            if (edit != null && edit.menuFor != null) {
-                val target = page.items.find { it.id == edit.menuFor }
-                if (target != null) {
-                    EditItemMenu(
-                        item = target,
-                        canvasW = canvasW,
-                        canvasH = canvasH,
-                        originX = originX,
-                        originY = originY,
-                        onReplace = { edit.onReplace(target) },
-                        onRemove = { edit.onRemove(target.id) },
-                        onDetail = { edit.onDetail(target) },
-                        onDismiss = edit.onMenuDismiss
-                    )
-                }
-            }
         }
 }
 
@@ -644,6 +627,26 @@ private fun ItemHost(
                     .matchParentSize()
                     .border(2.dp, OnlineGreen, RoundedCornerShape(corner))
             )
+        }
+
+        // 左上角说明圆按钮：点击直接打开该组件的功能与说明（详情面板内含移除/更换）。
+        // 与右下角缩放标对称，取消原来的点击二级菜单。
+        if (editing) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = (-3).dp, y = (-3).dp)
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(BgSurface.copy(alpha = 0.92f))
+                    .border(1.dp, Accent.copy(alpha = 0.55f), CircleShape)
+                    .clickable { edit!!.onDetail(item) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "?", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold
+                )
+            }
         }
 
         // 右下角缩放手柄：拖动改尺寸，松手吸附网格

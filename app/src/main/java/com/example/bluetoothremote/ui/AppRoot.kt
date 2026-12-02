@@ -61,8 +61,6 @@ fun AppRoot(settings: SettingsStore) {
     var airActive by rememberSaveable { mutableStateOf(false) }
     // 布局编辑：关闭 / 编辑
     var editMode by remember { mutableStateOf(EditMode.OFF) }
-    // 编辑态单击元素后打开的二级菜单
-    var menuFor by remember { mutableStateOf<String?>(null) }
     var picker by remember { mutableStateOf<PickerState?>(null) }
     val dragState = remember { DragState() }
     val currentPage by settings.activePage.collectAsState()
@@ -72,7 +70,6 @@ fun AppRoot(settings: SettingsStore) {
 
     fun exitEdit() {
         editMode = EditMode.OFF
-        menuFor = null
         picker = null
         dragState.end()
     }
@@ -82,16 +79,14 @@ fun AppRoot(settings: SettingsStore) {
         if (page != Page.Remote) exitEdit()
     }
 
-    // 切换页面时收起二级菜单和面板，避免指向上一页的元素
+    // 切换页面时收起面板，避免指向上一页的元素
     LaunchedEffect(currentPage.id) {
-        menuFor = null
         picker = null
     }
 
-    // 系统返回键：面板 → 菜单 → 二级菜单 → 编辑 → 页面
+    // 系统返回键：面板 → 详情/选择面板 → 编辑 → 页面
     BackHandler(enabled = overlay != 0) { overlay = 0 }
     BackHandler(enabled = picker != null) { picker = null }
-    BackHandler(enabled = menuFor != null) { menuFor = null }
     BackHandler(enabled = editMode != EditMode.OFF) { exitEdit() }
     BackHandler(enabled = page != Page.Remote) { page = Page.Remote }
 
@@ -127,20 +122,14 @@ fun AppRoot(settings: SettingsStore) {
         EditSession(
             mode = editMode,
             drag = dragState,
-            menuFor = menuFor,
-            onMenu = { item -> menuFor = item.id },
-            onMenuDismiss = { menuFor = null },
             onReplace = { item ->
-                menuFor = null
                 picker = PickerState.Action(item.id, item.action)
             },
             onRemove = { id ->
-                menuFor = null
                 editRemoveHaptic(context)
                 settings.removeItem(id)
             },
             onDetail = { item ->
-                menuFor = null
                 picker = PickerState.Detail(item.id)
             },
             onCommitMove = { item, cx, cy ->
@@ -157,7 +146,6 @@ fun AppRoot(settings: SettingsStore) {
             onCommitResize = { item, cx, cy, w, h -> settings.setItemBox(item.id, cx, cy, w, h) },
             onCommitSplit = { item, split -> settings.setItemSplit(item.id, split) },
             onAdd = {
-                menuFor = null
                 picker = PickerState.Action(null, null)
             }
         )
@@ -186,10 +174,7 @@ fun AppRoot(settings: SettingsStore) {
                 onSettings = { page = Page.Settings },
                 // 编辑态在顶栏多一个「＋ 添加」，和四个固定按钮排在同一行
                 onAdd = if (editMode != EditMode.OFF) {
-                    {
-                        menuFor = null
-                        picker = PickerState.Action(null, null)
-                    }
+                    { picker = PickerState.Action(null, null) }
                 } else null
             )
 

@@ -794,124 +794,6 @@ private fun NewPageDialog(onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
     )
 }
 
-// ==================== 单击元素的二级菜单 ====================
-
-/**
- * 编辑态单击元素后弹出的二级菜单，行为对齐桌面图标的长按菜单：
- * 贴着元素下方（放不下就翻到上方），列出更换功能 / 移除 / 详情说明。
- */
-@Composable
-internal fun EditItemMenu(
-    item: PageItem,
-    canvasW: Float,
-    canvasH: Float,
-    originX: Float,
-    originY: Float,
-    onReplace: () -> Unit,
-    onRemove: () -> Unit,
-    onDetail: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val density = LocalDensity.current
-    val menuW = 182.dp
-    val menuH = 172.dp
-    val gap = 8.dp
-    val margin = 8.dp
-    val dismissSource = remember { MutableInteractionSource() }
-
-    val hFrac = item.h
-    val itemBottomPx = originY + (item.cy + hFrac / 2f) * canvasH
-    val itemTopPx = originY + (item.cy - hFrac / 2f) * canvasH
-
-    Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .matchParentSize()
-                .clickable(interactionSource = dismissSource, indication = null) { onDismiss() }
-        )
-        Column(
-            Modifier
-                .offset {
-                    val wPx = with(density) { menuW.toPx() }
-                    val hPx = with(density) { menuH.toPx() }
-                    val gapPx = with(density) { gap.toPx() }
-                    val marginPx = with(density) { margin.toPx() }
-                    val left = (originX + item.cx * canvasW - wPx / 2f)
-                        .coerceIn(
-                            originX + marginPx,
-                            (originX + canvasW - wPx - marginPx).coerceAtLeast(originX + marginPx)
-                        )
-                    var top = itemBottomPx + gapPx
-                    if (top + hPx > originY + canvasH - marginPx) {
-                        top = (itemTopPx - hPx - gapPx).coerceAtLeast(originY + marginPx)
-                    }
-                    IntOffset(left.roundToInt(), top.roundToInt())
-                }
-                .width(menuW)
-                .zIndex(300f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(BgSurface)
-                .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
-                .padding(vertical = 4.dp)
-        ) {
-            val action = item.action
-            val icon = action?.let { actionIcon(it.icon) }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (icon != null) {
-                    Icon(icon, null, tint = Accent, modifier = Modifier.size(15.dp))
-                } else if (action != null) {
-                    Text(actionGlyph(action), color = Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                } else {
-                    Icon(AppIcons.Dashboard, null, tint = Accent, modifier = Modifier.size(15.dp))
-                }
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    action?.label ?: item.kind.label,
-                    color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Text("当前", color = TextTertiary, fontSize = 9.sp)
-            }
-            Divider()
-            if (item.kind == ItemKind.KEY) {
-                MenuAction(AppIcons.SwitchWindow, "更换功能") { onDismiss(); onReplace() }
-            }
-            MenuAction(AppIcons.DeleteOutline, "移除", DangerRed) { onDismiss(); onRemove() }
-            MenuAction(AppIcons.HelpOutline, "详情说明") { onDismiss(); onDetail() }
-        }
-    }
-}
-
-@Composable
-private fun MenuAction(
-    icon: ImageVector,
-    label: String,
-    tint: Color = TextPrimary,
-    onClick: () -> Unit
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            icon, null,
-            tint = if (tint == TextPrimary) TextSecondary else tint,
-            modifier = Modifier.size(15.dp)
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(label, color = tint, fontSize = 12.sp)
-    }
-}
-
 // ==================== 详情说明 ====================
 
 /** 元素详情：这个按钮到底做什么、怎么触发、走哪条 HID 通道。 */
@@ -994,7 +876,7 @@ internal fun ItemDetailOverlay(
 
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "提示：编辑态长按按钮可拖动换位置，拖动右下角标记可改大小（按键和方向盘按格子等比缩放），移动和缩放都会自动对齐网格。",
+                    "提示：编辑态长按按钮可拖动换位置，拖动右下角标记可改大小（按键和方向盘按格子等比缩放），移动和缩放都会自动对齐网格；点元素左上角的「?」可再次打开本说明。",
                     color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp
                 )
             }
@@ -1037,11 +919,12 @@ private fun actionGroup(a: ButtonAction): String =
         ?: ButtonAction.PICKER_GROUPS.firstOrNull { it.actions.contains(a) }?.title
         ?: "其他"
 
-/** 触发方式。 */
-private fun actionPressText(a: ButtonAction): String = when (a.press) {
-    PressMode.CLICK -> "单击触发一次"
-    PressMode.REPEAT -> "按住连续触发"
-    PressMode.HOLD -> "按住保持按下"
+/** 触发方式。独立左键按钮与常规 CLICK 不同，特判说明。 */
+private fun actionPressText(a: ButtonAction): String = when {
+    a == ButtonAction.LEFT_CLICK -> "轻点单击 · 长按按住拖动"
+    a.press == PressMode.REPEAT -> "按住连续触发"
+    a.press == PressMode.HOLD -> "按住保持按下"
+    else -> "单击触发一次"
 }
 
 /** 发送通道，帮助用户判断会不会被目标设备识别。 */
@@ -1085,9 +968,9 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
     ButtonAction.ANDROID_BACK -> "发送安卓返回键（AC Back）：返回上一级，适合遥控电视、盒子。"
     ButtonAction.ANDROID_HOME -> "发送安卓主页键（AC Home）：直接回到主屏幕。"
     ButtonAction.ANDROID_TASKS -> "发送安卓最近任务键：打开多任务 / 最近应用列表。"
-    ButtonAction.LEFT_CLICK -> "发送鼠标左键单击，用于选中、打开、点击。"
+    ButtonAction.LEFT_CLICK -> "发送鼠标左键：轻点一次即单击，用于选中、打开、点击；按住不放则保持左键按下，配合触控板/飞鼠移动可拖动文件、框选内容。此外在触控板上快速双击后按住滑动，也会触发左键拖动。"
     ButtonAction.MIDDLE_CLICK -> "发送鼠标中键单击，常用于关闭标签页、打开新窗口。"
-    ButtonAction.RIGHT_CLICK -> "发送鼠标右键单击，弹出上下文菜单。"
+    ButtonAction.RIGHT_CLICK -> "发送鼠标右键单击，弹出上下文菜单。在触控板上长按到振动后不动松手即为右键；长按后滑动则变为按住右键拖动。"
     ButtonAction.SCROLL_UP -> "鼠标滚轮向上滚动，按住会持续滚动。"
     ButtonAction.SCROLL_DOWN -> "鼠标滚轮向下滚动，按住会持续滚动。"
     ButtonAction.SHORTCUTS -> "打开 App 内的快捷键面板，不会向电脑发送任何按键。"
@@ -1113,7 +996,12 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
 
 private fun widgetDescription(kind: ItemKind): String = when (kind) {
     ItemKind.DPAD -> "四向方向盘加中心确认键：滑动方向键移动焦点或光标，中心键相当于回车。长按方向键会连续触发。"
-    ItemKind.TOUCHPAD -> "触控板：单指滑动移动光标，轻点为左键，长按后可拖动窗口，双指滑动滚动页面。右侧自带一条滚动条，编辑态拖动中间的分隔线可以调整两者宽度（触控板至少 2 格、滚动条至少半格）。鼠标左/中/右键是独立按键，可从「＋ → 鼠标」添加，默认模板已摆在触控板下方。"
+    ItemKind.TOUCHPAD ->
+        "触控板：单指滑动移动光标。轻点 = 左键单击；快速双击后按住滑动 = 左键拖动；" +
+            "长按到振动后不动松手 = 右键单击，长按后滑动 = 按住右键拖动（可拖放文件）；双指轻点 = 中键；双指滑动 = 滚动页面。" +
+            "开启飞鼠后，手指只管点按，光标改由转动手机控制，长按规则相同。" +
+            "右侧自带一条滚动条，编辑态拖动中间分隔线可调整两者宽度（触控板至少 2 格、滚动条至少半格）。" +
+            "鼠标左/中/右键是独立按键，可从「＋ → 鼠标」添加，默认模板已摆在触控板下方。"
     ItemKind.SCROLL -> "独立滚动条（旧版组件）：上下滑动发送滚轮信号。新版已并入触控板，一般无需单独添加。"
     ItemKind.VOLUME -> "音量条：音量加、静音、音量减三个按键，按住音量键连续调整。"
     ItemKind.KEY -> "功能按键。"

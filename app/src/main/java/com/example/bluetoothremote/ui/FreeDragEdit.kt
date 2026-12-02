@@ -194,16 +194,11 @@ enum class DropResult { PLACED, SWAPPED, BLOCKED }
 class EditSession(
     val mode: EditMode,
     val drag: DragState,
-    /** 当前打开二级菜单的元素 id；null 表示没打开 */
-    val menuFor: String?,
-    /** 单击元素：弹出二级菜单 */
-    val onMenu: (PageItem) -> Unit,
-    val onMenuDismiss: () -> Unit,
-    /** 二级菜单：更换功能 */
+    /** 更换功能（详情面板内） */
     val onReplace: (PageItem) -> Unit,
-    /** 二级菜单 / 详情面板：移除 */
+    /** 移除（详情面板内） */
     val onRemove: (String) -> Unit,
-    /** 二级菜单：详情说明 */
+    /** 打开详情说明（元素左上角的 ? 圆按钮） */
     val onDetail: (PageItem) -> Unit,
     /** 松手落位：回调新的归一化中心点（已做边界收敛与网格吸附）。目标格被占用时尝试互换。 */
     val onCommitMove: (PageItem, Float, Float) -> DropResult,
@@ -356,7 +351,7 @@ internal fun Modifier.canvasEdit(
             if (aborted) return@awaitEachGesture
 
             if (lifted == false) {
-                session.onMenu(latestItem)
+                // 轻点不再弹二级菜单（说明/移除/更换都收进元素左上角的 ? 圆按钮与详情页）
                 return@awaitEachGesture
             }
 
@@ -388,10 +383,8 @@ internal fun Modifier.canvasEdit(
                         DropResult.SWAPPED -> editSwapHaptic(context)
                         DropResult.BLOCKED -> editBlockedHaptic(context)
                     }
-                } else if (lifted == null) {
-                    // 长按后没有移动：仍视为单击，打开二级菜单
-                    session.onMenu(latestItem)
                 }
+                // 长按后没有移动也不再弹菜单；功能说明走元素左上角的 ? 圆按钮
             }
         }
     }
