@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** 精简设置：只保留真正影响操作手感的项。 */
@@ -393,8 +394,12 @@ class SettingsStore(context: Context) {
                 fw = side * PageGrid.CELL_W
                 fh = side * PageGrid.CELL_H
             }
-            var left = (cx - fw / 2f).coerceIn(0f, (1f - fw).coerceAtLeast(0f))
-            var top = (cy - fh / 2f).coerceIn(0f, (1f - fh).coerceAtLeast(0f))
+            // 缩放手柄固定在元素右下角，整个手势里左上角必须保持不动。
+            // 旧实现用传入的 cx/cy（放大后的中心）反推 left/top：退让到更小尺寸时，
+            // 元素会整体向右下平移半格，正好压住右/下邻居，于是一路退到 2×2——
+            // 表现就是"3×3 再往外拖反而跳回 2×2"。
+            var left = (cur.cx - cur.w / 2f).coerceIn(0f, (1f - fw).coerceAtLeast(0f))
+            var top = (cur.cy - cur.h / 2f).coerceIn(0f, (1f - fh).coerceAtLeast(0f))
 
             // 与邻居的重叠数量：只有在"变得更糟"时才拒绝写入。
             // 允许不变或变少，这样历史上已经被压住的元素可以靠缩小自己救回来。
@@ -411,18 +416,18 @@ class SettingsStore(context: Context) {
                 if (!cur.kind.uniform) return@mutateActive page
                 val maxSide = minOf(fw / PageGrid.CELL_W, fh / PageGrid.CELL_H)
                     .roundToInt().coerceAtLeast(1)
+                // 退让下限 = 当前边长：放大被卡住时只能停在原尺寸，
+                // 绝不能为了"让开邻居"把正在放大的元素反而缩小。
+                val curSide = minOf(cur.w / PageGrid.CELL_W, cur.h / PageGrid.CELL_H)
+                val floorSide = ceil(curSide - 0.01f).toInt().coerceAtLeast(1)
                 var fitted = false
                 var k = maxSide - 1
-                while (k >= 1) {
+                while (k >= floorSide) {
                     val tw = k * PageGrid.CELL_W
                     val th = k * PageGrid.CELL_H
-                    val tl = (cx - tw / 2f).coerceIn(0f, (1f - tw).coerceAtLeast(0f))
-                    val tt = (cy - th / 2f).coerceIn(0f, (1f - th).coerceAtLeast(0f))
-                    if (overlapCount(tl, tt, tw, th) <= before) {
+                    if (overlapCount(left, top, tw, th) <= before) {
                         fw = tw
                         fh = th
-                        left = tl
-                        top = tt
                         fitted = true
                         break
                     }
