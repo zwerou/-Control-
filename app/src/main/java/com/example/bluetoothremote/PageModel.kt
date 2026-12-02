@@ -374,10 +374,11 @@ data class PageItem(
 
             // 方向盘：把历史上被写成 1×3 / 2×3 的竖条纠正回正方形。
             // w 是画布宽占比、h 是画布高占比，两者量纲不同，必须先换算成格数再对齐。
+            // 取较小边：纠正时只可能比原占位更小，绝不会压到旁边的按键。
             if (kind.uniform) {
                 val cols = (w / PageGrid.CELL_W).roundToInt().coerceAtLeast(2)
                 val rows = (h / PageGrid.CELL_H).roundToInt().coerceAtLeast(2)
-                val side = maxOf(cols, rows).coerceAtMost(PageGrid.COLS)
+                val side = minOf(cols, rows).coerceAtMost(PageGrid.COLS)
                 w = side * PageGrid.CELL_W
                 h = side * PageGrid.CELL_H
                 val halfW = w / 2f
