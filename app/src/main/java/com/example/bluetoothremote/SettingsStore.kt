@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** 精简设置：只保留真正影响操作手感的项。 */
 class SettingsStore(context: Context) {
@@ -392,8 +393,8 @@ class SettingsStore(context: Context) {
                 fw = side * PageGrid.CELL_W
                 fh = side * PageGrid.CELL_H
             }
-            val left = (cx - fw / 2f).coerceIn(0f, (1f - fw).coerceAtLeast(0f))
-            val top = (cy - fh / 2f).coerceIn(0f, (1f - fh).coerceAtLeast(0f))
+            var left = (cx - fw / 2f).coerceIn(0f, (1f - fw).coerceAtLeast(0f))
+            var top = (cy - fh / 2f).coerceIn(0f, (1f - fh).coerceAtLeast(0f))
 
             // 与邻居的重叠数量：只有在"变得更糟"时才拒绝写入。
             // 允许不变或变少，这样历史上已经被压住的元素可以靠缩小自己救回来。
@@ -403,8 +404,32 @@ class SettingsStore(context: Context) {
                 )
             }
             val before = overlapCount(cur.cx - cur.w / 2f, cur.cy - cur.h / 2f, cur.w, cur.h)
-            val after = overlapCount(left, top, fw, fh)
-            if (after > before) return@mutateActive page
+            if (overlapCount(left, top, fw, fh) > before) {
+                // 目标尺寸压住邻居：逐格退让，找"不增加重叠"的最大边长。
+                // 旧实现直接放弃写入，预览显示的是放大的尺寸、松手却跳回旧尺寸，
+                // 看起来就是"再往外拖一点反而变小"。
+                if (!cur.kind.uniform) return@mutateActive page
+                val maxSide = minOf(fw / PageGrid.CELL_W, fh / PageGrid.CELL_H)
+                    .roundToInt().coerceAtLeast(1)
+                var fitted = false
+                var k = maxSide - 1
+                while (k >= 1) {
+                    val tw = k * PageGrid.CELL_W
+                    val th = k * PageGrid.CELL_H
+                    val tl = (cx - tw / 2f).coerceIn(0f, (1f - tw).coerceAtLeast(0f))
+                    val tt = (cy - th / 2f).coerceIn(0f, (1f - th).coerceAtLeast(0f))
+                    if (overlapCount(tl, tt, tw, th) <= before) {
+                        fw = tw
+                        fh = th
+                        left = tl
+                        top = tt
+                        fitted = true
+                        break
+                    }
+                    k--
+                }
+                if (!fitted) return@mutateActive page
+            }
 
             val updated = cur.copy(
                 cx = (left + fw / 2f).coerceIn(0f, 1f),

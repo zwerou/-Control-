@@ -741,9 +741,12 @@ private fun resizeBox(
         rows = cols
         if (cols > curCols) {
             val k = minOf(cols, gridMaxCols, gridMaxRows)
-            // 邻邻居：先按正方形探一次，再复用同一上限
+            // 邻居：先按正方形探一次，再复用同一上限
             val (c2, r2) = limitGrow(k, k)
-            val k2 = minOf(c2, r2)
+            // 被邻居或画布边界卡住时停在当前尺寸。
+            // 不能直接用 minOf(c2, r2)：继续往外拖时上限可能比当前还小，
+            // 预览就会"越拖越小"，正是方向盘拖到最大后再拖一点突然缩小的原因。
+            val k2 = minOf(c2, r2).coerceAtLeast(curCols)
             cols = k2
             rows = k2
         } else {
@@ -802,6 +805,16 @@ private fun resizeBox(
             val k = minOf(cols, rows)
             cols = k
             rows = k
+        }
+
+        // 放大手势绝不回缩：上面的边界 / 邻居 / 取整限制如果算出比按下时还小，
+        // 说明是"卡住了"而不是用户想缩小——保持当前边长，避免拖到最大后再拖一点突然变小。
+        if (item.kind.uniform && dUniform > 0.25f) {
+            val keep = minOf(curCols, curRows).coerceAtLeast(minCols.toFloat())
+            if (cols < keep) {
+                cols = keep
+                rows = keep
+            }
         }
     }
 

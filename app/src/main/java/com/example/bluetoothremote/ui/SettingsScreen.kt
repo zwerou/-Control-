@@ -1,5 +1,8 @@
 package com.example.bluetoothremote.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,7 +18,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -24,7 +29,9 @@ import androidx.compose.ui.unit.sp
 import com.example.bluetoothremote.BuildConfig
 import com.example.bluetoothremote.R
 import com.example.bluetoothremote.SettingsStore
+import com.example.bluetoothremote.UpdateChecker
 import com.example.bluetoothremote.ui.theme.*
+import kotlinx.coroutines.launch
 
 /** 精简设置：只保留影响手感的核心项。 */
 @Composable
@@ -280,6 +287,19 @@ private fun SwitchSetting(
 
 @Composable
 private fun AboutDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<UpdateChecker.Result?>(null) }
+
+    fun openUrl(url: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            Toast.makeText(context, "没有可用的浏览器", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = BgSurface,
@@ -322,7 +342,68 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                 AboutFeature("飞鼠", "转动手机即可指向，灵敏度与方向可校准")
                 AboutFeature("键盘", "全键盘悬浮窗，支持文字直输与功能键")
                 AboutFeature("快捷键", "F1–F12 与常用组合键一键直达")
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AboutActionButton(
+                        label = "GitHub 仓库",
+                        icon = AppIcons.OpenInNew,
+                        modifier = Modifier.weight(1f)
+                    ) { openUrl(UpdateChecker.REPO_URL) }
+                    AboutActionButton(
+                        label = if (checking) "检查中…" else "检查更新",
+                        icon = AppIcons.Refresh,
+                        loading = checking,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (!checking) {
+                            checking = true
+                            result = null
+                            scope.launch {
+                                result = UpdateChecker.check(BuildConfig.VERSION_NAME)
+                                checking = false
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = 18.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when (val r = result) {
+                        null -> Text(
+                            "当前 v${BuildConfig.VERSION_NAME}",
+                            color = TextTertiary, fontSize = 10.sp
+                        )
+                        is UpdateChecker.Result.UpToDate -> Text(
+                            "已是最新版本 v${BuildConfig.VERSION_NAME}",
+                            color = TextTertiary, fontSize = 11.sp
+                        )
+                        is UpdateChecker.Result.Available -> Row(
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { openUrl(r.release.apkUrl ?: r.release.pageUrl) }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "发现新版本 v${r.release.version}",
+                                color = Accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("立即下载", color = Accent, fontSize = 11.sp)
+                        }
+                        is UpdateChecker.Result.Failed -> Text(
+                            "检查失败：${r.message}",
+                            color = TextTertiary, fontSize = 10.sp,
+                            textAlign = TextAlign.Center, maxLines = 2
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
                 Text("© 2026 Just L · 保留所有权利", color = TextTertiary, fontSize = 10.sp)
                 Spacer(Modifier.height(6.dp))
             }
@@ -347,5 +428,38 @@ private fun AboutFeature(title: String, desc: String) {
             Text(title, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(desc, color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp)
         }
+    }
+}
+
+/** 关于页的操作按钮：外链 / 检查更新，样式与整体暗色主题一致。 */
+@Composable
+private fun AboutActionButton(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    loading: Boolean = false,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Accent.copy(alpha = 0.10f))
+            .border(1.dp, Accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .clickable(enabled = !loading, onClick = onClick)
+            .padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                color = Accent,
+                strokeWidth = 1.5.dp
+            )
+        } else {
+            Icon(icon, contentDescription = null, tint = Accent, modifier = Modifier.size(15.dp))
+        }
+        Spacer(Modifier.width(7.dp))
+        Text(label, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
 }
