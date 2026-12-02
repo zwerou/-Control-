@@ -98,10 +98,21 @@ fun DevicesScreen(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "如果电脑之前已经和这台手机配对过，请先在手机的「设置 → 蓝牙」里找到它并取消配对，" +
-                    "再回到这里点「让手机可被发现」，从电脑端重新配对连接。",
+                "若目标设备（如电脑）已和本设备（这台手机）配对过，直接连接会失败。请按下面顺序重新配对：",
                 color = TextSecondary, fontSize = 12.sp, lineHeight = 18.sp
             )
+            Spacer(Modifier.height(4.dp))
+            listOf(
+                "在目标设备的「蓝牙设置」里找到本设备，取消配对（删除设备）；",
+                "回到这里点「让设备可被发现」；",
+                "在目标设备上搜索本设备，从目标设备端发起配对连接。"
+            ).forEachIndexed { i, step ->
+                Text(
+                    "${i + 1}. $step",
+                    color = TextSecondary, fontSize = 12.sp, lineHeight = 18.sp,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
         }
         Spacer(Modifier.height(14.dp))
 
