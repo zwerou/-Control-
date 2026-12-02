@@ -1254,6 +1254,15 @@ private fun Modifier.actionPress(
             onUp = { HidRemoteManager.sendMouseActionUp(HidRemoteManager.mouseBit(action)) }
         )
     }
+    // 独立上/下滚按钮：连发间隔随滚动速度变化（越高越快），与滚动条三角一致。
+    action == ButtonAction.SCROLL_UP || action == ButtonAction.SCROLL_DOWN -> {
+        val interval = HidRemoteManager.scrollRepeatDelayMs()
+        this.repeatPress(
+            onFirst = { performAction(action, onTap, nav) },
+            onRepeat = { performAction(action, onTap, nav, repeatOnly = true) },
+            intervalMs = interval
+        )
+    }
     else -> when (action.press) {
     PressMode.CLICK -> this.clickable { performAction(action, onTap, nav) }
     PressMode.REPEAT -> this.repeatPress(
@@ -1277,10 +1286,15 @@ private fun Modifier.actionPress(
  * 所以按住时由 App 端定时连发：首按立即执行，340ms 后每 105ms 一次，松手停止。
  */
 @Composable
-private fun Modifier.repeatPress(onFirst: () -> Unit, onRepeat: () -> Unit): Modifier {
+private fun Modifier.repeatPress(
+    onFirst: () -> Unit,
+    onRepeat: () -> Unit,
+    intervalMs: Long = 105L
+): Modifier {
     val scope = rememberCoroutineScope()
     val first by rememberUpdatedState(onFirst)
     val repeat by rememberUpdatedState(onRepeat)
+    val interval by rememberUpdatedState(intervalMs)
     return this.pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -1290,7 +1304,7 @@ private fun Modifier.repeatPress(onFirst: () -> Unit, onRepeat: () -> Unit): Mod
                 delay(340)
                 while (isActive) {
                     repeat()
-                    delay(105)
+                    delay(interval)
                 }
             }
             try {
@@ -2000,13 +2014,17 @@ private fun RepeatScrollArrow(
     var pressed by remember { mutableStateOf(false) }
     LaunchedEffect(pressed, hapticEnabled) {
         if (!pressed) return@LaunchedEffect
+        // 连发间隔由滚动速度统一换算：速度越高越频繁（越快），振动随每次连发触发，
+        // 频率自然随速度变化；振动强度也随速度提升。
+        val interval = HidRemoteManager.scrollRepeatDelayMs()
+        val hapticPx = 8f + (HidRemoteManager.scrollSpeed - 40f) / 60f * 16f
         HidRemoteManager.sendScroll2(direction * step, 0)
-        scrollTick(context, hapticEnabled, 12f)
+        scrollTick(context, hapticEnabled, hapticPx)
         delay(360)
         while (true) {
             HidRemoteManager.sendScroll2(direction * step, 0)
-            scrollTick(context, hapticEnabled, 12f)
-            delay(85)
+            scrollTick(context, hapticEnabled, hapticPx)
+            delay(interval)
         }
     }
     Box(

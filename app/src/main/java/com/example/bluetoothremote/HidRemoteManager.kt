@@ -64,9 +64,17 @@ object HidRemoteManager {
 
     /**
      * 点击式滚动（滚动条上下三角、独立上/下滚按钮）每次发送的滚轮格数。
-     * 40%→1 格，100%→3 格，默认 80%→2 格；所有入口共用此换算。
+     * 固定 1 格（HID 滚轮标准单位）；速度差异改由连发间隔 [scrollRepeatDelayMs] 表达，
+     * 避免格数大时目标系统跳格合并、出现「格数越多反而越慢」的反直觉现象。
      */
-    fun scrollStep(): Int = (scrollSpeed / 100f * 3f).roundToInt().coerceIn(1, 3)
+    fun scrollStep(): Int = 1
+
+    /**
+     * 长按连发间隔：速度越高间隔越短（滚得越快），40%→170ms、100%→45ms。
+     * 这是滚动速度设置条真正控制的量，所有连发滚动入口共用，方向单调不反。
+     */
+    fun scrollRepeatDelayMs(): Long =
+        (170L - (scrollSpeed - 40f) / 60f * 125L).toLong().coerceIn(45L, 170L)
     private val bluetoothStateReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
