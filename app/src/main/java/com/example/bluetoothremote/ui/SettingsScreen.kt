@@ -53,8 +53,10 @@ fun SettingsScreen(settings: SettingsStore) {
 
     var showReset by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
+    var showDonate by remember { mutableStateOf(false) }
 
     if (showAbout) AboutDialog(onDismiss = { showAbout = false })
+    if (showDonate) DonateDialog(onDismiss = { showDonate = false })
 
     if (showReset) {
         AlertDialog(
@@ -160,6 +162,23 @@ fun SettingsScreen(settings: SettingsStore) {
             DividerLine()
             SwitchSetting("启动全屏", "隐藏状态栏，获得更大操作区域", fullscreen) {
                 settings.setStartFullscreen(it)
+            }
+        }
+
+        Section("赞赏") {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { showDonate = true }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("赞赏支持", color = TextPrimary, fontSize = 14.sp)
+                    Spacer(Modifier.height(2.dp))
+                    Text("微信 / 支付宝扫码，请作者喝杯咖啡", color = TextTertiary, fontSize = 11.sp)
+                }
+                Text("›", color = TextTertiary, fontSize = 20.sp)
             }
         }
 
@@ -281,6 +300,55 @@ private fun SwitchSetting(
             )
         )
     }
+}
+
+// ==================== 赞赏 ====================
+
+/**
+ * 赞赏码：微信赞赏 / 支付宝付款合在一张图里，直接整图展示。
+ * 图片本身带白底与说明文字，深色主题下加圆角裁切即可。
+ */
+@Composable
+private fun DonateDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BgSurface,
+        shape = RoundedCornerShape(24.dp),
+        text = {
+            Column(
+                Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("赞赏支持", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    "如果「掌控」帮到了你，欢迎请作者喝杯咖啡",
+                    color = TextSecondary, fontSize = 12.sp,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(14.dp))
+                Image(
+                    painter = painterResource(R.drawable.donate_qr),
+                    contentDescription = "微信赞赏与支付宝收款码",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White)
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "微信赞赏 · 支付宝付款\n打开对应 App 扫一扫即可",
+                    color = TextTertiary, fontSize = 11.sp, lineHeight = 17.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭", color = Accent) }
+        }
+    )
 }
 
 // ==================== 关于 ====================

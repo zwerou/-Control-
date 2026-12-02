@@ -6,7 +6,7 @@
 
 - 现成安装包：从 [GitHub Releases](https://github.com/zwerou/-Control-/releases) 下载 `Control.apk`（正式签名，可直接覆盖安装）
 - 自行编译：见 [编译](#编译) 与 [签名说明](SIGNING.md)
-- 当前版本：**v1.0.82**（versionCode 96），包名 `com.example.bluetoothremote`
+- 当前版本：**v1.0.84**（versionCode 98），包名 `com.example.bluetoothremote`
 
 ## 特性一览
 
@@ -205,3 +205,11 @@
 开发者：**Just L**。开源、免费、无广告，欢迎反馈问题与贡献代码。
 
 本项目不包含正式签名私钥以保证安全；如需自行分发请使用自己的签名，详见 [SIGNING.md](SIGNING.md)。
+
+---
+
+## 赞赏
+
+掌控完全免费、无广告、无账号，也不收集任何数据。如果它确实帮到了你，欢迎扫码请作者喝杯咖啡（微信赞赏 / 支付宝付款均可），纯属自愿，感谢每一份心意。
+
+<img src="docs/donate.webp" alt="微信赞赏与支付宝收款码" width="320">
