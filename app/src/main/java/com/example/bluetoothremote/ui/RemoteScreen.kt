@@ -1658,6 +1658,9 @@ private fun TouchSurface(
                         // 会被双击窗口吞掉，表现为长按一次正常、下一次没反应。
                         var maybeDouble = doubleTap
                         var dragging = false
+                        // 判定「进入拖动」的那一帧：arm 已被清掉，但这一帧位移也必须冻结，
+                        // 否则快速滑动时单帧位移很大，左键按下瞬间光标已经跳出原点。
+                        var dragJustStarted = false
                         var velX = 0f
                         var velY = 0f
                         var lastT = System.currentTimeMillis()
@@ -1727,6 +1730,7 @@ private fun TouchSurface(
                                         // 光标此刻仍停在手指按下的原点，左键从这里按下，
                                         // 之后的位移才连续计入拖动，起点不会再偏。
                                         armed = false
+                                        dragJustStarted = true
                                         beginDrag()
                                     } else if (maybeDouble) {
                                         // 双击的第二下按住并移动 → 双击拖动
@@ -1734,13 +1738,14 @@ private fun TouchSurface(
                                         beginDrag()
                                     }
                                 }
-                                // 长按已触发、尚未判定为拖动：冻结手指位移，光标留在原点。
-                                // 旧实现从按下第一帧就实时发送，容差内那段会先「空跑」出去，
-                                // 等超过容差按下左键时，拖动的起点早已从原点漂走，
-                                // 表现正是「长按触发的拖动不是从原点开始」。
-                                // 若始终没进拖动便松手，这段位移整体丢弃：小抖动不移动光标，
-                                // 右键也正好在原点触发（飞鼠下陀螺仪位移不受影响，仍照常跟随）。
-                                if (armed && !dragging) {
+                                // 冻结条件覆盖三段：
+                                //  1) 长按已触发、尚未判定拖动 —— 光标留在原点；
+                                //  2) 判定进入拖动的那一帧 —— 该帧位移可能很大（快速滑动），
+                                //     一发就跳出原点，必须连同丢弃；
+                                //  3) 若始终没进拖动便松手，冻结段整体丢弃：小抖动不移动光标，
+                                //     右键也正好在原点触发。
+                                // 从下一帧起才连续累加，拖动即从原点平滑跟随。
+                                if ((armed && !dragging) || dragJustStarted) {
                                     // 冻结，不累加也不发送
                                 } else {
                                     carryX += dx
@@ -1756,6 +1761,7 @@ private fun TouchSurface(
                                         )
                                     }
                                 }
+                                dragJustStarted = false
                             } else {
                                 ev.changes.forEach { it.consume() }
                             }
@@ -2165,18 +2171,26 @@ private fun AirMouseEffect(
                 carryX -= ix
                 carryY -= iy
                 if (ix != 0 || iy != 0) {
-                    if (isArmed && !airHold.dragging) {
-                        // 衰减累计而不是纯累加：抖动来回抵消且会随时间衰减，
-                        // 手持缓慢漂移也不会无限累积，长按松手照样振动 + 右键。
-                        // 明确的转动几帧就能越过 22px，拖动响应更快。
-                        accX = accX * 0.82f + ix
-                        accY = accY * 0.82f + iy
-                        if (abs(accX) + abs(accY) >= 22f) {
-                            airHold.dragging = true
-                            HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
+                    if (isArmed) {
+                        // 长按已触发：冻结光标位移，让光标留在按下时的原点。
+                        // 之前 sendMouseMove 无条件发送，长按后手机的任何微动都把
+                        // 光标从原点推走，所以飞鼠下拖动起点一直不对。
+                        // 冻结期间仍累计带符号位移作为「是否大范围转动」的判据：
+                        // 抖动来回抵消且随时间衰减，松手右键不会误触发拖动。
+                        if (!airHold.dragging) {
+                            accX = accX * 0.82f + ix
+                            accY = accY * 0.82f + iy
+                            if (abs(accX) + abs(accY) >= 22f) {
+                                // 清 armed 解冻：下一帧起恢复发送，光标从原点连续跟随。
+                                // 判定这一帧同样不发送，拖动便从原点开始。
+                                airHold.armed = false
+                                airHold.dragging = true
+                                HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
+                            }
                         }
+                    } else {
+                        HidRemoteManager.sendMouseMove(ix, iy)
                     }
-                    HidRemoteManager.sendMouseMove(ix, iy)
                 }
             }
 
