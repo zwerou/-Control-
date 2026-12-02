@@ -534,15 +534,19 @@ object PageLayout {
     }
 
     /**
-     * 整片区域互换：把拖动元素 A 与落点区域 R 内的所有元素整体交换。
+     * 整片区域互换 / 滑动换位：把拖动元素 A 与落点区域 R 内的元素整体交换。
      *
-     * 例：3×3 的触控板拖到一片由 9 个按键填满的 3×3 区域上，
-     * 触控板占下这片区域，9 个按键按各自相对位置整体搬到触控板原来的位置。
+     * 两种情形：
+     * 1) S 与 R 完全不重叠：A 与 R 内元素整片互换（R 允许有空格，不要求填满）；
+     * 2) S 与 R 部分重叠（如 5×4 触控板上移一行、重叠 3 行）：滑动换位——
+     *    R 比 S 多出来的那一条边上的元素，整体搬到 S 比 R 多出来的那条空边上
+     *    （例：触控板正上方的一排 5×1 按键，搬到触控板下移后空出的底行）。
      *
      * 全部满足才返回方案：
      * - A 的源区域 S 与落点区域 R 格数完全相同（宽、高都一致）；
-     * - 压在 R 上的元素必须对齐网格、完整落在 R 内，且 R 被它们恰好填满（不重不漏）；
-     * - S 里除 A 外没有别的元素，R 与 S 不能部分重叠。
+     * - 压在 R 上的元素必须对齐网格、完整落在 R 内、彼此不重叠；R 允许有空格；
+     * - 若有元素跨出 R 边界或压在重叠带上，整片不换位；
+     * - S 里除 A 外没有别的元素。
      *
      * 返回「元素 id → 新中心点」；换不了返回 null，调用方保持原布局。
      */
@@ -557,41 +561,82 @@ object PageLayout {
         val dst = cellBox(cx, cy, a.w, a.h) ?: return null
         // 只交换"同样大小的整片区域"
         if (src.cols != dst.cols || src.rows != dst.rows) return null
-        if (overlaps(src.cx, src.cy, src.w, src.h, dst.cx, dst.cy, dst.w, dst.h)) return null
 
         val others = items.filter { it.id != movingId }
-
-        // 源区域必须只有 A 自己，交换后目标组才能整片搬进来
+        // 源区域必须只有 A 自己，目标区元素才能整体搬进来
         if (others.any {
                 overlaps(it.cx, it.cy, it.w, it.h, src.cx, src.cy, src.w, src.h)
             }
         ) return null
 
-        val cells = IntArray(dst.cols * dst.rows)
-        val covered = ArrayList<PageItem>()
+        val dCol = dst.col - src.col
+        val dRow = dst.row - src.row
+        if (dCol == 0 && dRow == 0) return null
+
+        val srcDstOverlap = overlaps(src.cx, src.cy, src.w, src.h, dst.cx, dst.cy, dst.w, dst.h)
+        val moves = LinkedHashMap<String, Pair<Float, Float>>()
+        moves[movingId] = dst.cx to dst.cy
+
+        if (!srcDstOverlap) {
+            // ---- 完全不重叠：整片互换（目标区元素整体平移到源区）----
+            val cells = IntArray(dst.cols * dst.rows)
+            val covered = ArrayList<PageItem>()
+            for (e in others) {
+                if (!overlaps(e.cx, e.cy, e.w, e.h, dst.cx, dst.cy, dst.w, dst.h)) continue
+                val b = cellBox(e.cx, e.cy, e.w, e.h) ?: return null
+                if (b.col < dst.col || b.row < dst.row ||
+                    b.col + b.cols > dst.col + dst.cols ||
+                    b.row + b.rows > dst.row + dst.rows
+                ) return null
+                covered += e
+                for (r in 0 until b.rows) {
+                    for (c in 0 until b.cols) {
+                        cells[(b.row - dst.row + r) * dst.cols + (b.col - dst.col + c)]++
+                    }
+                }
+            }
+            // 允许空格，但不允许重叠（>1 表示数据异常）；covered 为空交给 FREE 分支
+            if (covered.isEmpty() || cells.any { it > 1 }) return null
+            val dc = (src.col - dst.col) * PageGrid.CELL_W
+            val dr = (src.row - dst.row) * PageGrid.CELL_H
+            covered.forEach { moves[it.id] = (it.cx + dc) to (it.cy + dr) }
+            return moves
+        }
+
+        // ---- 部分重叠：滑动换位 ----
+        // 例：5×4 触控板上移一行，源区 row4..7 / 目标区 row3..6 重叠 3 行。
+        // 目标区顶部新覆盖的那一排按钮，整体搬到源区底部空出来的那一排。
         for (e in others) {
             if (!overlaps(e.cx, e.cy, e.w, e.h, dst.cx, dst.cy, dst.w, dst.h)) continue
             val b = cellBox(e.cx, e.cy, e.w, e.h) ?: return null
-            // 有元素压住区域边缘却越界，说明落点没有完整框住这一片
+            // 必须完整落在目标区内，压到边界就整片不换
             if (b.col < dst.col || b.row < dst.row ||
                 b.col + b.cols > dst.col + dst.cols ||
                 b.row + b.rows > dst.row + dst.rows
             ) return null
-            covered += e
-            for (r in 0 until b.rows) {
-                for (c in 0 until b.cols) {
-                    cells[(b.row - dst.row + r) * dst.cols + (b.col - dst.col + c)]++
-                }
-            }
-        }
-        // 必须被恰好填满：有空格说明不是一整片，有重叠说明数据异常
-        if (covered.isEmpty() || cells.any { it != 1 }) return null
+            // 同时压到源区（重叠带）= 那块始终被 A 占着，换不了
+            if (overlaps(e.cx, e.cy, e.w, e.h, src.cx, src.cy, src.w, src.h)) return null
 
-        val dc = (src.col - dst.col) * PageGrid.CELL_W
-        val dr = (src.row - dst.row) * PageGrid.CELL_H
-        val moves = LinkedHashMap<String, Pair<Float, Float>>()
-        moves[movingId] = dst.cx to dst.cy
-        covered.forEach { moves[it.id] = (it.cx + dc) to (it.cy + dr) }
+            // 环绕映射：目标区相对源区多出来的边 → 源区相对目标区多出来的边
+            var nc = b.col
+            var nr = b.row
+            if (dCol < 0 && b.col < src.col) nc = b.col + src.cols
+            else if (dCol > 0 && b.col >= src.col + src.cols) nc = b.col - src.cols
+            if (dRow < 0 && b.row < src.row) nr = b.row + src.rows
+            else if (dRow > 0 && b.row >= src.row + src.rows) nr = b.row - src.rows
+
+            // 搬过去后必须完整落在源区空出带内，且不再压到目标区
+            if (nc < src.col || nr < src.row ||
+                nc + b.cols > src.col + src.cols ||
+                nr + b.rows > src.row + src.rows
+            ) return null
+            val ecx = (nc + b.cols / 2f) * PageGrid.CELL_W
+            val ecy = (nr + b.rows / 2f) * PageGrid.CELL_H
+            if (overlaps(ecx, ecy, b.cols * PageGrid.CELL_W, b.rows * PageGrid.CELL_H,
+                    dst.cx, dst.cy, dst.w, dst.h)
+            ) return null
+            moves[e.id] = ecx to ecy
+        }
         return moves
     }
 

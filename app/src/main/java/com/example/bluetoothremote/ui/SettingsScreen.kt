@@ -384,6 +384,14 @@ private fun SwitchSetting(
 
 // ==================== 音量键映射 ====================
 
+/** 音量映射里把鼠标键显示成具体名称，避免「左键/右键」产生歧义。 */
+private fun volumeActionDisplay(action: ButtonAction): String = when (action) {
+    ButtonAction.LEFT_CLICK -> "鼠标左键"
+    ButtonAction.RIGHT_CLICK -> "鼠标右键"
+    ButtonAction.MIDDLE_CLICK -> "鼠标中键"
+    else -> action.label
+}
+
 @Composable
 private fun VolumeKeyRow(
     title: String,
@@ -401,7 +409,7 @@ private fun VolumeKeyRow(
         Column(Modifier.weight(1f)) {
             Text(title, color = TextPrimary, fontSize = 14.sp)
             Spacer(Modifier.height(2.dp))
-            Text("当前：${action?.label ?: fallbackId}", color = TextTertiary, fontSize = 11.sp)
+            Text("当前：${action?.let(::volumeActionDisplay) ?: fallbackId}", color = TextTertiary, fontSize = 11.sp)
         }
         Text("›", color = TextTertiary, fontSize = 20.sp)
     }
@@ -439,7 +447,7 @@ private fun VolumeActionPicker(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            action.label,
+                            volumeActionDisplay(action),
                             color = if (selected) Accent else TextPrimary,
                             fontSize = 14.sp
                         )

@@ -269,106 +269,96 @@ fun ActionPickerOverlay(
     }
     val searching = query.isNotBlank()
 
-    Box(Modifier.fillMaxSize()) {
+    // 置顶：设置页里本弹窗声明在滚动 Column 之前，不加 zIndex 会被后绘制的设置内容盖住。
+    Box(Modifier.fillMaxSize().zIndex(50f)) {
         OverlayScaffold(onDismiss) {
             Column(Modifier.fillMaxWidth()) {
                 PanelHeader(title, onDismiss)
 
+                // 搜索框：整行铺满，输入即时过滤
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    SearchField(query) { query = it }
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                // 分类：顶部横向标签，一眼看全、左右滑动，不再挤占按键区宽度
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // ===== 左：分类栏，一眼能看到全部分类 =====
-                    Column(
-                        Modifier
-                            .width(90.dp)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState())
-                            .padding(start = 12.dp, end = 6.dp, bottom = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        tabs.forEach { name ->
-                            CategoryRailItem(
-                                label = name,
-                                selected = !searching && name == tab
-                            ) {
-                                query = ""
-                                tab = name
-                            }
-                        }
-                    }
-
-                    Box(
-                        Modifier
-                            .width(1.dp)
-                            .fillMaxHeight()
-                            .background(Color.White.copy(alpha = 0.05f))
-                    )
-
-                    // ===== 右：搜索 + 当前分类 =====
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .padding(start = 10.dp, end = 12.dp)
-                    ) {
-                        SearchField(query) { query = it }
-                        Spacer(Modifier.height(8.dp))
-
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                                .verticalScroll(rememberScrollState())
-                                .padding(bottom = 14.dp)
+                    tabs.forEach { name ->
+                        CategoryTab(
+                            label = name,
+                            selected = !searching && name == tab
                         ) {
-                            when {
-                                searching -> {
-                                    if (results.isEmpty()) {
-                                        EmptySearch(query)
-                                    } else {
-                                        Text(
-                                            "找到 ${results.size} 个按键",
-                                            color = TextTertiary,
-                                            fontSize = 11.sp
-                                        )
-                                        Spacer(Modifier.height(7.dp))
-                                        ActionGrid(
-                                            group = PickerGroup("", results, cols = 2),
-                                            current = current,
-                                            showHint = true,
-                                            onPick = onPickAction,
-                                            onHelp = { help = actionHelp(it) }
-                                        )
-                                    }
-                                }
-
-                                tab == widgetTab -> WidgetGrid(
-                                    onPick = onPickWidget,
-                                    onHelp = { help = widgetHelp(it, it.label) }
-                                )
-
-                                else -> {
-                                    val group = ButtonAction.PICKER_GROUPS.firstOrNull { it.title == tab }
-                                    if (group != null) {
-                                        ActionGrid(
-                                            group = group,
-                                            current = current,
-                                            onPick = onPickAction,
-                                            onHelp = { help = actionHelp(it) }
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                "点一下直接添加 · 长按查看功能说明",
-                                color = TextTertiary, fontSize = 11.sp
-                            )
+                            query = ""
+                            tab = name
                         }
                     }
+                }
+                Spacer(Modifier.height(7.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.White.copy(alpha = 0.05f))
+                )
+
+                // 按键区：占满整宽，滚动
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    when {
+                        searching -> {
+                            if (results.isEmpty()) {
+                                EmptySearch(query)
+                            } else {
+                                Text(
+                                    "找到 ${results.size} 个按键",
+                                    color = TextTertiary,
+                                    fontSize = 11.sp
+                                )
+                                Spacer(Modifier.height(7.dp))
+                                ActionGrid(
+                                    group = PickerGroup("", results, cols = 3),
+                                    current = current,
+                                    showHint = true,
+                                    onPick = onPickAction,
+                                    onHelp = { help = actionHelp(it) }
+                                )
+                            }
+                        }
+
+                        tab == widgetTab -> WidgetGrid(
+                            onPick = onPickWidget,
+                            onHelp = { help = widgetHelp(it, it.label) }
+                        )
+
+                        else -> {
+                            val group = ButtonAction.PICKER_GROUPS.firstOrNull { it.title == tab }
+                            if (group != null) {
+                                ActionGrid(
+                                    group = group,
+                                    current = current,
+                                    onPick = onPickAction,
+                                    onHelp = { help = actionHelp(it) }
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "点一下直接添加 · 长按查看功能说明",
+                        color = TextTertiary, fontSize = 11.sp
+                    )
                 }
             }
         }
@@ -377,36 +367,26 @@ fun ActionPickerOverlay(
     }
 }
 
-/** 左侧分类项：选中时左侧亮一条主色竖线，背景淡淡铺一层。 */
+/** 顶部分类标签：选中实心主色，未选中描边，横向滑动一次看全。 */
 @Composable
-private fun CategoryRailItem(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(42.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) Accent.copy(alpha = 0.14f) else Color.Transparent)
-            .clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            Modifier
-                .padding(start = 2.dp)
-                .width(3.dp)
-                .height(15.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(if (selected) Accent else Color.Transparent)
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            label,
-            color = if (selected) Accent else TextSecondary,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+private fun CategoryTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        color = if (selected) BgBase else TextSecondary,
+        fontSize = 12.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) Accent else BgSurface2)
+            .border(
+                1.dp,
+                if (selected) Accent else Color.White.copy(alpha = 0.07f),
+                RoundedCornerShape(18.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    )
 }
 
 /** 搜索框：输入即时过滤，右侧「✕」一键清空。 */
@@ -968,9 +948,9 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
     ButtonAction.ANDROID_BACK -> "发送安卓返回键（AC Back）：返回上一级，适合遥控电视、盒子。"
     ButtonAction.ANDROID_HOME -> "发送安卓主页键（AC Home）：直接回到主屏幕。"
     ButtonAction.ANDROID_TASKS -> "发送安卓最近任务键：打开多任务 / 最近应用列表。"
-    ButtonAction.LEFT_CLICK -> "发送鼠标左键：轻点一次即单击，用于选中、打开、点击；按住不放则保持左键按下，配合触控板/飞鼠移动可拖动文件、框选内容。此外在触控板上快速双击后按住滑动，也会触发左键拖动。"
+    ButtonAction.LEFT_CLICK -> "发送鼠标左键：轻点一次即单击，用于选中、打开、点击。在触控板或飞鼠上长按到振动后滑动，即为按住左键拖动，可拖放文件、框选内容，松手即取消。"
     ButtonAction.MIDDLE_CLICK -> "发送鼠标中键单击，常用于关闭标签页、打开新窗口。"
-    ButtonAction.RIGHT_CLICK -> "发送鼠标右键单击，弹出上下文菜单。在触控板上长按到振动后不动松手即为右键；长按后滑动则变为按住右键拖动。"
+    ButtonAction.RIGHT_CLICK -> "发送鼠标右键单击，弹出上下文菜单。在触控板或飞鼠上长按到振动后不动松手，即为右键单击。"
     ButtonAction.SCROLL_UP -> "鼠标滚轮向上滚动，按住会持续滚动。"
     ButtonAction.SCROLL_DOWN -> "鼠标滚轮向下滚动，按住会持续滚动。"
     ButtonAction.SHORTCUTS -> "打开 App 内的快捷键面板，不会向电脑发送任何按键。"
@@ -997,8 +977,9 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
 private fun widgetDescription(kind: ItemKind): String = when (kind) {
     ItemKind.DPAD -> "四向方向盘加中心确认键：滑动方向键移动焦点或光标，中心键相当于回车。长按方向键会连续触发。"
     ItemKind.TOUCHPAD ->
-        "触控板：单指滑动移动光标。轻点 = 左键单击；快速双击后按住滑动 = 左键拖动；" +
-            "长按到振动后不动松手 = 右键单击，长按后滑动 = 按住右键拖动（可拖放文件）；双指轻点 = 中键；双指滑动 = 滚动页面。" +
+        "触控板：单指滑动移动光标。轻点 = 左键单击（连续点两下即系统识别的双击）；" +
+            "单击后按住不放会振动进入待拖状态，此时不动松手 = 右键单击（松手再振动一次），滑动 = 按住左键拖动（可拖放文件、框选内容，松手取消）；" +
+            "双指轻点 = 中键；双指滑动 = 滚动页面。" +
             "开启飞鼠后，手指只管点按，光标改由转动手机控制，长按规则相同。" +
             "右侧自带一条滚动条，编辑态拖动中间分隔线可调整两者宽度（触控板至少 2 格、滚动条至少半格）。" +
             "鼠标左/中/右键是独立按键，可从「＋ → 鼠标」添加，默认模板已摆在触控板下方。"
