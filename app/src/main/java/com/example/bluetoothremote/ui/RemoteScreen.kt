@@ -1443,8 +1443,8 @@ private fun TouchpadPanel(
     val invX by settings.airMouseInvertX.collectAsState()
     val invY by settings.airMouseInvertY.collectAsState()
 
-    // 飞鼠长按：先只振动，等光标真的动了才按下左键，
-    // 这样「长按后没拖动就松手」可以干净地发右键，不会先带一次左键点击。
+    // 长按后是否进入拖动由两条来源共同决定：
+    // 手指在触控板上滑动，或陀螺仪产生了大范围净位移。手持微抖不算。
     val airHold = remember { AirHoldState() }
 
     AirMouseEffect(
@@ -1519,17 +1519,14 @@ private fun TouchpadPanel(
 }
 
 /**
- * 飞鼠长按的跨线程状态。
+ * 长按后「是否已进入拖动」的跨线程状态。
  *
- * 手指按住触控板时，光标位移由传感器线程产生，长按手势在 UI 线程。
- * pending = 长按已触发、等待移动；dragging = 已经按下左键进入拖动。
+ * 手指滑动由 UI 线程判定，陀螺仪大范围移动由传感器线程判定，两边共用
+ * dragging 防止重复按左键；armed 表示长按已触发、正在等待判断是否拖动。
  */
 private class AirHoldState {
-    @Volatile var pending = false
+    @Volatile var armed = false
     @Volatile var dragging = false
-    // 传感器噪声会让光标偶尔动 1px，累计到几像素才算真的拖动
-    var accX = 0f
-    var accY = 0f
 }
 
 @Composable
@@ -1544,9 +1541,6 @@ private fun TouchSurface(
     onTap: () -> Unit
 ) {
     var lastTapAt by remember { mutableLongStateOf(0L) }
-    // 飞鼠长按：只在本次手势里按住左键，松手立刻释放，不做跨手势锁定。
-    // 长按到振动后快速松手 → 与上一次点击构成双击；不松手 → 按住左键拖动。
-    var airHeld by remember { mutableStateOf(false) }
     // 惯性滑行任务：新手势按下时立即终止
     var flingJob by remember { mutableStateOf<Job?>(null) }
     // 拖动收尾时左键的释放被推迟到滑行结束，这里记录"还欠一次松开"
@@ -1600,11 +1594,10 @@ private fun TouchSurface(
         }
     }
 
-    // 飞鼠关闭时立刻清理，避免电脑端一直处于按住状态
+    // 飞鼠关闭 / 组件销毁时，若还按着左键立即释放
     LaunchedEffect(airMouseActive) {
         if (!airMouseActive) {
-            airHold.pending = false
-            if (airHeld) airHeld = false
+            airHold.armed = false
             if (airHold.dragging) {
                 airHold.dragging = false
                 HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
@@ -1613,7 +1606,7 @@ private fun TouchSurface(
     }
     DisposableEffect(Unit) {
         onDispose {
-            airHold.pending = false
+            airHold.armed = false
             if (airHold.dragging) {
                 airHold.dragging = false
                 HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
@@ -1645,6 +1638,12 @@ private fun TouchSurface(
                         // 新手势立刻接管，终止上一段惯性滑行
                         flingJob?.cancel()
                         flingJob = null
+                        airHold.armed = false
+                        // 兜底：上一手势若因竞态残留了按住的左键，先释放
+                        if (airHold.dragging) {
+                            HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+                        }
+                        airHold.dragging = false
                         if (flingPendingLeftRelease) {
                             flingPendingLeftRelease = false
                             HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
@@ -1664,22 +1663,25 @@ private fun TouchSurface(
                         var lastT = System.currentTimeMillis()
                         if (doubleTap) lastTapAt = 0L
 
+                        // 两个来源（手指滑动 / 陀螺仪大范围移动）共用同一标志，
+                        // 谁先到谁按左键，避免重复按下。
+                        fun beginDrag() {
+                            dragging = true
+                            airHold.armed = false
+                            if (!airHold.dragging) {
+                                airHold.dragging = true
+                                HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
+                            }
+                        }
+
                         var longJob: Job? = gestureScope.launch {
                             delay(if (airMouseActive) 360 else 480)
                             if (!moved && maxPointers == 1) {
-                                if (airMouseActive) {
-                                    // 飞鼠：振动先占位，等光标实际移动才按下左键；
-                                    // 一直不动就松手 = 右键，不会多出一次左键点击
-                                    airHeld = true
-                                    airHold.pending = true
-                                    airHold.dragging = false
-                                    airHold.accX = 0f
-                                    airHold.accY = 0f
-                                    onTap()
-                                } else {
-                                    armed = true
-                                    onTap()
-                                }
+                                // 长按只振动并置 armed，是否拖动留到后面判断：
+                                // 手指滑动，或陀螺仪大范围移动，二者任一才算。
+                                armed = true
+                                if (airMouseActive) airHold.armed = true
+                                onTap()
                             }
                         }
 
@@ -1690,14 +1692,10 @@ private fun TouchSurface(
                             if (maxPointers > 1) {
                                 longJob?.cancel()
                                 armed = false
-                                // 长按占位中来了第二根手指：撤销，避免拖动状态卡住
-                                if (airHeld) {
-                                    airHeld = false
-                                    airHold.pending = false
-                                    if (airHold.dragging) {
-                                        airHold.dragging = false
-                                        HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
-                                    }
+                                airHold.armed = false
+                                if (airHold.dragging) {
+                                    airHold.dragging = false
+                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
                                 }
                             }
 
@@ -1715,15 +1713,13 @@ private fun TouchSurface(
                                 velY = velY * 0.55f + (dy / dtMs * 16f) * 0.45f
                                 if (!dragging && dist > dragSlop) {
                                     if (armed) {
-                                        // 长按已触发，拖动时补按左键
+                                        // 长按已触发，手指在触控板上滑动 → 拖动
                                         armed = false
-                                        dragging = true
-                                        HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
-                                    } else if (maybeDouble && !airHeld) {
+                                        beginDrag()
+                                    } else if (maybeDouble) {
                                         // 双击的第二下按住并移动 → 双击拖动
                                         maybeDouble = false
-                                        dragging = true
-                                        HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
+                                        beginDrag()
                                     }
                                 }
                                 carryX += dx
@@ -1744,39 +1740,31 @@ private fun TouchSurface(
                         }
 
                         longJob?.cancel()
-                        val hadHeld = airHeld
+                        // 陀螺仪大范围移动也会置 dragging，两个来源统一处理
+                        val airDragged = airHold.dragging
+                        airHold.armed = false
+                        airHold.dragging = false
                         when {
-                            hadHeld -> {
-                                airHeld = false
-                                airHold.pending = false
-                                if (airHold.dragging) {
-                                    // 长按后拖动过：松手只释放左键
-                                    airHold.dragging = false
-                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
-                                } else if (maybeDouble) {
-                                    // 长按前刚点过一下：这次松手补一次左键点击，构成双击
-                                    HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_LEFT)
-                                } else {
-                                    // 长按后没拖动：振动 + 右键，与正常触控板完全一致。
-                                    // 此时左键从未按下，不会多出选中。
-                                    onTap()
-                                    HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_RIGHT)
-                                }
-                                // 不能把 lastTapAt 记成当前时间：连续两次长按时，
-                                // 第二次按下会落进 420ms 双击窗口而被跳过长按。
+                            dragging || airDragged -> {
+                                // 拖动过：松手立即释放左键（取消拖动），不发右键
                                 lastTapAt = 0L
-                            }
-                            dragging -> {
-                                lastTapAt = 0L
-                                if (inertiaEnabled) {
+                                if (inertiaEnabled && dragging && !airMouseActive) {
                                     startFling(velX, velY, releaseLeftAtEnd = true)
                                 } else {
                                     HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
                                 }
                             }
                             armed -> {
-                                onTap()
-                                HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_RIGHT)
+                                // 长按后手指没滑动、陀螺仪也只是微抖：
+                                // 振动 + 右键，与正常触控板完全一致。
+                                if (maybeDouble) {
+                                    HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_LEFT)
+                                } else {
+                                    onTap()
+                                    HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_RIGHT)
+                                }
+                                // 不能把 lastTapAt 记成当前时间：连续两次长按时，
+                                // 第二次按下会落进 420ms 双击窗口而被跳过长按。
                                 lastTapAt = 0L
                             }
                             maxPointers >= 2 && !moved -> {
@@ -1789,7 +1777,7 @@ private fun TouchSurface(
                         }
 
                         if (inertiaEnabled && moved && maxPointers == 1 &&
-                            !hadHeld && !dragging
+                            !dragging && !airDragged && !armed
                         ) {
                             startFling(velX, velY, releaseLeftAtEnd = false)
                         }
@@ -1799,7 +1787,7 @@ private fun TouchSurface(
         contentAlignment = Alignment.Center
     ) {
         Text(
-            if (airMouseActive) "转动手机 → 光标移动\n长按触控板 → 双击或按住拖动" else hint,
+            if (airMouseActive) "转动手机 → 光标跟随\n长按不动松手 → 右键\n大幅转动 → 按住拖动" else hint,
             color = TextTertiary, fontSize = 11.sp, lineHeight = 17.sp,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 6.dp)
@@ -2081,6 +2069,11 @@ private fun AirMouseEffect(
         var lastTy = 0f
         var carryX = 0f
         var carryY = 0f
+        // 长按触发后累计的带符号净位移（仅传感器线程读写）。
+        // 手持微抖是来回的，会互相抵消；只有大范围移动才累积到阈值。
+        var accX = 0f
+        var accY = 0f
+        var wasArmed = false
 
         // 灵敏度 80% 时，指向偏离中立位 20° 约对应 700px 位移
         val pxPerRad = (sensitivity / 80f) * 2000f
@@ -2138,14 +2131,19 @@ private fun AirMouseEffect(
                 carryX -= ix
                 carryY -= iy
                 if (ix != 0 || iy != 0) {
-                    // 长按已触发且光标真的开始移动：此时才按住左键进入拖动。
-                    // 长按后一直不动就松手的话，左键从未按下，可以直接发右键。
-                    if (airHold.pending && !airHold.dragging) {
-                        airHold.accX += ix
-                        airHold.accY += iy
-                        // 手持手机时的自然微抖会让光标来回漂几像素，
-                        // 阈值放到 16px 才按下左键，避免长按松手被误判成拖动。
-                        if (abs(airHold.accX) + abs(airHold.accY) >= 16f) {
+                    val isArmed = airHold.armed
+                    // 长按刚触发的那一帧重置基准，之后的位移才算拖动依据
+                    if (isArmed && !wasArmed) {
+                        accX = 0f
+                        accY = 0f
+                    }
+                    wasArmed = isArmed
+                    if (isArmed && !airHold.dragging) {
+                        accX += ix
+                        accY += iy
+                        // 净位移累计到 80px 才算「正常大范围移动」才进入拖动。
+                        // 手持时的小幅抖动来回抵消、达不到阈值，长按松手照样振动 + 右键。
+                        if (abs(accX) + abs(accY) >= 80f) {
                             airHold.dragging = true
                             HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
                         }
