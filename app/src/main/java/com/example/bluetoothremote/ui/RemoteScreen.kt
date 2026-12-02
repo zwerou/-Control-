@@ -1549,7 +1549,10 @@ private fun TouchpadPanel(
  * dragging 防止重复按左键；armed 表示长按已触发、正在等待判断是否拖动。
  */
 private class AirHoldState {
+    /** 长按已触发、等待拖动判定（飞鼠下由传感器据此冻结光标并判大范围转动）。 */
     @Volatile var armed = false
+    /** 双击第二下已按下、等待拖动判定（与 armed 互斥，用于飞鼠下双击左键拖动）。 */
+    @Volatile var doublePending = false
     @Volatile var dragging = false
     /** 当前拖动按住的鼠标键（0 表示未按下）。长按/飞鼠=右键，双击=左键。 */
     @Volatile var dragButton = 0
@@ -1559,6 +1562,8 @@ private class AirHoldState {
         val b = dragButton
         dragButton = 0
         dragging = false
+        armed = false
+        doublePending = false
         if (b != 0) HidRemoteManager.sendMouseButton(b, false)
     }
 }
@@ -1668,6 +1673,10 @@ private fun TouchSurface(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
                         val downPos = down.position
+                        // 每个新手势都从零累计位移：否则上一次点击残留的小数像素
+                        // 会在本次解冻后第一帧一次性发出，导致拖动起点偏移、快慢不一。
+                        carryX = 0f
+                        carryY = 0f
                         // 新手势立刻接管，终止上一段惯性滑行
                         flingJob?.cancel()
                         flingJob = null
@@ -1679,6 +1688,9 @@ private fun TouchSurface(
                             flingPendingReleaseButton = 0
                         }
                         val doubleTap = System.currentTimeMillis() - lastTapAt < 420L
+                        // 双击第二下：通知传感器进入「双击待拖」状态，用左键拖动；
+                        // 与长按互斥，避免左键拖动后 longJob 到点又触发长按右键。
+                        if (doubleTap) airHold.doublePending = true
                         var moved = false
                         var maxPointers = 1
                         var armed = false
@@ -1702,7 +1714,10 @@ private fun TouchSurface(
                         // 双击第二下拖动走左键（双击拖动按常规左键触发）。
                         fun beginDrag(button: Int) {
                             dragging = true
+                            // 进入拖动就终止长按/双击待拖状态：传感器不再冻结光标，
+                            // 也避免长按定时器到点后再补一次右键拖动。
                             airHold.armed = false
+                            airHold.doublePending = false
                             if (!airHold.dragging) {
                                 airHold.dragging = true
                                 airHold.dragButton = button
@@ -1710,11 +1725,17 @@ private fun TouchSurface(
                             }
                         }
 
-                        var longJob: Job? = gestureScope.launch {
+                        // 双击第二下不启动长按定时器：否则飞鼠下手指搭着不动，
+                        // 320ms 后长按到点会抢走这次按下，变成右键长按而不是双击左键拖动。
+                        // 双击待拖（doublePending）与长按（armed）互斥，二者只进一个。
+                        var longJob: Job? = if (doubleTap) null else gestureScope.launch {
                             // 阈值略缩短：按得稍快一点也能稳定进入长按，
                             // 避免「差几十毫秒没触发 → 退化成短按 → 记 lastTapAt
                             // → 下一次落进双击窗口」这种交替失效。
                             delay(if (airMouseActive) 320 else 420)
+                            // 已经进入左键拖动（双击拖动）就不再触发长按，避免同一次
+                            // 手势先按左键拖动、又补一次长按右键。
+                            if (dragging || airHold.dragging) return@launch
                             if (!moved && maxPointers == 1) {
                                 // 长按只振动并置 armed，是否拖动留到后面判断：
                                 // 手指明确滑动，或陀螺仪大范围移动，二者任一才算。
@@ -1722,6 +1743,8 @@ private fun TouchSurface(
                                 // 一旦进入长按，本次手势就与双击彻底无关，
                                 // 避免上一次短按留下的 maybeDouble 干扰松手结果。
                                 maybeDouble = false
+                                // 长按与双击待拖互斥：清掉双击状态，传感器改走右键长按。
+                                airHold.doublePending = false
                                 if (airMouseActive) airHold.armed = true
                                 onTap()
                             }
@@ -1759,12 +1782,14 @@ private fun TouchSurface(
                                         // 长按已触发，手指明确滑动 → 右键拖动。
                                         // 光标此刻仍停在手指按下的原点，右键从这里按下，
                                         // 之后的位移才连续计入拖动，起点不会再偏。
+                                        longJob?.cancel()
                                         armed = false
                                         dragJustStarted = true
                                         beginDrag(HidReportBuilder.MOUSE_RIGHT)
                                     } else if (maybeDouble) {
                                         // 双击的第二下按住并移动 → 双击拖动，走左键。
                                         // 同样冻结判定帧，拖动从双击按下的原点开始。
+                                        longJob?.cancel()
                                         maybeDouble = false
                                         dragJustStarted = true
                                         beginDrag(HidReportBuilder.MOUSE_LEFT)
@@ -1808,6 +1833,7 @@ private fun TouchSurface(
                         // 释放时按同一个键，避免按下左键却松开右键。
                         val dragBtn = airHold.dragButton
                         airHold.armed = false
+                        airHold.doublePending = false
                         airHold.dragging = false
                         airHold.dragButton = 0
                         when {
@@ -2139,7 +2165,9 @@ private fun AirMouseEffect(
         // 只有明确的转动才会在几帧内累积到拖动阈值。
         var accX = 0f
         var accY = 0f
-        var wasArmed = false
+        // 上一次的「待拖状态」：0 无 / 1 长按右键 / 2 双击左键。
+        // 状态刚进入时清零累计，状态消失时也清零，避免上一手势残位移带进来。
+        var wasPending = 0
 
         // 灵敏度 80% 时，指向偏离中立位 20° 约对应 700px 位移
         val pxPerRad = (sensitivity / 80f) * 2000f
@@ -2190,15 +2218,21 @@ private fun AirMouseEffect(
                 lastTx += dx
                 lastTy += dy
 
-                // 长按状态每帧同步：刚触发时重置累计，松手后归零，
-                // 避免上一手势的残留位移带进下一次长按。
-                val isArmed = airHold.armed
-                if (isArmed && !wasArmed) {
+                // 待拖状态每帧同步：1=长按右键，2=双击左键，0=无。
+                // 两种状态都冻结光标、都靠「大范围净转动」判定进入拖动，
+                // 唯一区别是按下的键不同（长按右键 / 双击左键）。
+                // 状态刚进入时清零累计，状态消失时也清零，避免上一手势残位移带进来。
+                val pending = when {
+                    airHold.armed -> 1
+                    airHold.doublePending -> 2
+                    else -> 0
+                }
+                if (pending != wasPending) {
                     accX = 0f
                     accY = 0f
                 }
-                wasArmed = isArmed
-                if (!isArmed) {
+                wasPending = pending
+                if (pending == 0) {
                     accX = 0f
                     accY = 0f
                 }
@@ -2210,21 +2244,23 @@ private fun AirMouseEffect(
                 carryX -= ix
                 carryY -= iy
                 if (ix != 0 || iy != 0) {
-                    if (isArmed) {
-                        // 长按已触发：冻结光标位移，让光标留在按下时的原点。
-                        // 之前 sendMouseMove 无条件发送，长按后手机的任何微动都把
-                        // 光标从原点推走，所以飞鼠下拖动起点一直不对。
-                        // 冻结期间仍累计带符号位移作为「是否大范围转动」的判据：
-                        // 抖动来回抵消且随时间衰减，松手右键不会误触发拖动。
+                    if (pending != 0) {
+                        // 待拖（长按或双击）：冻结光标位移，让光标留在按下时的原点。
+                        // 冻结期间累计带符号位移作为「是否大范围转动」的判据：
+                        // 抖动来回抵消且随时间衰减，松手不会误触发拖动。
                         if (!airHold.dragging) {
                             accX = accX * 0.82f + ix
                             accY = accY * 0.82f + iy
-                            if (abs(accX) + abs(accY) >= 22f) {
-                                // 清 armed 解冻：下一帧起恢复发送，光标从原点连续跟随。
-                                // 判定这一帧同样不发送，拖动便从原点开始。
+                            if (abs(accX) + abs(accY) >= 14f) {
+                                // 判定这一帧同样不发送，拖动从原点开始；
+                                // 下一帧起恢复发送，光标连续跟随。
+                                val button = if (pending == 2)
+                                    HidReportBuilder.MOUSE_LEFT else HidReportBuilder.MOUSE_RIGHT
                                 airHold.armed = false
+                                airHold.doublePending = false
                                 airHold.dragging = true
-                                HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_RIGHT, true)
+                                airHold.dragButton = button
+                                HidRemoteManager.sendMouseButton(button, true)
                             }
                         }
                     } else {
