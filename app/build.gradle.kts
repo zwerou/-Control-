@@ -23,8 +23,8 @@ android {
         applicationId = "com.example.bluetoothremote"
         minSdk = 28
         targetSdk = 35
-        versionCode = 111
-        versionName = "1.0.97"
+        versionCode = 112
+        versionName = "1.0.98"
     }
 
     signingConfigs {

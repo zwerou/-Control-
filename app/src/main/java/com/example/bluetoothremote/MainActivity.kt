@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = SettingsStore(applicationContext)
-        volumeKeyMapper = VolumeKeyMapper(settings)
+        volumeKeyMapper = VolumeKeyMapper(settings, applicationContext)
         // 先同步设置再初始化：保证冷启动的第一轮自动重连就遵循「启动自动重连」开关
         HidRemoteManager.autoReconnectEnabled = settings.reconnectOnStart.value
         requestBluetoothPermissions()
