@@ -2,6 +2,7 @@ package com.example.bluetoothremote
 
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -503,73 +504,114 @@ object PageLayout {
         return cap.coerceAtLeast(0)
     }
 
-    /** 两个矩形的交叠面积（归一化坐标，不相交为 0）。 */
-    private fun overlapArea(
-        ax: Float, ay: Float, aw: Float, ah: Float,
-        bx: Float, by: Float, bw: Float, bh: Float
-    ): Float {
-        val ow = minOf(ax + aw / 2f, bx + bw / 2f) - maxOf(ax - aw / 2f, bx - bw / 2f)
-        val oh = minOf(ay + ah / 2f, by + bh / 2f) - maxOf(ay - ah / 2f, by - bh / 2f)
-        return if (ow > 0f && oh > 0f) ow * oh else 0f
+    /** 网格矩形：左上角列 / 行 + 宽高格数。 */
+    private class CellBox(val col: Int, val row: Int, val cols: Int, val rows: Int) {
+        val left get() = col * PageGrid.CELL_W
+        val top get() = row * PageGrid.CELL_H
+        val w get() = cols * PageGrid.CELL_W
+        val h get() = rows * PageGrid.CELL_H
+        val cx get() = left + w / 2f
+        val cy get() = top + h / 2f
+    }
+
+    /** 把元素换算成整格矩形；尺寸或位置不贴合格线（历史脏数据）时返回 null。 */
+    private fun cellBox(cx: Float, cy: Float, w: Float, h: Float): CellBox? {
+        val fw = w / PageGrid.CELL_W
+        val fh = h / PageGrid.CELL_H
+        val cols = fw.roundToInt()
+        val rows = fh.roundToInt()
+        if (cols < 1 || rows < 1) return null
+        if (abs(fw - cols) > 0.06f || abs(fh - rows) > 0.06f) return null
+        val fl = (cx - w / 2f) / PageGrid.CELL_W
+        val ft = (cy - h / 2f) / PageGrid.CELL_H
+        val col = fl.roundToInt()
+        val row = ft.roundToInt()
+        if (abs(fl - col) > 0.06f || abs(ft - row) > 0.06f) return null
+        return CellBox(col, row, cols, rows)
     }
 
     /**
-     * 拖动落点压住的目标元素（用于互换位置）。
+     * 整片区域互换：把拖动元素 A 与落点区域 R 内的所有元素整体交换。
      *
-     * 要求落点至少盖住目标一半面积，只是擦到边不算——否则把按钮往旁边挪一格，
-     * 顺手碰到的邻居也会被当成交换目标。
+     * 例：3×3 的触控板拖到一片由 9 个按键填满的 3×3 区域上，
+     * 触控板占下这片区域，9 个按键按各自相对位置整体搬到触控板原来的位置。
+     *
+     * 全部满足才返回方案：
+     * - A 的源区域 S 与落点区域 R 格数完全相同（宽、高都一致）；
+     * - 压在 R 上的元素必须对齐网格、完整落在 R 内，且 R 被它们恰好填满（不重不漏）；
+     * - S 里除 A 外没有别的元素，R 与 S 不能部分重叠。
+     *
+     * 返回「元素 id → 新中心点」；换不了返回 null，调用方保持原布局。
      */
-    fun swapTarget(
+    fun regionSwapPlan(
         items: List<PageItem>,
-        ignoreId: String,
-        cx: Float, cy: Float, w: Float, h: Float
-    ): PageItem? = items
-        .filter { it.id != ignoreId }
-        .map { it to overlapArea(cx, cy, w, h, it.cx, it.cy, it.w, it.h) }
-        .filter { (item, area) -> area >= item.w * item.h * 0.5f }
-        .maxByOrNull { it.second }
-        ?.first
+        movingId: String,
+        cx: Float,
+        cy: Float
+    ): Map<String, Pair<Float, Float>>? {
+        val a = items.firstOrNull { it.id == movingId } ?: return null
+        val src = cellBox(a.cx, a.cy, a.w, a.h) ?: return null
+        val dst = cellBox(cx, cy, a.w, a.h) ?: return null
+        // 只交换"同样大小的整片区域"
+        if (src.cols != dst.cols || src.rows != dst.rows) return null
+        if (overlaps(src.cx, src.cy, src.w, src.h, dst.cx, dst.cy, dst.w, dst.h)) return null
 
-    /**
-     * 把 [w]×[h] 放进 [container] 的矩形里，按左上角对齐（不居中）。
-     *
-     * 尺寸不同的两个元素互换时，对齐网格左上角才不会落在半格上。
-     */
-    fun placeAtCorner(container: PageItem, w: Float, h: Float): Pair<Float, Float> =
-        (container.cx - container.w / 2f + w / 2f) to (container.cy - container.h / 2f + h / 2f)
+        val others = items.filter { it.id != movingId }
 
-    private fun inside(cx: Float, cy: Float, w: Float, h: Float): Boolean =
-        cx - w / 2f >= -EPS && cy - h / 2f >= -EPS &&
-            cx + w / 2f <= 1f + EPS && cy + h / 2f <= 1f + EPS
+        // 源区域必须只有 A 自己，交换后目标组才能整片搬进来
+        if (others.any {
+                overlaps(it.cx, it.cy, it.w, it.h, src.cx, src.cy, src.w, src.h)
+            }
+        ) return null
 
-    /**
-     * 两个元素互换位置是否放得下。
-     *
-     * 各自尺寸保持不变，按左上角对齐对方原来的格子；要求两边都不越界、
-     * 不压第三方，互换后彼此也不能叠在一起（大元素换到小格子时会溢出）。
-     */
-    fun canSwap(items: List<PageItem>, a: PageItem, b: PageItem): Boolean {
-        val (ax, ay) = placeAtCorner(b, a.w, a.h)
-        val (bx, by) = placeAtCorner(a, b.w, b.h)
-        if (!inside(ax, ay, a.w, a.h) || !inside(bx, by, b.w, b.h)) return false
-        if (overlaps(ax, ay, a.w, a.h, bx, by, b.w, b.h)) return false
-        return items.none { other ->
-            other.id != a.id && other.id != b.id &&
-                (overlaps(ax, ay, a.w, a.h, other.cx, other.cy, other.w, other.h) ||
-                    overlaps(bx, by, b.w, b.h, other.cx, other.cy, other.w, other.h))
+        val cells = IntArray(dst.cols * dst.rows)
+        val covered = ArrayList<PageItem>()
+        for (e in others) {
+            if (!overlaps(e.cx, e.cy, e.w, e.h, dst.cx, dst.cy, dst.w, dst.h)) continue
+            val b = cellBox(e.cx, e.cy, e.w, e.h) ?: return null
+            // 有元素压住区域边缘却越界，说明落点没有完整框住这一片
+            if (b.col < dst.col || b.row < dst.row ||
+                b.col + b.cols > dst.col + dst.cols ||
+                b.row + b.rows > dst.row + dst.rows
+            ) return null
+            covered += e
+            for (r in 0 until b.rows) {
+                for (c in 0 until b.cols) {
+                    cells[(b.row - dst.row + r) * dst.cols + (b.col - dst.col + c)]++
+                }
+            }
         }
+        // 必须被恰好填满：有空格说明不是一整片，有重叠说明数据异常
+        if (covered.isEmpty() || cells.any { it != 1 }) return null
+
+        val dc = (src.col - dst.col) * PageGrid.CELL_W
+        val dr = (src.row - dst.row) * PageGrid.CELL_H
+        val moves = LinkedHashMap<String, Pair<Float, Float>>()
+        moves[movingId] = dst.cx to dst.cy
+        covered.forEach { moves[it.id] = (it.cx + dc) to (it.cy + dr) }
+        return moves
     }
 
-    /** 拖动落点判定：空位 / 可与目标互换 / 完全放不下。UI 描边与松手提交共用这一套规则。 */
+    /** 落点区域可整体互换时，返回会被换走的元素 id（用于高亮）；否则 null。 */
+    fun swapRegionIds(
+        items: List<PageItem>,
+        movingId: String,
+        cx: Float,
+        cy: Float
+    ): Set<String>? = regionSwapPlan(items, movingId, cx, cy)
+        ?.keys
+        ?.filter { it != movingId }
+        ?.toSet()
+
+    /** 拖动落点判定：空位 / 可与整片区域互换 / 完全放不下。UI 描边与松手提交共用这一套规则。 */
     fun dropState(
         items: List<PageItem>,
         movingId: String,
         cx: Float, cy: Float, w: Float, h: Float
     ): DropState {
         if (!isOccupied(items, movingId, cx, cy, w, h)) return DropState.FREE
-        val moving = items.firstOrNull { it.id == movingId } ?: return DropState.BLOCKED
-        val target = swapTarget(items, movingId, cx, cy, w, h) ?: return DropState.BLOCKED
-        return if (canSwap(items, moving, target)) DropState.SWAP else DropState.BLOCKED
+        return if (regionSwapPlan(items, movingId, cx, cy) != null) DropState.SWAP
+        else DropState.BLOCKED
     }
 }
 

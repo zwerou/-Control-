@@ -270,13 +270,14 @@ private fun DropHint(
     when (PageLayout.dropState(page.items, target.id, cx, cy, target.w, target.h)) {
         PageLayout.DropState.BLOCKED -> DragHintBubble(modifier, "该位置已被占用", DangerRed)
         PageLayout.DropState.SWAP -> {
-            val other = PageLayout.swapTarget(page.items, target.id, cx, cy, target.w, target.h)
-            val name = other?.action?.label
-            DragHintBubble(
-                modifier,
-                if (name.isNullOrBlank()) "松手互换位置" else "松手与「$name」互换位置",
-                OnlineGreen
-            )
+            val ids = PageLayout.swapRegionIds(page.items, target.id, cx, cy).orEmpty()
+            val name = page.items.firstOrNull { it.id in ids }?.action?.label
+            val text = when {
+                ids.size > 1 -> "松手互换整片区域"
+                name.isNullOrBlank() -> "松手互换位置"
+                else -> "松手与「$name」互换位置"
+            }
+            DragHintBubble(modifier, text, OnlineGreen)
         }
         PageLayout.DropState.FREE -> Unit
     }
@@ -495,7 +496,7 @@ private fun ItemHost(
             val my = t + dragged.h / 2f
             PageLayout.dropState(siblings, dragged.id, mx, my, dragged.w, dragged.h) ==
                 PageLayout.DropState.SWAP &&
-                PageLayout.swapTarget(siblings, dragged.id, mx, my, dragged.w, dragged.h)?.id == item.id
+                PageLayout.swapRegionIds(siblings, dragged.id, mx, my)?.contains(item.id) == true
         } else false
     } else false
     val corner = if (item.kind == ItemKind.KEY) 13.dp else 16.dp
@@ -1522,8 +1523,9 @@ private fun TouchSurface(
     onTap: () -> Unit
 ) {
     var lastTapAt by remember { mutableLongStateOf(0L) }
-    // 飞鼠拖动锁定：长按后左键保持按下，转手机即可拖动，再轻点一次结束
-    var dragLocked by remember { mutableStateOf(false) }
+    // 飞鼠长按：只在本次手势里按住左键，松手立刻释放，不做跨手势锁定。
+    // 长按到振动后快速松手 → 与上一次点击构成双击；不松手 → 按住左键拖动。
+    var airHeld by remember { mutableStateOf(false) }
     // 惯性滑行任务：新手势按下时立即终止
     var flingJob by remember { mutableStateOf<Job?>(null) }
     // 拖动收尾时左键的释放被推迟到滑行结束，这里记录"还欠一次松开"
@@ -1579,19 +1581,19 @@ private fun TouchSurface(
 
     // 飞鼠关闭时立刻释放，避免电脑端一直处于按住状态
     LaunchedEffect(airMouseActive) {
-        if (!airMouseActive && dragLocked) {
-            dragLocked = false
+        if (!airMouseActive && airHeld) {
+            airHeld = false
             HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
         }
     }
     DisposableEffect(Unit) {
         onDispose {
-            if (dragLocked) HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+            if (airHeld) HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
             if (flingPendingLeftRelease) HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
         }
     }
 
-    val edgeColor = if (dragLocked) Accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.05f)
+    val edgeColor = Color.White.copy(alpha = 0.05f)
     Box(
         modifier
             .clip(RoundedCornerShape(16.dp))
@@ -1601,11 +1603,15 @@ private fun TouchSurface(
                 if (!interactive) Modifier else Modifier.pointerInput(pointerSpeed, airMouseActive, inertiaEnabled) {
                     var carryX = 0f
                     var carryY = 0f
-                    val moveSlop = 8.dp.toPx()
+                    // 长按容差用「离按下点的净位移」，不能累计路径：
+                    // 手指按住不动时的细微抖动会一点点累加，几秒就超过阈值，
+                    // 长按因此偶发失效。10dp 也略放宽，按得稳一点就能触发。
+                    val moveSlop = 10.dp.toPx()
                     val dragSlop = 3.dp.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
+                        val downPos = down.position
                         // 新手势立刻接管，终止上一段惯性滑行
                         flingJob?.cancel()
                         flingJob = null
@@ -1613,9 +1619,7 @@ private fun TouchSurface(
                             flingPendingLeftRelease = false
                             HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
                         }
-                        val wasLocked = dragLocked
-                        val doubleTap = !wasLocked && System.currentTimeMillis() - lastTapAt < 420L
-                        var totalMove = 0f
+                        val doubleTap = System.currentTimeMillis() - lastTapAt < 420L
                         var moved = false
                         var maxPointers = 1
                         var armed = false
@@ -1629,12 +1633,13 @@ private fun TouchSurface(
                         }
 
                         var longJob: Job? = null
-                        if (!doubleTap && !wasLocked) {
+                        if (!doubleTap) {
                             longJob = gestureScope.launch {
-                                delay(if (airMouseActive) 360 else 520)
+                                delay(if (airMouseActive) 360 else 480)
                                 if (!moved && maxPointers == 1) {
                                     if (airMouseActive) {
-                                        dragLocked = true
+                                        // 飞鼠：振动即按下左键，直到本次手势抬起才释放
+                                        airHeld = true
                                         onTap()
                                         HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
                                     } else {
@@ -1652,6 +1657,11 @@ private fun TouchSurface(
                             if (maxPointers > 1) {
                                 longJob?.cancel()
                                 armed = false
+                                // 长按已按住左键时来了第二根手指：先松开，避免拖动状态卡住
+                                if (airHeld) {
+                                    airHeld = false
+                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+                                }
                             }
 
                             if (maxPointers == 1) {
@@ -1659,14 +1669,14 @@ private fun TouchSurface(
                                 val dx = c.position.x - c.previousPosition.x
                                 val dy = c.position.y - c.previousPosition.y
                                 c.consume()
-                                totalMove += abs(dx) + abs(dy)
-                                if (totalMove > moveSlop) moved = true
+                                val dist = (c.position - downPos).getDistance()
+                                if (dist > moveSlop) moved = true
                                 val now = System.currentTimeMillis()
                                 val dtMs = (now - lastT).coerceIn(4L, 48L)
                                 lastT = now
                                 velX = velX * 0.55f + (dx / dtMs * 16f) * 0.45f
                                 velY = velY * 0.55f + (dy / dtMs * 16f) * 0.45f
-                                if (armed && !dragging && totalMove > dragSlop) {
+                                if (armed && !dragging && dist > dragSlop) {
                                     armed = false
                                     dragging = true
                                     HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
@@ -1689,15 +1699,15 @@ private fun TouchSurface(
                         }
 
                         longJob?.cancel()
+                        val hadHeld = airHeld
                         when {
-                            wasLocked -> {
-                                if (!moved) {
-                                    dragLocked = false
-                                    onTap()
-                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
-                                }
+                            hadHeld -> {
+                                // 飞鼠长按拖动结束：松手立即释放左键。
+                                // 长按前刚点过一下的话，这次按下-抬起正好构成双击。
+                                airHeld = false
+                                HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+                                lastTapAt = System.currentTimeMillis()
                             }
-                            dragLocked -> Unit
                             dragging -> {
                                 lastTapAt = 0L
                                 if (inertiaEnabled) {
@@ -1720,7 +1730,7 @@ private fun TouchSurface(
                         }
 
                         if (inertiaEnabled && moved && maxPointers == 1 &&
-                            !wasLocked && !dragLocked && !dragging
+                            !hadHeld && !dragging
                         ) {
                             startFling(velX, velY, releaseLeftAtEnd = false)
                         }
@@ -1730,12 +1740,8 @@ private fun TouchSurface(
         contentAlignment = Alignment.Center
     ) {
         Text(
-            when {
-                dragLocked -> "拖动锁定中\n转手机拖动 · 轻点结束"
-                airMouseActive -> "转动手机 → 光标移动\n长按触控板 → 按住拖动"
-                else -> hint
-            },
-            color = if (dragLocked) Accent else TextTertiary, fontSize = 11.sp, lineHeight = 17.sp,
+            if (airMouseActive) "转动手机 → 光标移动\n长按触控板 → 双击或按住拖动" else hint,
+            color = TextTertiary, fontSize = 11.sp, lineHeight = 17.sp,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 6.dp)
         )

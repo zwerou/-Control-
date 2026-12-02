@@ -357,23 +357,16 @@ class SettingsStore(context: Context) {
         !PageLayout.isOccupied(_activePage.value.items, itemId, cx, cy, w, h)
 
     /**
-     * 与落点压住的元素互换位置：各自尺寸不变，按左上角对齐对方的格子。
-     * 两边都放得下才写回；返回 false 表示换不了，交给调用方弹回原位。
+     * 整片区域互换：落点框住的一片元素（不论几个）与拖动元素整体交换位置。
+     * 只有两边占用格数完全一致、区域被恰好填满时才写回；返回 false 交给调用方弹回原位。
      */
     fun swapWithTarget(itemId: String, cx: Float, cy: Float): Boolean {
         val page = _activePage.value
-        val a = page.items.firstOrNull { it.id == itemId } ?: return false
-        val b = PageLayout.swapTarget(page.items, itemId, cx, cy, a.w, a.h) ?: return false
-        if (!PageLayout.canSwap(page.items, a, b)) return false
-        val (ax, ay) = PageLayout.placeAtCorner(b, a.w, a.h)
-        val (bx, by) = PageLayout.placeAtCorner(a, b.w, b.h)
+        val plan = PageLayout.regionSwapPlan(page.items, itemId, cx, cy) ?: return false
         mutateActive { p ->
-            p.withItems(p.items.map {
-                when (it.id) {
-                    a.id -> it.moved(ax, ay)
-                    b.id -> it.moved(bx, by)
-                    else -> it
-                }
+            p.withItems(p.items.map { item ->
+                val to = plan[item.id] ?: return@map item
+                item.moved(to.first, to.second)
             })
         }
         return true
