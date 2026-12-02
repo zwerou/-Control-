@@ -1623,29 +1623,28 @@ private fun TouchSurface(
                         var moved = false
                         var maxPointers = 1
                         var armed = false
-                        var dragging = doubleTap
+                        // 上一次点击在 420ms 内，本次可能是双击的第二下。
+                        // 但不能因此跳过长按判定：长按任务照常创建，只有手指移动
+                        // 超过 dragSlop 才转成「双击后拖动」。否则「点一下再按住」
+                        // 会被双击窗口吞掉，表现为长按一次正常、下一次没反应。
+                        var maybeDouble = doubleTap
+                        var dragging = false
                         var velX = 0f
                         var velY = 0f
                         var lastT = System.currentTimeMillis()
-                        if (doubleTap) {
-                            lastTapAt = 0L
-                            HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
-                        }
+                        if (doubleTap) lastTapAt = 0L
 
-                        var longJob: Job? = null
-                        if (!doubleTap) {
-                            longJob = gestureScope.launch {
-                                delay(if (airMouseActive) 360 else 480)
-                                if (!moved && maxPointers == 1) {
-                                    if (airMouseActive) {
-                                        // 飞鼠：振动即按下左键，直到本次手势抬起才释放
-                                        airHeld = true
-                                        onTap()
-                                        HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
-                                    } else {
-                                        armed = true
-                                        onTap()
-                                    }
+                        var longJob: Job? = gestureScope.launch {
+                            delay(if (airMouseActive) 360 else 480)
+                            if (!moved && maxPointers == 1) {
+                                if (airMouseActive) {
+                                    // 飞鼠：振动即按下左键，直到本次手势抬起才释放
+                                    airHeld = true
+                                    onTap()
+                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
+                                } else {
+                                    armed = true
+                                    onTap()
                                 }
                             }
                         }
@@ -1676,10 +1675,18 @@ private fun TouchSurface(
                                 lastT = now
                                 velX = velX * 0.55f + (dx / dtMs * 16f) * 0.45f
                                 velY = velY * 0.55f + (dy / dtMs * 16f) * 0.45f
-                                if (armed && !dragging && dist > dragSlop) {
-                                    armed = false
-                                    dragging = true
-                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
+                                if (!dragging && dist > dragSlop) {
+                                    if (armed) {
+                                        // 长按已触发，拖动时补按左键
+                                        armed = false
+                                        dragging = true
+                                        HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
+                                    } else if (maybeDouble && !airHeld) {
+                                        // 双击的第二下按住并移动 → 双击拖动
+                                        maybeDouble = false
+                                        dragging = true
+                                        HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
+                                    }
                                 }
                                 carryX += dx
                                 carryY += dy
@@ -1703,10 +1710,12 @@ private fun TouchSurface(
                         when {
                             hadHeld -> {
                                 // 飞鼠长按拖动结束：松手立即释放左键。
-                                // 长按前刚点过一下的话，这次按下-抬起正好构成双击。
+                                // 这里绝对不能把 lastTapAt 记成当前时间：
+                                // 连续两次长按时，第二次按下落在 420ms 双击窗口内，
+                                // 会被当成双击而跳过长按，正是「一次正常一次失灵」的原因。
                                 airHeld = false
                                 HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
-                                lastTapAt = System.currentTimeMillis()
+                                lastTapAt = 0L
                             }
                             dragging -> {
                                 lastTapAt = 0L
@@ -1719,6 +1728,7 @@ private fun TouchSurface(
                             armed -> {
                                 onTap()
                                 HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_RIGHT)
+                                lastTapAt = 0L
                             }
                             maxPointers >= 2 && !moved -> {
                                 HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_MIDDLE)
