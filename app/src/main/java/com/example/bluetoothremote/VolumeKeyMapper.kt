@@ -44,10 +44,9 @@ class VolumeKeyMapper(private val settings: SettingsStore) {
     }
 
     private fun onPress(action: ButtonAction) {
-        val mouse = mouseBit(action)
-        if (mouse != 0) {
-            heldMouseButton = mouse
-            HidRemoteManager.sendMouseButton(mouse, true)
+        // 鼠标键走统一入口（含飞鼠点击保护 / 320ms 原点保护），与其它入口共用同一套逻辑
+        if (HidRemoteManager.mouseBit(action) != 0) {
+            heldMouseButton = HidRemoteManager.sendMouseActionDown(action)
             return
         }
         if (action.hidKey != 0) {
@@ -70,7 +69,7 @@ class VolumeKeyMapper(private val settings: SettingsStore) {
     private fun onRelease() {
         stopRepeat()
         if (heldMouseButton != 0) {
-            HidRemoteManager.sendMouseButton(heldMouseButton, false)
+            HidRemoteManager.sendMouseActionUp(heldMouseButton)
             heldMouseButton = 0
         }
         if (heldHidKey) {
@@ -86,13 +85,6 @@ class VolumeKeyMapper(private val settings: SettingsStore) {
 
     /** 退到后台 / 断开连接时兜底释放，避免目标设备一直处于按住状态。 */
     fun releaseAll() = onRelease()
-
-    private fun mouseBit(action: ButtonAction): Int = when (action) {
-        ButtonAction.LEFT_CLICK -> HidReportBuilder.MOUSE_LEFT
-        ButtonAction.MIDDLE_CLICK -> HidReportBuilder.MOUSE_MIDDLE
-        ButtonAction.RIGHT_CLICK -> HidReportBuilder.MOUSE_RIGHT
-        else -> 0
-    }
 
     companion object {
         private const val FIRST_DELAY_MS = 340L

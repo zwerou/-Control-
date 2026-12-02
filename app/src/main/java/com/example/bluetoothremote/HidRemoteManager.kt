@@ -611,6 +611,55 @@ object HidRemoteManager {
         }
     }
 
+    // ---- 鼠标键统一入口：所有发鼠标键的地方都走这里，避免多处逻辑漂移 ----
+
+    /** 飞鼠点击保护窗口：任意鼠标键按下后冻结光标一小段时间，保证双击/右键落在原点。 */
+    private const val AIR_CLICK_GUARD_MS = 320L
+    @Volatile private var airClickGuardUntil = 0L
+
+    /** 鼠标键按下时调用，刷新点击保护窗口。 */
+    fun guardAirClick() {
+        airClickGuardUntil = System.currentTimeMillis() + AIR_CLICK_GUARD_MS
+    }
+
+    /** 清除点击保护（长按转入拖动时调用），让拖动立刻跟手。 */
+    fun clearAirClickGuard() {
+        airClickGuardUntil = 0L
+    }
+
+    /** 传感器 / 触控板查询：当前是否处于点击保护窗口。 */
+    fun isAirClickGuarded(now: Long = System.currentTimeMillis()): Boolean = now < airClickGuardUntil
+
+    /** 动作 → 鼠标键位，唯一映射表，所有入口共用。 */
+    fun mouseBit(action: ButtonAction): Int = when (action) {
+        ButtonAction.LEFT_CLICK -> HidReportBuilder.MOUSE_LEFT
+        ButtonAction.MIDDLE_CLICK -> HidReportBuilder.MOUSE_MIDDLE
+        ButtonAction.RIGHT_CLICK -> HidReportBuilder.MOUSE_RIGHT
+        else -> 0
+    }
+
+    /** 发一次鼠标单击（含点击保护）：独立中键、音量映射单击、sendHidAction 共用。 */
+    fun sendMouseActionClick(action: ButtonAction) {
+        val bit = mouseBit(action)
+        if (bit == 0) return
+        guardAirClick()
+        sendMouseClick(bit)
+    }
+
+    /** 按下鼠标键（含点击保护），返回按下的键位供松手时释放。 */
+    fun sendMouseActionDown(action: ButtonAction): Int {
+        val bit = mouseBit(action)
+        if (bit == 0) return 0
+        guardAirClick()
+        sendMouseButton(bit, true)
+        return bit
+    }
+
+    /** 松开鼠标键。 */
+    fun sendMouseActionUp(bit: Int) {
+        if (bit != 0) sendMouseButton(bit, false)
+    }
+
     // ---- 键盘 ----
     fun sendKeyPress(modifier: Int, keyCode: Int) {
         sendHandler.post {
