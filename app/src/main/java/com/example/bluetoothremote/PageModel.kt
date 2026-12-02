@@ -2,6 +2,7 @@ package com.example.bluetoothremote
 
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /**
  * 页面模型：自由画布 + 5×9 网格。
@@ -356,24 +357,43 @@ data class PageItem(
             val kind = ItemKind.fromKey(o.optString("k", "key"))
             val action = ButtonAction.fromId(o.optString("a", ""))
             if (kind == ItemKind.KEY && action == null) return null
-            val w = o.optDouble("w", PageGrid.CELL_W.toDouble()).toFloat().coerceIn(0.06f, 1f)
+            val wRaw = o.optDouble("w", PageGrid.CELL_W.toDouble()).toFloat().coerceIn(0.06f, 1f)
             val rawH = o.optDouble("h", 0.0).toFloat()
             // 旧版本没有给正方形元素存高度，按类型补一个默认格数
-            val h = if (rawH > 0.02f) rawH else when (kind) {
+            val hRaw = if (rawH > 0.02f) rawH else when (kind) {
                 ItemKind.KEY -> PageGrid.CELL_H
                 ItemKind.DPAD -> PageGrid.CELL_H * 3
                 ItemKind.SCROLL -> PageGrid.CELL_H * 3
                 ItemKind.VOLUME -> PageGrid.CELL_H * 4
                 ItemKind.TOUCHPAD -> PageGrid.CELL_H * 4
             }
+            var w = wRaw
+            var h = hRaw.coerceIn(0.04f, 1f)
+            var cx = o.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f)
+            var cy = o.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f)
+
+            // 方向盘：把历史上被写成 1×3 / 2×3 的竖条纠正回正方形。
+            // w 是画布宽占比、h 是画布高占比，两者量纲不同，必须先换算成格数再对齐。
+            if (kind.uniform) {
+                val cols = (w / PageGrid.CELL_W).roundToInt().coerceAtLeast(2)
+                val rows = (h / PageGrid.CELL_H).roundToInt().coerceAtLeast(2)
+                val side = maxOf(cols, rows).coerceAtMost(PageGrid.COLS)
+                w = side * PageGrid.CELL_W
+                h = side * PageGrid.CELL_H
+                val halfW = w / 2f
+                val halfH = h / 2f
+                cx = cx.coerceIn(halfW, (1f - halfW).coerceAtLeast(halfW))
+                cy = cy.coerceIn(halfH, (1f - halfH).coerceAtLeast(halfH))
+            }
+
             return PageItem(
                 id = id,
                 kind = kind,
                 action = action,
-                cx = o.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
-                cy = o.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f),
+                cx = cx,
+                cy = cy,
                 w = w,
-                h = h.coerceIn(0.04f, 1f),
+                h = h,
                 split = o.optDouble("s", 0.8).toFloat().coerceIn(0.2f, 0.92f)
             )
         }

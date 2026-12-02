@@ -383,11 +383,14 @@ class SettingsStore(context: Context) {
             val cur = page.items.firstOrNull { it.id == itemId } ?: return@mutateActive page
             var fw = w.coerceIn(0.06f, 1f)
             var fh = h.coerceIn(0.04f, 1f)
-            // 方向盘这类等比组件强制正方形，避免历史数据里 2×3 这种被拉扁的形态
+            // 方向盘这类等比组件强制正方形。
+            // 注意必须按「格数」比较：fw 是画布宽占比（1 格 = 0.2），fh 是画布高占比
+            // （1 格 ≈ 0.111），直接 minOf(fw, fh) 会把 3 格高当成比 3 格宽更小，
+            // 宽度被压成 1.67 格，方向盘就永远是竖长条。
             if (cur.kind.uniform) {
-                val side = minOf(fw, fh)
-                fw = side
-                fh = side
+                val side = minOf(fw / PageGrid.CELL_W, fh / PageGrid.CELL_H).coerceAtLeast(1f)
+                fw = side * PageGrid.CELL_W
+                fh = side * PageGrid.CELL_H
             }
             val left = (cx - fw / 2f).coerceIn(0f, (1f - fw).coerceAtLeast(0f))
             val top = (cy - fh / 2f).coerceIn(0f, (1f - fh).coerceAtLeast(0f))
