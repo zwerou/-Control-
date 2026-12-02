@@ -1675,11 +1675,17 @@ private fun TouchSurface(
                         }
 
                         var longJob: Job? = gestureScope.launch {
-                            delay(if (airMouseActive) 360 else 480)
+                            // 阈值略缩短：按得稍快一点也能稳定进入长按，
+                            // 避免「差几十毫秒没触发 → 退化成短按 → 记 lastTapAt
+                            // → 下一次落进双击窗口」这种交替失效。
+                            delay(if (airMouseActive) 320 else 420)
                             if (!moved && maxPointers == 1) {
                                 // 长按只振动并置 armed，是否拖动留到后面判断：
-                                // 手指滑动，或陀螺仪大范围移动，二者任一才算。
+                                // 手指明确滑动，或陀螺仪大范围移动，二者任一才算。
                                 armed = true
+                                // 一旦进入长按，本次手势就与双击彻底无关，
+                                // 避免上一次短按留下的 maybeDouble 干扰松手结果。
+                                maybeDouble = false
                                 if (airMouseActive) airHold.armed = true
                                 onTap()
                             }
@@ -1711,9 +1717,13 @@ private fun TouchSurface(
                                 lastT = now
                                 velX = velX * 0.55f + (dx / dtMs * 16f) * 0.45f
                                 velY = velY * 0.55f + (dy / dtMs * 16f) * 0.45f
-                                if (!dragging && dist > dragSlop) {
+                                // 长按后判断「是否真的滑动」必须用与长按一致的容差。
+                                // 旧逻辑用 3dp，手指按住时轻微挪动就被判成拖动，
+                                // 松手只释放左键，振动和右键随机消失。
+                                val startSlop = if (armed) moveSlop else dragSlop
+                                if (!dragging && dist > startSlop) {
                                     if (armed) {
-                                        // 长按已触发，手指在触控板上滑动 → 拖动
+                                        // 长按已触发，手指明确滑动 → 拖动
                                         armed = false
                                         beginDrag()
                                     } else if (maybeDouble) {
@@ -1755,14 +1765,12 @@ private fun TouchSurface(
                                 }
                             }
                             armed -> {
-                                // 长按后手指没滑动、陀螺仪也只是微抖：
-                                // 振动 + 右键，与正常触控板完全一致。
-                                if (maybeDouble) {
-                                    HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_LEFT)
-                                } else {
-                                    onTap()
-                                    HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_RIGHT)
-                                }
+                                // 长按后手指没滑动、陀螺仪也只是微抖：无条件振动 + 右键。
+                                // 与正常触控板完全一致。这里不能再按 maybeDouble 改发左键：
+                                // 上一下短按刚记过 lastTapAt 时，连续长按就会隔一次被吞掉
+                                // 振动和右键，正是「间隔性失效」的来源。
+                                onTap()
+                                HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_RIGHT)
                                 // 不能把 lastTapAt 记成当前时间：连续两次长按时，
                                 // 第二次按下会落进 420ms 双击窗口而被跳过长按。
                                 lastTapAt = 0L
@@ -2069,8 +2077,9 @@ private fun AirMouseEffect(
         var lastTy = 0f
         var carryX = 0f
         var carryY = 0f
-        // 长按触发后累计的带符号净位移（仅传感器线程读写）。
-        // 手持微抖是来回的，会互相抵消；只有大范围移动才累积到阈值。
+        // 长按触发后的衰减累计位移（仅传感器线程读写）。
+        // 每帧先衰减再累加：小抖动来回抵消、且会随时间消失，
+        // 只有明确的转动才会在几帧内累积到拖动阈值。
         var accX = 0f
         var accY = 0f
         var wasArmed = false
@@ -2124,6 +2133,19 @@ private fun AirMouseEffect(
                 lastTx += dx
                 lastTy += dy
 
+                // 长按状态每帧同步：刚触发时重置累计，松手后归零，
+                // 避免上一手势的残留位移带进下一次长按。
+                val isArmed = airHold.armed
+                if (isArmed && !wasArmed) {
+                    accX = 0f
+                    accY = 0f
+                }
+                wasArmed = isArmed
+                if (!isArmed) {
+                    accX = 0f
+                    accY = 0f
+                }
+
                 carryX += dx
                 carryY += dy
                 val ix = carryX.toInt()
@@ -2131,19 +2153,13 @@ private fun AirMouseEffect(
                 carryX -= ix
                 carryY -= iy
                 if (ix != 0 || iy != 0) {
-                    val isArmed = airHold.armed
-                    // 长按刚触发的那一帧重置基准，之后的位移才算拖动依据
-                    if (isArmed && !wasArmed) {
-                        accX = 0f
-                        accY = 0f
-                    }
-                    wasArmed = isArmed
                     if (isArmed && !airHold.dragging) {
-                        accX += ix
-                        accY += iy
-                        // 净位移累计到 80px 才算「正常大范围移动」才进入拖动。
-                        // 手持时的小幅抖动来回抵消、达不到阈值，长按松手照样振动 + 右键。
-                        if (abs(accX) + abs(accY) >= 80f) {
+                        // 衰减累计而不是纯累加：抖动来回抵消且会随时间衰减，
+                        // 手持缓慢漂移也不会无限累积，长按松手照样振动 + 右键。
+                        // 明确的转动几帧就能越过 22px，拖动响应更快。
+                        accX = accX * 0.82f + ix
+                        accY = accY * 0.82f + iy
+                        if (abs(accX) + abs(accY) >= 22f) {
                             airHold.dragging = true
                             HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
                         }
