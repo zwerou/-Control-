@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 
 /**
  * 蓝牙 HID 连接与报告发送（进程级单例）。
@@ -58,6 +59,14 @@ object HidRemoteManager {
     @Volatile private var recoveryInProgress = false
     /** 是否允许自动重连（由设置页同步，关闭后不会偷偷连回上次设备） */
     @Volatile var autoReconnectEnabled: Boolean = true
+    /** 滚动速度百分比（由设置页同步，40~100）。所有滚动入口共用，避免改一处漏一处。 */
+    @Volatile var scrollSpeed: Float = 80f
+
+    /**
+     * 点击式滚动（滚动条上下三角、独立上/下滚按钮）每次发送的滚轮格数。
+     * 40%→1 格，100%→3 格，默认 80%→2 格；所有入口共用此换算。
+     */
+    fun scrollStep(): Int = (scrollSpeed / 100f * 3f).roundToInt().coerceIn(1, 3)
     private val bluetoothStateReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return

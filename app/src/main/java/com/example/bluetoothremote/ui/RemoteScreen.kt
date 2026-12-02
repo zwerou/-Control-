@@ -95,6 +95,9 @@ fun RemoteScreen(
     val context = LocalContext.current
     val vibrate by settings.vibrateOnTap.collectAsState()
     val page by settings.activePage.collectAsState()
+    // 滚动速度同步到管理器：独立上/下滚按钮、音量映射滚动、滚动条三角共用同一换算入口。
+    val globalScrollSpeed by settings.scrollSpeed.collectAsState()
+    LaunchedEffect(globalScrollSpeed) { HidRemoteManager.scrollSpeed = globalScrollSpeed }
 
     fun tap() = vibrateFeedback(context, vibrate, 14)
 
@@ -1190,8 +1193,8 @@ internal fun sendHidAction(action: ButtonAction) {
         ButtonAction.ANDROID_TASKS -> HidRemoteManager.sendAndroidTasks()
         ButtonAction.LEFT_CLICK, ButtonAction.MIDDLE_CLICK, ButtonAction.RIGHT_CLICK ->
             HidRemoteManager.sendMouseActionClick(action)
-        ButtonAction.SCROLL_UP -> HidRemoteManager.sendScroll2(1, 0)
-        ButtonAction.SCROLL_DOWN -> HidRemoteManager.sendScroll2(-1, 0)
+        ButtonAction.SCROLL_UP -> HidRemoteManager.sendScroll2(HidRemoteManager.scrollStep(), 0)
+        ButtonAction.SCROLL_DOWN -> HidRemoteManager.sendScroll2(-HidRemoteManager.scrollStep(), 0)
         else -> Unit
     }
 }
@@ -1765,6 +1768,9 @@ private fun TouchSurface(
                                 armed = false
                                 airHold.armed = false
                                 airHold.releaseButton()
+                                // 飞鼠下多指 = 滚动意图，不是点击：解除点击保护，
+                                // 传感器/触控板滑动恢复正常灵敏度，不受 10% 单击保护限制。
+                                if (airMouseActive) HidRemoteManager.clearAirClickGuard()
                             }
 
                             if (maxPointers == 1) {
@@ -1775,6 +1781,12 @@ private fun TouchSurface(
                                 val dist = (c.position - downPos).getDistance()
                                 endDist = maxOf(endDist, dist)
                                 if (dist > moveSlop) moved = true
+                                // 飞鼠下单指明确滑动 = 移动/拖动意图，不是点击：立即解除
+                                // 点击保护，传感器/触控板恢复 100% 灵敏度。仅点击（含双击、
+                                // 长按落原点）才保留 320ms 保护，滑动不再被 10% 限制。
+                                if (airMouseActive && moved && !airHold.dragging) {
+                                    HidRemoteManager.clearAirClickGuard()
+                                }
                                 val now = System.currentTimeMillis()
                                 val dtMs = (now - lastT).coerceIn(4L, 48L)
                                 lastT = now
@@ -1913,7 +1925,9 @@ private fun ScrollStrip(
     val gate = remember { longArrayOf(0L) }
     val hapticOn by rememberUpdatedState(hapticEnabled)
     val scrollSign = if (naturalScroll) 1f else -1f
-    val step = (scrollSpeed / 100f).roundToInt().coerceAtLeast(1)
+    // 点击式滚动格数统一由 HidRemoteManager 换算（速度 40%→1 格、100%→3 格）。
+    // 旧写法 (scrollSpeed/100f).roundToInt() 因速度范围 40~100 恒等于 1，调节无效。
+    val step = HidRemoteManager.scrollStep()
     val density = LocalDensity.current.density.coerceAtLeast(1f)
     val dragScale = 0.30f * (scrollSpeed / 100f) / density
     Column(
