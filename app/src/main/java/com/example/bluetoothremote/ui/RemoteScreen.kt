@@ -1573,6 +1573,14 @@ private class AirHoldState {
     @Volatile var dragging = false
     /** 当前拖动按住的鼠标键（0 表示未按下）。单击长按 = 左键。 */
     @Volatile var dragButton = 0
+    /**
+     * 飞鼠点击保护窗口截止时刻（毫秒时间戳）。按下瞬间设为 now+420ms：
+     * 1) 过滤手指点按屏幕时机身冲击造成的传感器抖动；
+     * 2) 让双击第二下、长按松手的右键都落在按下时的原点。
+     * 长按触发或进入拖动时清零，改为「小抖动抵消、大范围拖动」，不阻塞拖动。
+     * 窗口只丢位移增量、不改变灵敏度和窗口外的正常跟随。
+     */
+    @Volatile var freezeUntil = 0L
 
     /** 统一释放本次拖动按住的键并复位，避免各处释放错键或残留。 */
     fun releaseButton() {
@@ -1654,12 +1662,14 @@ private fun TouchSurface(
     LaunchedEffect(airMouseActive) {
         if (!airMouseActive) {
             airHold.armed = false
+            airHold.freezeUntil = 0L
             airHold.releaseButton()
         }
     }
     DisposableEffect(Unit) {
         onDispose {
             airHold.armed = false
+            airHold.freezeUntil = 0L
             airHold.releaseButton()
             if (flingPendingReleaseButton != 0) {
                 HidRemoteManager.sendMouseButton(flingPendingReleaseButton, false)
@@ -1701,6 +1711,14 @@ private fun TouchSurface(
                             HidRemoteManager.sendMouseButton(flingPendingReleaseButton, false)
                             flingPendingReleaseButton = 0
                         }
+                        // 飞鼠：按下瞬间开启 420ms 点击保护窗口。
+                        // 过滤手指点按屏幕时机身冲击带来的传感器抖动；更重要的是让光标
+                        // 停在原点，双击第二下、长按松手的右键都落在同一位置。
+                        // 长按触发待拖时会清零此窗口，改为「抖动抵消 + 大范围拖动」，
+                        // 因此长按拖动不会被引擎冻结、依然灵敏。
+                        if (airMouseActive) {
+                            airHold.freezeUntil = System.currentTimeMillis() + 420L
+                        }
                         // 手势语义（简化版）：
                         //  - 短按松手 = 左键单击；双击就是系统层面的两次单击，不再有拖动语义。
                         //  - 单击长按 = 振动 + 左键待拖；滑动即左键拖动，不动松手即左键单击。
@@ -1737,7 +1755,13 @@ private fun TouchSurface(
                             delay(if (airMouseActive) 320 else 420)
                             if (!moved && maxPointers == 1) {
                                 armed = true
-                                if (airMouseActive) airHold.armed = true
+                                if (airMouseActive) {
+                                    airHold.armed = true
+                                    // 长按改为「抖动抵消 + 大范围拖动」模式：
+                                    // 清掉单击的 420ms 全冻结窗口，避免长按拖动被冻结卡住。
+                                    // 光标靠 pending 分支继续留在原点、只抵消小抖动。
+                                    airHold.freezeUntil = 0L
+                                }
                                 onTap()  // 振动反馈
                             }
                         }
@@ -1775,10 +1799,14 @@ private fun TouchSurface(
                                     dragJustStarted = true
                                     beginDrag(HidReportBuilder.MOUSE_LEFT)
                                 }
-                                // 冻结只用于长按拖动（从原点起拖）：
+                                // 冻结来源：
                                 //  1) 长按已触发、尚未判定拖动 —— 光标留在原点；
-                                //  2) 判定长按拖动的那一帧 —— 该帧位移可能很大，丢弃以保证原点。
-                                if ((armed && !dragging) || dragJustStarted) {
+                                //  2) 判定长按拖动的那一帧 —— 该帧位移可能很大，丢弃以保证原点；
+                                //  3) 飞鼠点击保护窗口内 —— 手指点按的微小滑动也冻结，
+                                //     配合传感器让双击第二下、右键都落在原点（拖动时不冻结）。
+                                val inClickGuard = airMouseActive && !airHold.dragging &&
+                                    System.currentTimeMillis() < airHold.freezeUntil
+                                if ((armed && !dragging) || dragJustStarted || inClickGuard) {
                                     // 冻结，不累加也不发送
                                 } else {
                                     carryX += dx
@@ -2173,22 +2201,35 @@ private fun AirMouseEffect(
                 if (invertX) tx = -tx
                 if (invertY) ty = -ty
 
-                // 低通只滤传感器噪声，权重偏向当前值以压低延迟
-                smoothTx = smoothTx * 0.35f + tx * 0.65f
-                smoothTy = smoothTy * 0.35f + ty * 0.65f
+                // 自适应低通：按指向变化幅度动态调跟随强度，大幅降抖动但不牺牲速度。
+                //  - 静止 / 机身微抖：偏差小 → alpha 低(≈0.18) → 强平滑，抖动被滤掉；
+                //  - 快速大幅移动：偏差大 → alpha 高(≈0.86) → 几乎无延迟跟手，速度不降。
+                val devX = tx - smoothTx
+                val devY = ty - smoothTy
+                val dev = kotlin.math.hypot(devX, devY)
+                val alpha = (0.18f + (dev / 80f).coerceIn(0f, 1f) * 0.68f).coerceAtMost(0.86f)
+                smoothTx += devX * alpha
+                smoothTy += devY * alpha
 
                 var dx = smoothTx - lastTx
                 var dy = smoothTy - lastTy
                 // 单帧限幅：姿态突变时也不让指针瞬移
                 dx = dx.coerceIn(-90f, 90f)
                 dy = dy.coerceIn(-90f, 90f)
+                // 微动死区：亚像素级残留抖动（肉眼不可见）直接丢弃，不累积也不发送，
+                // 避免它在 carry 里攒够 1px 后变成一次可见跳动；不影响正常移动速度。
+                if (abs(dx) < 0.35f && abs(dy) < 0.35f) {
+                    dx = 0f
+                    dy = 0f
+                }
                 lastTx += dx
                 lastTy += dy
 
-                // 待拖状态每帧同步：1=单击长按左键待拖，0=无。
-                // 长按触发后冻结光标，靠「大范围净转动」判定进入左键拖动。
-                // 状态刚进入时清零累计，状态消失时也清零，避免上一手势残位移带进来。
-                val pending = if (airHold.armed) 1 else 0
+                // 三种互斥状态：
+                //  pending=1 长按待拖 → 抖动抵消、大范围转动进入左键拖动
+                //  guard=1    点击保护窗口 → 冻结光标，双击第二下 / 右键都落在原点
+                //  否则       正常跟随头部指向
+                val pending = if (airHold.armed && !airHold.dragging) 1 else 0
                 if (pending != wasPending) {
                     accX = 0f
                     accY = 0f
@@ -2198,6 +2239,9 @@ private fun AirMouseEffect(
                     accX = 0f
                     accY = 0f
                 }
+                // 传感器时间戳(e.timestamp)与墙钟不同源，保护窗口用 System.currentTimeMillis()
+                val guard = !airHold.dragging && pending == 0 &&
+                    System.currentTimeMillis() < airHold.freezeUntil
 
                 carryX += dx
                 carryY += dy
@@ -2207,9 +2251,9 @@ private fun AirMouseEffect(
                 carryY -= iy
                 if (ix != 0 || iy != 0) {
                     if (pending != 0) {
-                        // 长按待拖：冻结光标位移，让光标留在按下时的原点。
-                        // 冻结期间累计带符号位移作为「是否大范围转动」的判据：
-                        // 抖动来回抵消且随时间衰减，松手不会误触发拖动。
+                        // 长按待拖：不冻结 420ms（否则长按拖动卡住），改为抖动抵消：
+                        // 小幅来回抖动累积值随时间衰减、相互抵消，光标留在原点；
+                        // 只有明确的大范围转动才越过阈值进入左键拖动，之后连续跟手。
                         if (!airHold.dragging) {
                             accX = accX * 0.82f + ix
                             accY = accY * 0.82f + iy
@@ -2222,8 +2266,11 @@ private fun AirMouseEffect(
                                 HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
                             }
                         }
+                    } else if (guard) {
+                        // 点击保护窗口：丢弃位移增量，光标停在按下时的原点。
+                        // 双击第二下、长按松手的右键因此落在同一点；点按冲击抖动一并滤除。
+                        // 只丢增量、不改 pxPerRad，窗口外灵敏度与速度完全不变。
                     } else {
-                        // 光标始终连续跟随头部指向；不再因点按冻结，彻底消除双击抖动。
                         HidRemoteManager.sendMouseMove(ix, iy)
                     }
                 }
