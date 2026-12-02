@@ -1723,7 +1723,9 @@ private fun TouchSurface(
                                 val startSlop = if (armed) moveSlop else dragSlop
                                 if (!dragging && dist > startSlop) {
                                     if (armed) {
-                                        // 长按已触发，手指明确滑动 → 拖动
+                                        // 长按已触发，手指明确滑动 → 拖动。
+                                        // 光标此刻仍停在手指按下的原点，左键从这里按下，
+                                        // 之后的位移才连续计入拖动，起点不会再偏。
                                         armed = false
                                         beginDrag()
                                     } else if (maybeDouble) {
@@ -1732,17 +1734,27 @@ private fun TouchSurface(
                                         beginDrag()
                                     }
                                 }
-                                carryX += dx
-                                carryY += dy
-                                val mx = carryX.toInt()
-                                val my = carryY.toInt()
-                                carryX -= mx
-                                carryY -= my
-                                if (mx != 0 || my != 0) {
-                                    HidRemoteManager.sendMouseMove(
-                                        HidReportBuilder.applySpeed(mx.toFloat(), pointerSpeed),
-                                        HidReportBuilder.applySpeed(my.toFloat(), pointerSpeed)
-                                    )
+                                // 长按已触发、尚未判定为拖动：冻结手指位移，光标留在原点。
+                                // 旧实现从按下第一帧就实时发送，容差内那段会先「空跑」出去，
+                                // 等超过容差按下左键时，拖动的起点早已从原点漂走，
+                                // 表现正是「长按触发的拖动不是从原点开始」。
+                                // 若始终没进拖动便松手，这段位移整体丢弃：小抖动不移动光标，
+                                // 右键也正好在原点触发（飞鼠下陀螺仪位移不受影响，仍照常跟随）。
+                                if (armed && !dragging) {
+                                    // 冻结，不累加也不发送
+                                } else {
+                                    carryX += dx
+                                    carryY += dy
+                                    val mx = carryX.toInt()
+                                    val my = carryY.toInt()
+                                    carryX -= mx
+                                    carryY -= my
+                                    if (mx != 0 || my != 0) {
+                                        HidRemoteManager.sendMouseMove(
+                                            HidReportBuilder.applySpeed(mx.toFloat(), pointerSpeed),
+                                            HidReportBuilder.applySpeed(my.toFloat(), pointerSpeed)
+                                        )
+                                    }
                                 }
                             } else {
                                 ev.changes.forEach { it.consume() }
