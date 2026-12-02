@@ -780,11 +780,21 @@ private fun resizeBox(
         if (c > curCols) c = minOf(c, gridMaxCols, floor(gridMaxCols + 0.001f))
         if (r > curRows) r = minOf(r, gridMaxRows, floor(gridMaxRows + 0.001f))
 
-        fun fits(cc: Int, rr: Int): Boolean = !PageLayout.isOccupied(
-            siblings, item.id,
-            left + cc * PageGrid.CELL_W / 2f, top + rr * PageGrid.CELL_H / 2f,
-            cc * PageGrid.CELL_W, rr * PageGrid.CELL_H
-        )
+        // 判定标准必须是「重叠不比当前更糟」，而不是「完全不许重叠」。
+        // 旧实现用 isOccupied：只要方向盘原本就压着邻居（历史布局或邻居放大过），
+        // 即使缩小后重叠面积变小，也会被判成"放不下"直接回弹到原尺寸，
+        // 表现就是往里拖怎么都缩不小。
+        fun overlapCount(cc: Int, rr: Int): Int = siblings.count { s ->
+            PageLayout.overlaps(
+                left + cc * PageGrid.CELL_W / 2f, top + rr * PageGrid.CELL_H / 2f,
+                cc * PageGrid.CELL_W, rr * PageGrid.CELL_H,
+                s.cx, s.cy, s.w, s.h
+            )
+        }
+        val baseOverlap = siblings.count { s ->
+            PageLayout.overlaps(item.cx, item.cy, item.w, item.h, s.cx, s.cy, s.w, s.h)
+        }
+        fun fits(cc: Int, rr: Int): Boolean = overlapCount(cc, rr) <= baseOverlap
         if (!fits(c.toInt(), r.toInt())) {
             c = floor(cols + 0.001f).coerceAtLeast(minCols.toFloat())
             r = floor(rows + 0.001f).coerceAtLeast(minRows.toFloat())
@@ -794,7 +804,7 @@ private fun resizeBox(
                 r = k
             }
         }
-        // 实在放不下就保持原尺寸，绝不能把重叠的脏数据写回去
+        // 退让后仍然更糟才保持原尺寸；单纯的缩小永远优先放行
         if (!fits(c.toInt(), r.toInt())) {
             c = curCols
             r = curRows
