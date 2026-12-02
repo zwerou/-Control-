@@ -293,24 +293,27 @@ enum class ItemKind(val key: String, val label: String) {
     /** 只有方向盘强制等比（2×2、3×3…）；按键可以自由宽高，如 2×1、1×2、3×2。 */
     val uniform: Boolean get() = this == DPAD
 
-    /** 新建时的默认宽度格数。 */
+    /**
+     * 新建时的宽度格数：一律用最小形态落地，添加后再拖右下角放大。
+     * 方向盘最小 2×2，触控板最小 3×2（内部触控板 2 格 + 滚动条半格），音量条 1×3。
+     */
     val defaultCols: Int
         get() = when (this) {
             KEY -> 1
-            DPAD -> 3
-            TOUCHPAD -> 4
+            DPAD -> 2
+            TOUCHPAD -> 3
             SCROLL -> 1
             VOLUME -> 1
         }
 
-    /** 新建时的默认高度格数。 */
+    /** 新建时的高度格数：与 [defaultCols] 一起构成最小形态。 */
     val defaultRows: Int
         get() = when (this) {
             KEY -> 1
-            DPAD -> 3
-            TOUCHPAD -> 4
+            DPAD -> 2
+            TOUCHPAD -> 2
             SCROLL -> 3
-            VOLUME -> 4
+            VOLUME -> 3
         }
 
     companion object {
