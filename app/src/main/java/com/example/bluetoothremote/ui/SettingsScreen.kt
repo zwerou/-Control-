@@ -331,18 +331,6 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                 Spacer(Modifier.height(3.dp))
                 Text("蓝牙 HID 遥控 · v${BuildConfig.VERSION_NAME}", color = TextTertiary, fontSize = 11.sp)
                 Spacer(Modifier.height(14.dp))
-                Text(
-                    "把手机变成电脑与电视的蓝牙遥控器。\n无需在电脑端安装任何软件，通过标准蓝牙 HID 协议配对即用。",
-                    color = TextSecondary, fontSize = 12.sp, lineHeight = 19.sp,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(16.dp))
-                AboutFeature("方向盘", "上下左右 + 中心确认，轻松掌控电视与演示")
-                AboutFeature("触控板", "指针、单击、拖动、双指滚动，右侧滚动条可调宽度")
-                AboutFeature("飞鼠", "转动手机即可指向，灵敏度与方向可校准")
-                AboutFeature("键盘", "全键盘悬浮窗，支持文字直输与功能键")
-                AboutFeature("快捷键", "F1–F12 与常用组合键一键直达")
-                Spacer(Modifier.height(16.dp))
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -403,6 +391,18 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                         )
                     }
                 }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "把手机变成电脑与电视的蓝牙遥控器。\n无需在电脑端安装任何软件，通过标准蓝牙 HID 协议配对即用。",
+                    color = TextSecondary, fontSize = 12.sp, lineHeight = 19.sp,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(16.dp))
+                AboutFeature("方向盘", "上下左右 + 中心确认，轻松掌控电视与演示")
+                AboutFeature("触控板", "指针、单击、拖动、双指滚动，右侧滚动条可调宽度")
+                AboutFeature("飞鼠", "转动手机即可指向，灵敏度与方向可校准")
+                AboutFeature("键盘", "全键盘悬浮窗，支持文字直输与功能键")
+                AboutFeature("快捷键", "F1–F12 与常用组合键一键直达")
                 Spacer(Modifier.height(16.dp))
                 Text("© 2026 Just L · 保留所有权利", color = TextTertiary, fontSize = 10.sp)
                 Spacer(Modifier.height(6.dp))
