@@ -1634,8 +1634,9 @@ private fun TouchSurface(
                     var carryY = 0f
                     // 长按容差用「离按下点的净位移」，不能累计路径：
                     // 手指按住不动时的细微抖动会一点点累加，几秒就超过阈值，
-                    // 长按因此偶发失效。10dp 也略放宽，按得稳一点就能触发。
-                    val moveSlop = 10.dp.toPx()
+                    // 长按因此偶发失效。飞鼠时手只是搭在触控板上，更容易滑，
+                    // 容差再放宽到 20dp，轻微移动不再取消长按。
+                    val moveSlop = (if (airMouseActive) 20.dp else 10.dp).toPx()
                     val dragSlop = 3.dp.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -1756,7 +1757,9 @@ private fun TouchSurface(
                                     // 长按前刚点过一下：这次松手补一次左键点击，构成双击
                                     HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_LEFT)
                                 } else {
-                                    // 长按后没拖动：右键。此时左键从未按下，不会多出选中
+                                    // 长按后没拖动：振动 + 右键，与正常触控板完全一致。
+                                    // 此时左键从未按下，不会多出选中。
+                                    onTap()
                                     HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_RIGHT)
                                 }
                                 // 不能把 lastTapAt 记成当前时间：连续两次长按时，
@@ -2140,7 +2143,9 @@ private fun AirMouseEffect(
                     if (airHold.pending && !airHold.dragging) {
                         airHold.accX += ix
                         airHold.accY += iy
-                        if (abs(airHold.accX) + abs(airHold.accY) >= 4f) {
+                        // 手持手机时的自然微抖会让光标来回漂几像素，
+                        // 阈值放到 16px 才按下左键，避免长按松手被误判成拖动。
+                        if (abs(airHold.accX) + abs(airHold.accY) >= 16f) {
                             airHold.dragging = true
                             HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
                         }
