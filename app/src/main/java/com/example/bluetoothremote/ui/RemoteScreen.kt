@@ -1443,11 +1443,16 @@ private fun TouchpadPanel(
     val invX by settings.airMouseInvertX.collectAsState()
     val invY by settings.airMouseInvertY.collectAsState()
 
+    // 飞鼠长按：先只振动，等光标真的动了才按下左键，
+    // 这样「长按后没拖动就松手」可以干净地发右键，不会先带一次左键点击。
+    val airHold = remember { AirHoldState() }
+
     AirMouseEffect(
         active = airActive,
         sensitivity = airSens,
         invertX = invX,
-        invertY = invY
+        invertY = invY,
+        airHold = airHold
     )
 
     // 触控板不再内嵌滚动条：滚动条是独立的 1×3 格组件，可单独摆放
@@ -1457,6 +1462,7 @@ private fun TouchpadPanel(
             pointerSpeed = pointerSpeed,
             inertiaEnabled = pointerInertia,
             airMouseActive = airActive,
+            airHold = airHold,
             interactive = interactive,
             hint = if (airActive) "转动手机 → 光标跟随移动"
             else if (interactive) "滑动移动光标\n轻点左键 · 长按拖动\n松手右键 · 双指中键"
@@ -1512,12 +1518,27 @@ private fun TouchpadPanel(
     }
 }
 
+/**
+ * 飞鼠长按的跨线程状态。
+ *
+ * 手指按住触控板时，光标位移由传感器线程产生，长按手势在 UI 线程。
+ * pending = 长按已触发、等待移动；dragging = 已经按下左键进入拖动。
+ */
+private class AirHoldState {
+    @Volatile var pending = false
+    @Volatile var dragging = false
+    // 传感器噪声会让光标偶尔动 1px，累计到几像素才算真的拖动
+    var accX = 0f
+    var accY = 0f
+}
+
 @Composable
 private fun TouchSurface(
     modifier: Modifier,
     pointerSpeed: Float,
     inertiaEnabled: Boolean,
     airMouseActive: Boolean,
+    airHold: AirHoldState,
     interactive: Boolean,
     hint: String,
     onTap: () -> Unit
@@ -1579,16 +1600,24 @@ private fun TouchSurface(
         }
     }
 
-    // 飞鼠关闭时立刻释放，避免电脑端一直处于按住状态
+    // 飞鼠关闭时立刻清理，避免电脑端一直处于按住状态
     LaunchedEffect(airMouseActive) {
-        if (!airMouseActive && airHeld) {
-            airHeld = false
-            HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+        if (!airMouseActive) {
+            airHold.pending = false
+            if (airHeld) airHeld = false
+            if (airHold.dragging) {
+                airHold.dragging = false
+                HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+            }
         }
     }
     DisposableEffect(Unit) {
         onDispose {
-            if (airHeld) HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+            airHold.pending = false
+            if (airHold.dragging) {
+                airHold.dragging = false
+                HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+            }
             if (flingPendingLeftRelease) HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
         }
     }
@@ -1638,10 +1667,14 @@ private fun TouchSurface(
                             delay(if (airMouseActive) 360 else 480)
                             if (!moved && maxPointers == 1) {
                                 if (airMouseActive) {
-                                    // 飞鼠：振动即按下左键，直到本次手势抬起才释放
+                                    // 飞鼠：振动先占位，等光标实际移动才按下左键；
+                                    // 一直不动就松手 = 右键，不会多出一次左键点击
                                     airHeld = true
+                                    airHold.pending = true
+                                    airHold.dragging = false
+                                    airHold.accX = 0f
+                                    airHold.accY = 0f
                                     onTap()
-                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
                                 } else {
                                     armed = true
                                     onTap()
@@ -1656,10 +1689,14 @@ private fun TouchSurface(
                             if (maxPointers > 1) {
                                 longJob?.cancel()
                                 armed = false
-                                // 长按已按住左键时来了第二根手指：先松开，避免拖动状态卡住
+                                // 长按占位中来了第二根手指：撤销，避免拖动状态卡住
                                 if (airHeld) {
                                     airHeld = false
-                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+                                    airHold.pending = false
+                                    if (airHold.dragging) {
+                                        airHold.dragging = false
+                                        HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+                                    }
                                 }
                             }
 
@@ -1709,12 +1746,21 @@ private fun TouchSurface(
                         val hadHeld = airHeld
                         when {
                             hadHeld -> {
-                                // 飞鼠长按拖动结束：松手立即释放左键。
-                                // 这里绝对不能把 lastTapAt 记成当前时间：
-                                // 连续两次长按时，第二次按下落在 420ms 双击窗口内，
-                                // 会被当成双击而跳过长按，正是「一次正常一次失灵」的原因。
                                 airHeld = false
-                                HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+                                airHold.pending = false
+                                if (airHold.dragging) {
+                                    // 长按后拖动过：松手只释放左键
+                                    airHold.dragging = false
+                                    HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, false)
+                                } else if (maybeDouble) {
+                                    // 长按前刚点过一下：这次松手补一次左键点击，构成双击
+                                    HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_LEFT)
+                                } else {
+                                    // 长按后没拖动：右键。此时左键从未按下，不会多出选中
+                                    HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_RIGHT)
+                                }
+                                // 不能把 lastTapAt 记成当前时间：连续两次长按时，
+                                // 第二次按下会落进 420ms 双击窗口而被跳过长按。
                                 lastTapAt = 0L
                             }
                             dragging -> {
@@ -2003,7 +2049,8 @@ private fun AirMouseEffect(
     active: Boolean,
     sensitivity: Float,
     invertX: Boolean,
-    invertY: Boolean
+    invertY: Boolean,
+    airHold: AirHoldState
 ) {
     val context = LocalContext.current
     DisposableEffect(active, sensitivity, invertX, invertY) {
@@ -2087,7 +2134,19 @@ private fun AirMouseEffect(
                 val iy = carryY.toInt()
                 carryX -= ix
                 carryY -= iy
-                if (ix != 0 || iy != 0) HidRemoteManager.sendMouseMove(ix, iy)
+                if (ix != 0 || iy != 0) {
+                    // 长按已触发且光标真的开始移动：此时才按住左键进入拖动。
+                    // 长按后一直不动就松手的话，左键从未按下，可以直接发右键。
+                    if (airHold.pending && !airHold.dragging) {
+                        airHold.accX += ix
+                        airHold.accY += iy
+                        if (abs(airHold.accX) + abs(airHold.accY) >= 4f) {
+                            airHold.dragging = true
+                            HidRemoteManager.sendMouseButton(HidReportBuilder.MOUSE_LEFT, true)
+                        }
+                    }
+                    HidRemoteManager.sendMouseMove(ix, iy)
+                }
             }
 
             override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
