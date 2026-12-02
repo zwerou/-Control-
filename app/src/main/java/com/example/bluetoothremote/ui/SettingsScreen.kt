@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.bluetoothremote.BuildConfig
+import com.example.bluetoothremote.ButtonAction
 import com.example.bluetoothremote.R
 import com.example.bluetoothremote.SettingsStore
 import com.example.bluetoothremote.UpdateChecker
@@ -47,6 +48,9 @@ fun SettingsScreen(settings: SettingsStore) {
     val invX by settings.airMouseInvertX.collectAsState()
     val invY by settings.airMouseInvertY.collectAsState()
     val keyVibrate by settings.keyVibrate.collectAsState()
+    val volMapEnabled by settings.volumeKeyMapEnabled.collectAsState()
+    val volUpActionId by settings.volumeUpAction.collectAsState()
+    val volDownActionId by settings.volumeDownAction.collectAsState()
     val reconnect by settings.reconnectOnStart.collectAsState()
     val rotation by settings.allowRotation.collectAsState()
     val fullscreen by settings.startFullscreen.collectAsState()
@@ -54,9 +58,57 @@ fun SettingsScreen(settings: SettingsStore) {
     var showReset by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showDonate by remember { mutableStateOf(false) }
+    // 音量键映射：null 表示未打开；up/down 表示正在为哪个键选择功能
+    var pickVolumeKey by remember { mutableStateOf<String?>(null) }
+    var showCustomPicker by remember { mutableStateOf(false) }
+    // 自定义选择器打开时 pickVolumeKey 已清空，单独记住写回目标（true=音量加）
+    var customTargetUp by remember { mutableStateOf(true) }
 
     if (showAbout) AboutDialog(onDismiss = { showAbout = false })
     if (showDonate) DonateDialog(onDismiss = { showDonate = false })
+
+    // 六项快捷映射；自定义走完整功能键库
+    val volumeQuickActions = remember {
+        listOf(
+            ButtonAction.VOL_UP, ButtonAction.VOL_DOWN,
+            ButtonAction.ARROW_UP, ButtonAction.ARROW_DOWN,
+            ButtonAction.LEFT_CLICK, ButtonAction.RIGHT_CLICK
+        )
+    }
+    fun currentVolAction(id: String): ButtonAction? = ButtonAction.fromId(id)
+
+    pickVolumeKey?.let { which ->
+        val currentId = if (which == "up") volUpActionId else volDownActionId
+        VolumeActionPicker(
+            title = if (which == "up") "音量加键 → 映射功能" else "音量减键 → 映射功能",
+            currentId = currentId,
+            quickActions = volumeQuickActions,
+            onPick = { id ->
+                if (which == "up") settings.setVolumeUpAction(id) else settings.setVolumeDownAction(id)
+                pickVolumeKey = null
+            },
+            onCustom = {
+                customTargetUp = which == "up"
+                pickVolumeKey = null
+                showCustomPicker = true
+            },
+            onDismiss = { pickVolumeKey = null }
+        )
+    }
+    if (showCustomPicker) {
+        ActionPickerOverlay(
+            title = "自定义音量键映射",
+            current = ButtonAction.fromId(if (customTargetUp) volUpActionId else volDownActionId),
+            showWidgets = false,
+            onPickAction = { id ->
+                // showCustomPicker 打开时 pickVolumeKey 已清空，用独立目标记录
+                if (customTargetUp) settings.setVolumeUpAction(id) else settings.setVolumeDownAction(id)
+                showCustomPicker = false
+            },
+            onPickWidget = {},
+            onDismiss = { showCustomPicker = false }
+        )
+    }
 
     if (showReset) {
         AlertDialog(
@@ -148,6 +200,34 @@ fun SettingsScreen(settings: SettingsStore) {
         Section("键盘") {
             SwitchSetting("按键振动", "按下虚拟按键时振动", keyVibrate) {
                 settings.setKeyVibrate(it)
+            }
+        }
+
+        Section("音量键映射") {
+            SwitchSetting(
+                "启用音量键映射",
+                "开启后手机音量键改为遥控目标设备，长按可连发；手机系统音量不受影响",
+                volMapEnabled
+            ) { settings.setVolumeKeyMapEnabled(it) }
+            if (volMapEnabled) {
+                DividerLine()
+                VolumeKeyRow(
+                    title = "音量加键",
+                    action = currentVolAction(volUpActionId),
+                    fallbackId = volUpActionId
+                ) { pickVolumeKey = "up" }
+                DividerLine()
+                VolumeKeyRow(
+                    title = "音量减键",
+                    action = currentVolAction(volDownActionId),
+                    fallbackId = volDownActionId
+                ) { pickVolumeKey = "down" }
+                DividerLine()
+                Text(
+                    "映射打开时，音量键不会改变手机音量。关闭后恢复为系统音量键。",
+                    color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
             }
         }
 
@@ -300,6 +380,92 @@ private fun SwitchSetting(
             )
         )
     }
+}
+
+// ==================== 音量键映射 ====================
+
+@Composable
+private fun VolumeKeyRow(
+    title: String,
+    action: ButtonAction?,
+    fallbackId: String,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TextPrimary, fontSize = 14.sp)
+            Spacer(Modifier.height(2.dp))
+            Text("当前：${action?.label ?: fallbackId}", color = TextTertiary, fontSize = 11.sp)
+        }
+        Text("›", color = TextTertiary, fontSize = 20.sp)
+    }
+}
+
+@Composable
+private fun VolumeActionPicker(
+    title: String,
+    currentId: String,
+    quickActions: List<ButtonAction>,
+    onPick: (String) -> Unit,
+    onCustom: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BgSurface,
+        shape = RoundedCornerShape(20.dp),
+        title = { Text(title, color = TextPrimary, fontSize = 16.sp) },
+        text = {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                quickActions.forEach { action ->
+                    val selected = action.id == currentId
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) Accent.copy(alpha = 0.14f) else Color.Transparent)
+                            .clickable { onPick(action.id) }
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            action.label,
+                            color = if (selected) Accent else TextPrimary,
+                            fontSize = 14.sp
+                        )
+                        if (selected) {
+                            Spacer(Modifier.weight(1f))
+                            Text("✓", color = Accent, fontSize = 14.sp)
+                        }
+                    }
+                }
+                DividerLine()
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onCustom)
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("自定义…（从功能键库选择）", color = Accent, fontSize = 14.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = TextSecondary) }
+        }
+    )
 }
 
 // ==================== 赞赏 ====================

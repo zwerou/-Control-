@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +22,13 @@ import com.example.bluetoothremote.ui.theme.RemoteTheme
 class MainActivity : ComponentActivity() {
 
     private lateinit var settings: SettingsStore
+    private lateinit var volumeKeyMapper: VolumeKeyMapper
+
+    /** 音量键映射：总开关打开时把物理音量键改派到目标设备，并吞掉事件不改系统音量。 */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (::volumeKeyMapper.isInitialized && volumeKeyMapper.handle(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
 
     private val requestPermissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -31,6 +39,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = SettingsStore(applicationContext)
+        volumeKeyMapper = VolumeKeyMapper(settings)
         // 先同步设置再初始化：保证冷启动的第一轮自动重连就遵循「启动自动重连」开关
         HidRemoteManager.autoReconnectEnabled = settings.reconnectOnStart.value
         requestBluetoothPermissions()
@@ -56,6 +65,17 @@ class MainActivity : ComponentActivity() {
         // 从后台回到前台时自动恢复 HID 服务，避免"未就绪"必须退出重进
         HidRemoteManager.ensureReady()
         applyWindowSettings()
+    }
+
+    override fun onPause() {
+        // 退到后台前释放音量键可能按住的鼠标/键盘，避免目标设备一直处于按下状态
+        if (::volumeKeyMapper.isInitialized) volumeKeyMapper.releaseAll()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        if (::volumeKeyMapper.isInitialized) volumeKeyMapper.releaseAll()
+        super.onDestroy()
     }
 
     private fun applyWindowSettings() {
