@@ -605,29 +605,10 @@ private fun LandscapeDivider(
     onDrag: (Float) -> Unit,
     onActiveChange: (Boolean) -> Unit = {}
 ) {
+    // 视觉上只占竖线本体宽度（2dp），22dp 触摸区由内层透明层向两侧扩展，不占布局。
+    // 这样竖线紧贴两栏分界，左右不会再各留 10dp 空隙（与竖屏触控板分隔条样式一致）。
     Box(
-        Modifier
-            .width(22.dp)
-            .fillMaxHeight()
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = true)
-                    down.consume()
-                    onActiveChange(true)
-                    try {
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            if (ev.changes.all { !it.pressed }) break
-                            val c = ev.changes.firstOrNull { it.pressed } ?: break
-                            val dx = c.position.x - c.previousPosition.x
-                            c.consume()
-                            onDrag(dx)
-                        }
-                    } finally {
-                        onActiveChange(false)
-                    }
-                }
-            },
+        Modifier.width(2.dp).fillMaxHeight(),
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -642,6 +623,31 @@ private fun LandscapeDivider(
                 .size(width = 7.dp, height = 34.dp)
                 .clip(RoundedCornerShape(4.dp))
                 .background(Accent)
+        )
+        Box(
+            Modifier
+                .width(22.dp)
+                .fillMaxHeight()
+                .offset { IntOffset(-(10.dp.toPx()).roundToInt(), 0) }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        down.consume()
+                        onActiveChange(true)
+                        try {
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                if (ev.changes.all { !it.pressed }) break
+                                val c = ev.changes.firstOrNull { it.pressed } ?: break
+                                val dx = c.position.x - c.previousPosition.x
+                                c.consume()
+                                onDrag(dx)
+                            }
+                        } finally {
+                            onActiveChange(false)
+                        }
+                    }
+                }
         )
     }
 }
@@ -683,7 +689,7 @@ private fun LandscapeZoneBox(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (zone) {
                 SettingsStore.LandscapeZone.CTRL -> LandscapeCtrlZone(
-                    hasVolume, hasDpad, dpadSize, editing, onTap
+                    hasVolume, hasDpad, dpadSize, editing, onTap, edit
                 )
                 SettingsStore.LandscapeZone.KEYS -> LandscapeKeyGrid(
                     keys = keys,
@@ -697,7 +703,7 @@ private fun LandscapeZoneBox(
                 )
                 else -> LandscapePadZone(
                     page, settings, onTap, airActive, onAirActiveChange, editing,
-                    hasTouchpad, hasScroll, drag
+                    hasTouchpad, hasScroll, drag, edit
                 )
             }
         }
@@ -727,7 +733,7 @@ private fun LandscapeZoneHeader(label: String) {
 @Composable
 private fun LandscapeCtrlZone(
     hasVolume: Boolean, hasDpad: Boolean, dpadSize: Dp,
-    editing: Boolean, onTap: () -> Unit
+    editing: Boolean, onTap: () -> Unit, edit: EditSession? = null
 ) {
     Column(
         Modifier.fillMaxSize(),
@@ -735,11 +741,17 @@ private fun LandscapeCtrlZone(
         verticalArrangement = Arrangement.Center
     ) {
         if (hasVolume) {
-            // 横屏控制区：三个音量按钮横向紧凑排列（− 静音 +）
-            VolumeBar(Modifier.fillMaxWidth(), onTap, !editing, vertical = false)
+            // 横屏控制区：三个音量按钮横向紧凑排列（− 静音 +）；编辑态和竖屏一样描边
+            Box(Modifier.fillMaxWidth().editFrame(edit, 11.dp)) {
+                VolumeBar(Modifier.fillMaxWidth(), onTap, !editing, vertical = false)
+            }
         }
         if (hasVolume && hasDpad) Spacer(Modifier.height(8.dp))
-        if (hasDpad) DpadSection(size = dpadSize, interactive = !editing, onTap = onTap)
+        if (hasDpad) {
+            Box(Modifier.editFrame(edit, dpadSize / 2f)) {
+                DpadSection(size = dpadSize, interactive = !editing, onTap = onTap)
+            }
+        }
     }
 }
 
@@ -766,43 +778,10 @@ private fun PadSplitHandle(
     val latestPreview by rememberUpdatedState(onPreview)
     val latestCommit by rememberUpdatedState(onCommit)
     val latestFinish by rememberUpdatedState(onFinish)
+    // 外层只占竖线本体宽度（2dp），22dp 触摸区靠内层向两侧扩展、不占布局。
+    // 这样竖线正好落在相邻组件的分界处，左右不会再各留 10dp 空隙（与竖屏叠放样式一致）。
     Box(
-        modifier
-            .width(22.dp)
-            .fillMaxHeight()
-            .onGloballyPositioned { coords.value = it }
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    if (widthPx <= 0f) return@awaitEachGesture
-                    val lo = minRatio.coerceIn(0.05f, 0.92f)
-                    val hi = maxRatio.coerceIn(lo, 0.95f)
-                    val base = latestStart().coerceIn(lo, hi)
-                    val startX = coords.toRoot(down.position).x
-                    var ratio = base
-                    var moved = 0f
-                    onStart()
-                    editLiftHaptic(context)
-                    try {
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!ch.pressed) break
-                            moved = coords.toRoot(ch.position).x - startX
-                            ratio = (base + moved / widthPx).coerceIn(lo, hi)
-                            latestPreview(ratio)
-                            ch.consume()
-                        }
-                    } finally {
-                        if (abs(moved) > 2f) {
-                            latestCommit(ratio)
-                            editDropHaptic(context)
-                        }
-                        latestFinish()
-                    }
-                }
-            },
+        modifier.width(2.dp).fillMaxHeight(),
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -818,6 +797,46 @@ private fun PadSplitHandle(
                 .clip(RoundedCornerShape(4.dp))
                 .background(Accent)
         )
+        // 透明触摸层：22dp 宽，相对竖线居中，覆盖分界两侧
+        Box(
+            Modifier
+                .width(22.dp)
+                .fillMaxHeight()
+                .offset { IntOffset(-(10.dp.toPx()).roundToInt(), 0) }
+                .onGloballyPositioned { coords.value = it }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        if (widthPx <= 0f) return@awaitEachGesture
+                        val lo = minRatio.coerceIn(0.05f, 0.92f)
+                        val hi = maxRatio.coerceIn(lo, 0.95f)
+                        val base = latestStart().coerceIn(lo, hi)
+                        val startX = coords.toRoot(down.position).x
+                        var ratio = base
+                        var moved = 0f
+                        onStart()
+                        editLiftHaptic(context)
+                        try {
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!ch.pressed) break
+                                moved = coords.toRoot(ch.position).x - startX
+                                ratio = (base + moved / widthPx).coerceIn(lo, hi)
+                                latestPreview(ratio)
+                                ch.consume()
+                            }
+                        } finally {
+                            if (abs(moved) > 2f) {
+                                latestCommit(ratio)
+                                editDropHaptic(context)
+                            }
+                            latestFinish()
+                        }
+                    }
+                }
+        )
     }
 }
 
@@ -832,7 +851,8 @@ private fun LandscapePadZone(
     editing: Boolean,
     hasTouchpad: Boolean,
     hasScroll: Boolean,
-    drag: LandscapeDrag
+    drag: LandscapeDrag,
+    edit: EditSession? = null
 ) {
     val scrollSpeed by settings.scrollSpeed.collectAsState()
     val naturalScroll by settings.naturalScroll.collectAsState()
@@ -843,11 +863,13 @@ private fun LandscapePadZone(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val zoneWidthPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
             Row(Modifier.fillMaxSize()) {
-                TouchpadPanel(
-                    modifier = Modifier.weight(padShare).fillMaxHeight(),
-                    settings = settings, onTap = onTap, airActive = airActive,
-                    onAirActiveChange = onAirActiveChange, interactive = !editing
-                )
+                Box(Modifier.weight(padShare).fillMaxHeight().editFrame(edit, 12.dp)) {
+                    TouchpadPanel(
+                        modifier = Modifier.fillMaxSize(),
+                        settings = settings, onTap = onTap, airActive = airActive,
+                        onAirActiveChange = onAirActiveChange, interactive = !editing
+                    )
+                }
                 if (editing) {
                     PadSplitHandle(
                         startRatio = { pad.split },
@@ -861,19 +883,23 @@ private fun LandscapePadZone(
                 } else {
                     Spacer(Modifier.width(6.dp))
                 }
-                ScrollStrip(
-                    modifier = Modifier.weight(1f - padShare).fillMaxHeight(),
-                    scrollSpeed = scrollSpeed, naturalScroll = naturalScroll,
-                    hapticEnabled = scrollHaptic, interactive = !editing
-                )
+                Box(Modifier.weight(1f - padShare).fillMaxHeight().editFrame(edit, 12.dp)) {
+                    ScrollStrip(
+                        modifier = Modifier.fillMaxSize(),
+                        scrollSpeed = scrollSpeed, naturalScroll = naturalScroll,
+                        hapticEnabled = scrollHaptic, interactive = !editing
+                    )
+                }
             }
         }
     } else if (hasScroll) {
-        ScrollStrip(
-            modifier = Modifier.fillMaxSize(),
-            scrollSpeed = scrollSpeed, naturalScroll = naturalScroll,
-            hapticEnabled = scrollHaptic, interactive = !editing
-        )
+        Box(Modifier.fillMaxSize().editFrame(edit, 12.dp)) {
+            ScrollStrip(
+                modifier = Modifier.fillMaxSize(),
+                scrollSpeed = scrollSpeed, naturalScroll = naturalScroll,
+                hapticEnabled = scrollHaptic, interactive = !editing
+            )
+        }
     }
 }
 
@@ -952,13 +978,8 @@ private fun LandscapeKeyGrid(
                                 )
                             }
                             .zIndex(if (dragging) 30f else 0f)
-                            .graphicsLayer {
-                                translationX = if (dragging) drag.keyDx else 0f
-                                translationY = if (dragging) drag.keyDy else 0f
-                                val s = if (dragging) 1.09f else 1f
-                                scaleX = s
-                                scaleY = s
-                            }
+                            // 手势挂外层不动的 Box，局部坐标稳定；缩放/平移只作用到内层视觉层，
+                            // 避免 graphicsLayer 反向映射局部坐标导致拖动发粘（同竖屏 canvasEdit）。
                             .then(
                                 if (editing) {
                                     Modifier.pointerInput(itemId) {
@@ -1037,39 +1058,52 @@ private fun LandscapeKeyGrid(
                                 } else Modifier
                             )
                     ) {
-                        if (action != null) {
-                            KeyTile(
-                                action = action,
-                                width = 44.dp,
-                                interactive = interactive && !editing,
-                                nav = nav,
-                                onTap = onTap
-                            )
-                        }
-                        if (editing) {
-                            Box(
-                                Modifier
-                                    .matchParentSize()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .border(
-                                        1.dp,
-                                        if (targeted) OnlineGreen else Accent.copy(alpha = 0.5f),
-                                        RoundedCornerShape(10.dp)
-                                    )
-                            )
-                        }
-                        if (dragging) {
-                            Box(
-                                Modifier
-                                    .matchParentSize()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(BgSurface.copy(alpha = 0.55f))
-                                    .border(
-                                        2.dp,
-                                        if (drag.keyTargetId != null) OnlineGreen else DangerRed,
-                                        RoundedCornerShape(10.dp)
-                                    )
-                            )
+                        // 内层视觉层：位移/缩放只作用在这里，pointerInput 用的外层局部坐标不受影响
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .graphicsLayer {
+                                    translationX = if (dragging) drag.keyDx else 0f
+                                    translationY = if (dragging) drag.keyDy else 0f
+                                    val s = if (dragging) 1.09f else 1f
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                        ) {
+                            if (action != null) {
+                                KeyTile(
+                                    action = action,
+                                    width = 44.dp,
+                                    interactive = interactive && !editing,
+                                    nav = nav,
+                                    onTap = onTap
+                                )
+                            }
+                            if (editing) {
+                                Box(
+                                    Modifier
+                                        .matchParentSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .border(
+                                            1.dp,
+                                            if (targeted) OnlineGreen else Accent.copy(alpha = 0.5f),
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                )
+                            }
+                            if (dragging) {
+                                Box(
+                                    Modifier
+                                        .matchParentSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(BgSurface.copy(alpha = 0.55f))
+                                        .border(
+                                            2.dp,
+                                            if (drag.keyTargetId != null) OnlineGreen else DangerRed,
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                )
+                            }
                         }
                     }
                 }

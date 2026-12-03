@@ -352,6 +352,14 @@ fun ActionPickerOverlay(
                         }
 
                         tab == allTab -> {
+                            // 「全部」同时展示组件与所有按键，新增组件不必先切到「组件」分类
+                            if (showWidgets) {
+                                WidgetGrid(
+                                    onPick = onPickWidget,
+                                    onHelp = { help = widgetHelp(it, it.label) }
+                                )
+                                Spacer(Modifier.height(14.dp))
+                            }
                             Text(
                                 "全部按键 · ${allActions.size} 个",
                                 color = TextTertiary,
@@ -520,6 +528,8 @@ private fun ActionGrid(
     }
 
     val gap = if (group.compact) 6.dp else 8.dp
+    // 添加页统一一排 4 个；compact 分组（键盘区 / 功能键）保留自身列数
+    val gridCols = if (group.compact) group.cols else 4
     // 「键盘区」按 字母 / 数字 / 符号 分小节，合并后仍然好找
     if (group.title == "键盘区") {
         val sections = listOf(
@@ -533,7 +543,7 @@ private fun ActionGrid(
             if (actions.isEmpty()) return@forEach
             Text("— $label —", color = TextTertiary, fontSize = 11.sp,
                 modifier = Modifier.padding(vertical = 4.dp))
-            actions.chunked(group.cols).forEach { row ->
+            actions.chunked(gridCols).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     row.forEach { a ->
                         ActionChip(
@@ -543,14 +553,14 @@ private fun ActionGrid(
                             onLongClick = { onHelp(a) }
                         ) { onPick(a.id) }
                     }
-                    if (row.size < group.cols) Spacer(Modifier.weight((group.cols - row.size).toFloat()))
+                    if (row.size < gridCols) Spacer(Modifier.weight((gridCols - row.size).toFloat()))
                 }
                 Spacer(Modifier.height(5.dp))
             }
         }
         return
     }
-    group.actions.chunked(group.cols).forEach { row ->
+    group.actions.chunked(gridCols).forEach { row ->
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(gap)
@@ -565,8 +575,8 @@ private fun ActionGrid(
                     onLongClick = { onHelp(a) }
                 ) { onPick(a.id) }
             }
-            if (row.size < group.cols) {
-                Spacer(Modifier.weight((group.cols - row.size).toFloat()))
+            if (row.size < gridCols) {
+                Spacer(Modifier.weight((gridCols - row.size).toFloat()))
             }
         }
         Spacer(Modifier.height(if (group.compact) 5.dp else 7.dp))
