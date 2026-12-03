@@ -1,4 +1,4 @@
-package com.example.bluetoothremote.ui.theme
+package com.justl.bluetoothremote.ui.theme
 
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color

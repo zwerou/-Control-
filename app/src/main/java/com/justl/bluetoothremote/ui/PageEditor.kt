@@ -1,4 +1,4 @@
-package com.example.bluetoothremote.ui
+package com.justl.bluetoothremote.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,15 +32,15 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
-import com.example.bluetoothremote.ButtonAction
-import com.example.bluetoothremote.ControlPage
-import com.example.bluetoothremote.ItemKind
-import com.example.bluetoothremote.PageItem
-import com.example.bluetoothremote.PageGrid
-import com.example.bluetoothremote.PickerGroup
-import com.example.bluetoothremote.PressMode
-import com.example.bluetoothremote.SettingsStore
-import com.example.bluetoothremote.ui.theme.*
+import com.justl.bluetoothremote.ButtonAction
+import com.justl.bluetoothremote.ControlPage
+import com.justl.bluetoothremote.ItemKind
+import com.justl.bluetoothremote.PageItem
+import com.justl.bluetoothremote.PageGrid
+import com.justl.bluetoothremote.PickerGroup
+import com.justl.bluetoothremote.PressMode
+import com.justl.bluetoothremote.SettingsStore
+import com.justl.bluetoothremote.ui.theme.*
 import kotlin.math.roundToInt
 
 /**

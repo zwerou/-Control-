@@ -1,4 +1,4 @@
-package com.example.bluetoothremote.ui.theme
+package com.justl.bluetoothremote.ui.theme
 
 import android.app.Activity
 import androidx.compose.material3.MaterialTheme

@@ -1,4 +1,4 @@
-package com.example.bluetoothremote.ui.theme
+package com.justl.bluetoothremote.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp

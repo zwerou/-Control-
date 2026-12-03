@@ -1,4 +1,4 @@
-package com.example.bluetoothremote
+package com.justl.bluetoothremote
 
 import android.Manifest
 import android.content.pm.ActivityInfo
@@ -16,8 +16,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.example.bluetoothremote.ui.AppRoot
-import com.example.bluetoothremote.ui.theme.RemoteTheme
+import com.justl.bluetoothremote.ui.AppRoot
+import com.justl.bluetoothremote.ui.theme.RemoteTheme
 
 class MainActivity : ComponentActivity() {
 

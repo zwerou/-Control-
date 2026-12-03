@@ -1,4 +1,4 @@
-package com.example.bluetoothremote
+package com.justl.bluetoothremote
 
 import android.content.Context
 import android.content.SharedPreferences

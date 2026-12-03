@@ -1,4 +1,4 @@
-package com.example.bluetoothremote.ui
+package com.justl.bluetoothremote.ui
 
 import android.content.res.Configuration
 import android.widget.Toast
@@ -34,10 +34,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.bluetoothremote.ButtonAction
-import com.example.bluetoothremote.HidRemoteManager
-import com.example.bluetoothremote.SettingsStore
-import com.example.bluetoothremote.ui.theme.*
+import com.justl.bluetoothremote.ButtonAction
+import com.justl.bluetoothremote.HidRemoteManager
+import com.justl.bluetoothremote.SettingsStore
+import com.justl.bluetoothremote.ui.theme.*
 
 private enum class Page(val title: String) {
     Remote("遥控器"), Devices("设备"), Settings("设置")

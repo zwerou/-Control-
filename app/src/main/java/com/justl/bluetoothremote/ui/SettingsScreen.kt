@@ -1,4 +1,4 @@
-package com.example.bluetoothremote.ui
+package com.justl.bluetoothremote.ui
 
 import android.content.Intent
 import android.net.Uri
@@ -26,12 +26,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.bluetoothremote.BuildConfig
-import com.example.bluetoothremote.ButtonAction
-import com.example.bluetoothremote.R
-import com.example.bluetoothremote.SettingsStore
-import com.example.bluetoothremote.UpdateChecker
-import com.example.bluetoothremote.ui.theme.*
+import com.justl.bluetoothremote.BuildConfig
+import com.justl.bluetoothremote.ButtonAction
+import com.justl.bluetoothremote.R
+import com.justl.bluetoothremote.SettingsStore
+import com.justl.bluetoothremote.UpdateChecker
+import com.justl.bluetoothremote.ui.theme.*
 import kotlinx.coroutines.launch
 
 /** 精简设置：只保留影响手感的核心项。 */

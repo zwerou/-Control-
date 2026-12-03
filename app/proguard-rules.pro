@@ -1,6 +1,6 @@
 # 保留本 App 所有类（HID 回调、Compose 生成的 singleton 类都在本包下）
--keep class com.example.bluetoothremote.** { *; }
--keepnames class com.example.bluetoothremote.**
+-keep class com.justl.bluetoothremote.** { *; }
+-keepnames class com.justl.bluetoothremote.**
 
 # 保留系统 HID 相关类
 -keep class android.bluetooth.BluetoothHidDevice* { *; }

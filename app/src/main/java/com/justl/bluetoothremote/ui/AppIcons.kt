@@ -1,4 +1,4 @@
-package com.example.bluetoothremote.ui
+package com.justl.bluetoothremote.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType

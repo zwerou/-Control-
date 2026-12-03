@@ -16,15 +16,15 @@ val localProperties = Properties().apply {
 val hasReleaseKeystore = !localProperties.getProperty("keystore.file").isNullOrBlank()
 
 android {
-    namespace = "com.example.bluetoothremote"
+    namespace = "com.justl.bluetoothremote"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.bluetoothremote"
+        applicationId = "com.justl.bluetoothremote"
         minSdk = 28
         targetSdk = 35
-        versionCode = 128
-        versionName = "1.4.2"
+        versionCode = 129
+        versionName = "1.4.3"
     }
 
     signingConfigs {

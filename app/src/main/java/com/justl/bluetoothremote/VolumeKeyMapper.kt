@@ -1,11 +1,11 @@
-package com.example.bluetoothremote
+package com.justl.bluetoothremote
 
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
-import com.example.bluetoothremote.ui.sendHidAction
-import com.example.bluetoothremote.ui.vibrateFeedback
+import com.justl.bluetoothremote.ui.sendHidAction
+import com.justl.bluetoothremote.ui.vibrateFeedback
 
 /**
  * 音量键映射器：总开关打开后，把手机物理音量加/减键改派到用户指定的 HID 功能，

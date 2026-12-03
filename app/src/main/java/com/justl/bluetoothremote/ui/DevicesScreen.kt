@@ -1,4 +1,4 @@
-package com.example.bluetoothremote.ui
+package com.justl.bluetoothremote.ui
 
 import android.bluetooth.BluetoothDevice
 import androidx.compose.foundation.background
@@ -18,8 +18,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.bluetoothremote.HidRemoteManager
-import com.example.bluetoothremote.ui.theme.*
+import com.justl.bluetoothremote.HidRemoteManager
+import com.justl.bluetoothremote.ui.theme.*
 
 @Composable
 fun DevicesScreen(

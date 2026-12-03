@@ -1,4 +1,4 @@
-package com.example.bluetoothremote.ui
+package com.justl.bluetoothremote.ui
 
 import android.content.Context
 import android.os.Build
@@ -46,11 +46,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.bluetoothremote.PageGrid
-import com.example.bluetoothremote.PageItem
-import com.example.bluetoothremote.ui.theme.Accent
-import com.example.bluetoothremote.ui.theme.BgSurface
-import com.example.bluetoothremote.ui.theme.TextPrimary
+import com.justl.bluetoothremote.PageGrid
+import com.justl.bluetoothremote.PageItem
+import com.justl.bluetoothremote.ui.theme.Accent
+import com.justl.bluetoothremote.ui.theme.BgSurface
+import com.justl.bluetoothremote.ui.theme.TextPrimary
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 

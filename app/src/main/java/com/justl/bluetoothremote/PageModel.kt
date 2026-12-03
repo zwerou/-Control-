@@ -1,4 +1,4 @@
-package com.example.bluetoothremote
+package com.justl.bluetoothremote
 
 import org.json.JSONArray
 import org.json.JSONObject

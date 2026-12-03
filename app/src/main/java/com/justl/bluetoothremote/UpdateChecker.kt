@@ -1,4 +1,4 @@
-package com.example.bluetoothremote
+package com.justl.bluetoothremote
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

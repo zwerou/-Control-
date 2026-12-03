@@ -1,4 +1,4 @@
-package com.example.bluetoothremote
+package com.justl.bluetoothremote
 
 /**
  * HID 报告描述符（采用主流兼容方案）：

@@ -1,4 +1,4 @@
-package com.example.bluetoothremote.ui
+package com.justl.bluetoothremote.ui
 
 import android.content.Context
 import android.os.Build
@@ -25,10 +25,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.bluetoothremote.HidRemoteManager
-import com.example.bluetoothremote.HidReportBuilder
-import com.example.bluetoothremote.SettingsStore
-import com.example.bluetoothremote.ui.theme.*
+import com.justl.bluetoothremote.HidRemoteManager
+import com.justl.bluetoothremote.HidReportBuilder
+import com.justl.bluetoothremote.SettingsStore
+import com.justl.bluetoothremote.ui.theme.*
 
 /** 统一的轻触反馈。 */
 internal fun vibrateFeedback(context: Context, enabled: Boolean, ms: Long = 12) {
