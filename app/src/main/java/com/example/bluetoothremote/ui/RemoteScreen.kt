@@ -477,9 +477,12 @@ private fun LandscapeRemote(
             }
         }
 
-        // 编辑态不再给栏间留 spacedBy：分隔条本体(与竖屏同款 22dp)自己就是间隔，
-        // 否则分隔条左右各多 10dp，空隙过大。
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(if (editing) 0.dp else 8.dp)) {
+        // 编辑态栏间不加 spacedBy，改由分隔条本体占满 8dp（与正常态间距一致）；
+        // 若这里再给 8dp，分隔条作为额外子项会让编辑态间距变成 16dp。
+        Row(
+            Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(if (editing) 0.dp else 8.dp)
+        ) {
             visibleZones.forEachIndexed { vi, zone ->
                 if (vi > 0 && editing) {
                     // 两栏之间的分隔条：左右拖动调整相邻两栏宽度比例
@@ -605,10 +608,10 @@ private fun LandscapeDivider(
     onDrag: (Float) -> Unit,
     onActiveChange: (Boolean) -> Unit = {}
 ) {
-    // 视觉上只占竖线本体宽度（2dp），22dp 触摸区由内层透明层向两侧扩展，不占布局。
-    // 这样竖线紧贴两栏分界，左右不会再各留 10dp 空隙（与竖屏触控板分隔条样式一致）。
+    // 外层占 8dp，正好等于栏间距；竖线+握把画在这 8dp 中间，视觉间距与正常态一致。
+    // 22dp 的透明触摸盒相对 8dp 居中（offset -7dp）向两侧扩展，保证好按又不多占间距。
     Box(
-        Modifier.width(2.dp).fillMaxHeight(),
+        Modifier.width(8.dp).fillMaxHeight().zIndex(1f),
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -628,7 +631,7 @@ private fun LandscapeDivider(
             Modifier
                 .width(22.dp)
                 .fillMaxHeight()
-                .offset { IntOffset(-(10.dp.toPx()).roundToInt(), 0) }
+                .offset { IntOffset(-(7.dp.toPx()).roundToInt(), 0) }
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = true)
@@ -767,6 +770,8 @@ private fun PadSplitHandle(
     widthPx: Float,
     minRatio: Float,
     maxRatio: Float,
+    /** 触摸区宽度：竖屏叠放用 22dp，横屏作 Row 子项用 8dp（= 正常态栏间距）。 */
+    touchWidth: Dp = 22.dp,
     onStart: () -> Unit = {},
     onPreview: (Float) -> Unit,
     onCommit: (Float) -> Unit,
@@ -778,10 +783,47 @@ private fun PadSplitHandle(
     val latestPreview by rememberUpdatedState(onPreview)
     val latestCommit by rememberUpdatedState(onCommit)
     val latestFinish by rememberUpdatedState(onFinish)
-    // 外层只占竖线本体宽度（2dp），22dp 触摸区靠内层向两侧扩展、不占布局。
-    // 这样竖线正好落在相邻组件的分界处，左右不会再各留 10dp 空隙（与竖屏叠放样式一致）。
+    // 单层结构：coords / pointerInput / 视觉都在同一节点（与旧版 splitHandle 一致）。
+    // 分隔条随 splitFrac 跟手移动，位移用根坐标差计算，稳定不跳。
+    // 竖屏由调用方 offset 叠放到分界处；横屏作为 Row 子项以 touchWidth 占位。
     Box(
-        modifier.width(2.dp).fillMaxHeight(),
+        modifier
+            .width(touchWidth)
+            .fillMaxHeight()
+            .zIndex(1f)
+            .onGloballyPositioned { coords.value = it }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    if (widthPx <= 0f) return@awaitEachGesture
+                    val lo = minRatio.coerceIn(0.05f, 0.92f)
+                    val hi = maxRatio.coerceIn(lo, 0.95f)
+                    val base = latestStart().coerceIn(lo, hi)
+                    val startX = coords.toRoot(down.position).x
+                    var ratio = base
+                    var moved = 0f
+                    onStart()
+                    editLiftHaptic(context)
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) break
+                            moved = coords.toRoot(ch.position).x - startX
+                            ratio = (base + moved / widthPx).coerceIn(lo, hi)
+                            latestPreview(ratio)
+                            ch.consume()
+                        }
+                    } finally {
+                        if (abs(moved) > 2f) {
+                            latestCommit(ratio)
+                            editDropHaptic(context)
+                        }
+                        latestFinish()
+                    }
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -796,46 +838,6 @@ private fun PadSplitHandle(
                 .size(width = 7.dp, height = 34.dp)
                 .clip(RoundedCornerShape(4.dp))
                 .background(Accent)
-        )
-        // 透明触摸层：22dp 宽，相对竖线居中，覆盖分界两侧
-        Box(
-            Modifier
-                .width(22.dp)
-                .fillMaxHeight()
-                .offset { IntOffset(-(10.dp.toPx()).roundToInt(), 0) }
-                .onGloballyPositioned { coords.value = it }
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        down.consume()
-                        if (widthPx <= 0f) return@awaitEachGesture
-                        val lo = minRatio.coerceIn(0.05f, 0.92f)
-                        val hi = maxRatio.coerceIn(lo, 0.95f)
-                        val base = latestStart().coerceIn(lo, hi)
-                        val startX = coords.toRoot(down.position).x
-                        var ratio = base
-                        var moved = 0f
-                        onStart()
-                        editLiftHaptic(context)
-                        try {
-                            while (true) {
-                                val ev = awaitPointerEvent()
-                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!ch.pressed) break
-                                moved = coords.toRoot(ch.position).x - startX
-                                ratio = (base + moved / widthPx).coerceIn(lo, hi)
-                                latestPreview(ratio)
-                                ch.consume()
-                            }
-                        } finally {
-                            if (abs(moved) > 2f) {
-                                latestCommit(ratio)
-                                editDropHaptic(context)
-                            }
-                            latestFinish()
-                        }
-                    }
-                }
         )
     }
 }
@@ -875,6 +877,7 @@ private fun LandscapePadZone(
                         startRatio = { pad.split },
                         widthPx = zoneWidthPx,
                         minRatio = 0.5f, maxRatio = 0.92f,
+                        touchWidth = 8.dp,
                         onStart = { drag.dividerActive = true },
                         onPreview = { settings.setItemSplit(pad.id, it) },
                         onCommit = { settings.setItemSplit(pad.id, it) },
@@ -1726,20 +1729,15 @@ private class ResizeGesture {
  */
 @Composable
 private fun ResizeGrip(modifier: Modifier = Modifier) {
+    // 右下角小圆按钮：强调色圆形底 + 对角双向箭头，提示可向内/外两个方向缩放
     Box(
         modifier
-            .size(28.dp)
-            .graphicsLayer {
-                shadowElevation = 6.dp.toPx()
-                shape = RoundedCornerShape(9.dp)
-                clip = false
-            }
-            .clip(RoundedCornerShape(9.dp))
-            .background(BgSurface2)
-            .border(1.5.dp, Accent.copy(alpha = 0.9f), RoundedCornerShape(9.dp)),
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(Accent.copy(alpha = 0.9f)),
         contentAlignment = Alignment.Center
     ) {
-        ResizeHandleArrow(ResizeCorner.BR, tint = Accent)
+        ResizeHandleArrow(ResizeCorner.BR, tint = BgBase)
     }
 }
 
