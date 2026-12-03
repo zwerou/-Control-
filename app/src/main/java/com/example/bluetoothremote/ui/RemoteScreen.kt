@@ -534,7 +534,10 @@ private fun LandscapeCtrlZone(
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // 方向盘按控制区实际可用宽高取较小值，始终画正圆，不会被相邻栏挤压变形。
-        val safeDpad = minOf(dpadSize, maxWidth - 8.dp, maxHeight - 8.dp)
+        // 可用高度要扣掉音量条（3:1，高 = 宽/3）和两者间的间距，否则方向盘会撑出控制区被裁。
+        val volH = if (hasVolume) maxWidth / 3 else 0.dp
+        val gapH = if (hasVolume && hasDpad) 8.dp else 0.dp
+        val safeDpad = minOf(dpadSize, maxWidth - 8.dp, maxHeight - volH - gapH - 8.dp)
             .coerceAtLeast(72.dp)
         Column(
             Modifier.fillMaxSize(),
@@ -1297,13 +1300,20 @@ private fun resizeBox(
         rows = r2
     }
 
-    // 松手时取整吸附。按拖动方向决定进 / 退，避免"只差一点点就整格跳回去"
+    // 松手时取整吸附。以「当前预览尺寸离哪一格更近」为准，位移方向只在
+    // 正中间那一小段（0.35~0.65 格）作辅助判断。
+    // 旧实现完全按整段手势的累计位移方向决定进位/退位：手已经拖到 2.9 格，
+    // 但后半段轻微回拖让累计位移变成负数，就会被 floor 成 2 格——
+    // 表现就是「明明停在 3×2，松手却吸成 2×2」。
     if (snap) {
         fun snapAxis(v: Float, d: Float, lo: Int): Float {
+            val base = floor(v)
+            val frac = v - base
             val n = when {
-                d > 0.25f -> ceil(v - 0.001f)
-                d < -0.25f -> floor(v + 0.001f)
-                else -> v.roundToInt().toFloat()
+                frac >= 0.65f -> base + 1f      // 已明显进入下一格，直接进位
+                frac <= 0.35f -> base           // 明显不足一格，退回
+                d >= 0f -> base + 1f            // 正中间才看拖动方向
+                else -> base
             }
             return n.coerceAtLeast(lo.toFloat())
         }
@@ -1318,12 +1328,16 @@ private fun resizeBox(
             c = snapAxis(cols, dCols, minCols).coerceAtMost(gridMaxCols)
             r = snapAxis(rows, dRows, minRows).coerceAtMost(gridMaxRows)
             // 音量条：容积至少 3 格才能摆下「− / 静音 / +」。
-            // 拖动中允许 2×1 / 1×2 过渡，松手时按长宽比补成 3×1 或 1×3，
-            // 这样横竖两种形态之间可以直接对拖，不需要先松开再拖第二次。
+            // 拖动中允许 2×1 / 1×2 过渡，松手时先沿较长边补到 3 格；
+            // 那个方向空间不够（贴着画布边缘）就换另一个方向，保证最终一定放得下。
             if (item.kind == ItemKind.VOLUME && c * r < 3f) {
-                if (c >= r) c = 3f else r = 3f
-                c = c.coerceAtMost(gridMaxCols)
-                r = r.coerceAtMost(gridMaxRows)
+                if (c >= r) {
+                    c = minOf(3f, gridMaxCols)
+                    if (c * r < 3f) r = minOf(3f, gridMaxRows)
+                } else {
+                    r = minOf(3f, gridMaxRows)
+                    if (c * r < 3f) c = minOf(3f, gridMaxCols)
+                }
             }
         }
 
@@ -1342,16 +1356,9 @@ private fun resizeBox(
             PageLayout.overlaps(item.cx, item.cy, item.w, item.h, s.cx, s.cy, s.w, s.h)
         }
         fun fits(cc: Int, rr: Int): Boolean = overlapCount(cc, rr) <= baseOverlap
-        if (!fits(c.toInt(), r.toInt())) {
-            c = floor(cols + 0.001f).coerceAtLeast(minCols.toFloat())
-            r = floor(rows + 0.001f).coerceAtLeast(minRows.toFloat())
-            if (item.kind.uniform) {
-                val k = minOf(c, r)
-                c = k
-                r = k
-            }
-        }
-        // 退让后仍然更糟才保持原尺寸；单纯的缩小永远优先放行
+        // 放不下就退回原尺寸，不再额外 floor 出一个更小的尺寸。
+        // 旧实现失败时会 floor 到更小的格子，导致「拖 3×3 结果变成 2×2」这种
+        // 和手指位置完全无关的结果。
         if (!fits(c.toInt(), r.toInt())) {
             c = curCols
             r = curRows
