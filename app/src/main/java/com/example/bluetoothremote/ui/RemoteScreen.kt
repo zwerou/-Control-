@@ -280,30 +280,19 @@ private fun DropHint(
 // ==================== 横屏紧凑布局 ====================
 
 /**
- * 横屏拖动状态。三大组件与竖屏元素用同一套「长按拿起 → 跟手 → 落位」体验：
- * 拿起的组件用 graphicsLayer 平移跟手，落点组件亮绿边、无效落点亮红边，
- * 松手后两个组件以弹簧动画滑到对方槽位，再交换顺序写回数据。
+ * 横屏编辑态拖动状态。三大区域固定顺序、不可整块换位；
+ * 编辑态只保留两类拖动：按键区内部按键互换、分隔条调整宽度。
  */
 @Stable
 private class LandscapeDrag {
-    /** 每个槽位的水平视觉偏移（px），拖动/交换动画时逐帧更新。 */
-    val offsets = mutableStateListOf(0f, 0f, 0f)
-    /** 正在拖动的源槽位序号，-1 表示未在拖。 */
-    var activeIndex by mutableIntStateOf(-1)
-    /** 落点槽位序号，-1=悬空(无效)、-2=拖到自己。 */
-    var targetIndex by mutableIntStateOf(-1)
-    var dy by mutableFloatStateOf(0f)
-
     /** 按键拖动：正在拖的按键 id 与位移。 */
     var keyId by mutableStateOf<String?>(null)
     var keyDx by mutableFloatStateOf(0f)
     var keyDy by mutableFloatStateOf(0f)
     var keyTargetId by mutableStateOf<String?>(null)
 
-    /** 分隔条(栏间 / 触控板内)正在拖动：期间整块 zone 拖动必须让位，避免两个手势并发。 */
+    /** 分隔条(栏间 / 触控板内)正在拖动。 */
     var dividerActive by mutableStateOf(false)
-
-    val active: Boolean get() = activeIndex >= 0 || keyId != null
 }
 
 /**
@@ -323,8 +312,6 @@ private fun LandscapeRemote(
     edit: EditSession?
 ) {
     val editing = edit != null
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val keyItems = page.items.filter { it.kind == ItemKind.KEY }
     val keys = keyItems.mapNotNull { it.action }
     val hasDpad = page.items.any { it.kind == ItemKind.DPAD }
@@ -346,14 +333,6 @@ private fun LandscapeRemote(
     }
 
     val drag = remember { LandscapeDrag() }
-    val zoneLabels = mapOf(
-        SettingsStore.LandscapeZone.CTRL to "控制区",
-        SettingsStore.LandscapeZone.KEYS to "按键区",
-        SettingsStore.LandscapeZone.PAD to "触控区"
-    )
-    // 槽位布局（px，相对 Row），onGloballyPositioned 更新、手势里读取，不参与重组
-    val slotLeft = remember { FloatArray(3) }
-    val slotWidth = remember { FloatArray(3) }
 
     BoxWithConstraints(
         Modifier
@@ -365,113 +344,6 @@ private fun LandscapeRemote(
             (maxWidth * 0.24f).coerceIn(96.dp, 240.dp)
         )
         val totalWidthPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
-
-        /** 手指在 Row 坐标系的 x 落在哪个槽位；槽位外返回 -1。 */
-        fun slotAt(rowX: Float): Int {
-            for (i in 0 until visibleZones.size) {
-                if (rowX >= slotLeft[i] && rowX <= slotLeft[i] + slotWidth[i]) return i
-            }
-            return -1
-        }
-
-        /**
-         * 三大组件共用的拖动 Modifier：长按/快速移动拿起，跟手，松手带动画互换。
-         *
-         * 必须挂在"不随拖动移动"的外层槽位 Box 上：视觉位移放到内层 Box 用 offset 实现，
-         * 这样 pointerInput 的局部坐标始终稳定，不会像旧版那样被 graphicsLayer 的
-         * scale/translation 反向映射干扰，导致跟手发粘。
-         *
-         * [headerOnly] = true 时只认顶部标题栏区域的按下（按键区用，避免与区内按键拖动冲突）。
-         */
-        val headerH = with(LocalDensity.current) { 26.dp.toPx() }
-        fun zoneDragModifier(vi: Int, headerOnly: Boolean = false): Modifier {
-            if (!editing) return Modifier
-            return Modifier.pointerInput(vi, headerOnly) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    // 按键区：只有按在标题栏上才拿起整块，区内按键交给它们自己的拖动
-                    if (headerOnly && down.position.y > headerH) return@awaitEachGesture
-                    // 分隔条(栏间/触控板)先消费了这次按下 -> 整块拖动直接让位，避免两个手势并发
-                    if (drag.dividerActive) return@awaitEachGesture
-                    down.consume()
-                    val downX = down.position.x
-                    val downY = down.position.y
-                    var movedX = 0f
-                    var movedY = 0f
-                    // 长按 320ms 或移动超过 18dp 任一成立即拿起
-                    val lifted = withTimeoutOrNull(LONG_PRESS_MS) {
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
-                            if (!ch.pressed) return@withTimeoutOrNull false
-                            // 等待期间分隔条被抢先按下也要放弃
-                            if (drag.dividerActive) return@withTimeoutOrNull false
-                            movedX = ch.position.x - downX
-                            movedY = ch.position.y - downY
-                            if (kotlin.math.hypot(movedX, movedY) > 18.dp.toPx()) {
-                                ch.consume()
-                                return@withTimeoutOrNull true
-                            }
-                            ch.consume()
-                        }
-                        false
-                    }
-                    if (lifted == false) return@awaitEachGesture
-
-                    editLiftHaptic(context)
-                    drag.activeIndex = vi
-                    drag.targetIndex = vi
-                    drag.offsets[vi] = 0f
-                    try {
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!ch.pressed) break
-                            movedX = ch.position.x - downX
-                            movedY = ch.position.y - downY
-                            drag.dy = movedY * 0.12f
-                            drag.offsets[vi] = movedX
-                            val hit = slotAt(slotLeft[vi] + ch.position.x)
-                            drag.targetIndex = if (hit < 0) -1 else hit
-                            ch.consume()
-                        }
-                    } finally {
-                        val src = vi
-                        val tgt = drag.targetIndex
-                        val startX = drag.offsets[src]
-                        scope.launch {
-                            if (tgt in visibleZones.indices && tgt != src) {
-                                // 两个槽位对向滑行：源滑到目标、目标滑到源
-                                val delta = slotLeft[tgt] - slotLeft[src]
-                                val spec = spring<Float>(stiffness = 420f, dampingRatio = 0.82f, visibilityThreshold = 0.5f)
-                                val a1 = Animatable(startX)
-                                val a2 = Animatable(0f)
-                                a1.animateTo(delta, spec) { drag.offsets[src] = value }
-                                a2.animateTo(-delta, spec) { drag.offsets[tgt] = value }
-                                val swapped = order.toMutableList().apply {
-                                    val a = this[src]
-                                    this[src] = this[tgt]
-                                    this[tgt] = a
-                                }
-                                settings.setLandscapeOrder(swapped)
-                                editSwapHaptic(context)
-                            } else {
-                                Animatable(startX).animateTo(
-                                    0f,
-                                    spring(stiffness = 460f, dampingRatio = 0.86f, visibilityThreshold = 0.5f)
-                                ) { drag.offsets[src] = value }
-                                if (tgt == -1) editBlockedHaptic(context) else editDropHaptic(context)
-                            }
-                            drag.offsets[src] = 0f
-                            if (tgt in visibleZones.indices && tgt != src) drag.offsets[tgt] = 0f
-                            drag.dy = 0f
-                            drag.activeIndex = -1
-                            drag.targetIndex = -1
-                        }
-                    }
-                }
-            }
-        }
 
         // 编辑态栏间不加 spacedBy，改由分隔条本体占满 8dp（与正常态间距一致）；
         // 若这里再给 8dp，分隔条作为额外子项会让编辑态间距变成 16dp。
@@ -497,8 +369,6 @@ private fun LandscapeRemote(
                     )
                 }
                 val zoneWeight = visibleWeights.getOrNull(vi) ?: 1f
-                val isDragging = drag.activeIndex == vi
-                val isTarget = editing && drag.activeIndex >= 0 && drag.activeIndex != vi && drag.targetIndex == vi
                 // 各区域固定最小宽度，保证组件不会被相邻栏挤压变形：
                 // 控制区(音量条+方向盘) 160dp、按键区 160dp、触控区(触控板+滚动条) 200dp。
                 // 这里刻意不随屏宽退让——退让正是方向盘被压扁、触控板被压太小的根因。
@@ -507,93 +377,40 @@ private fun LandscapeRemote(
                     SettingsStore.LandscapeZone.KEYS -> 160.dp
                     else -> 200.dp
                 }
-                // 外层槽位：位置固定，只负责捕获手势与记录落点区域，局部坐标始终稳定
                 Box(
                     Modifier
                         .weight(zoneWeight, fill = false)
                         .widthIn(min = minZoneWidth)
                         .fillMaxHeight()
-                        .onGloballyPositioned { c ->
-                            slotLeft[vi] = c.positionInParent().x
-                            slotWidth[vi] = c.size.width.toFloat()
-                        }
-                        // 按键区只有标题栏能拿起整块，避免与区内按键拖动冲突
-                        .then(zoneDragModifier(vi, headerOnly = zone == SettingsStore.LandscapeZone.KEYS))
                 ) {
-                    // 内层视觉层：跟手位移只放在这里（offset 不改变父级局部坐标），
-                    // 拖动时不再放大，仅用加粗边框提示落点。
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .offset {
-                                IntOffset(
-                                    (drag.offsets.getOrNull(vi) ?: 0f).roundToInt(),
-                                    (if (isDragging) drag.dy else 0f).roundToInt()
-                                )
-                            }
-                            .zIndex(if (isDragging) 20f else 0f)
-                    ) {
-                        LandscapeZoneBox(
-                            zone = zone,
-                            zoneIndex = order.indexOf(zone),
-                            order = order,
-                            page = page,
-                            settings = settings,
-                            nav = nav,
-                            onTap = onTap,
-                            airActive = airActive,
-                            onAirActiveChange = onAirActiveChange,
-                            edit = edit,
-                            dpadSize = dpadSize,
-                            keys = keys,
-                            keyItems = keyItems,
-                            hasDpad = hasDpad,
-                            hasVolume = hasVolume,
-                            hasTouchpad = hasTouchpad,
-                            hasScroll = hasScroll,
-                            drag = drag
-                        )
-                        // 红绿落点提示：目标绿、拖起后悬空红（加粗边框，不再放大）
-                        if (editing && isDragging) {
-                            val ok = drag.targetIndex in visibleZones.indices && drag.targetIndex != vi
-                            Box(
-                                Modifier
-                                    .matchParentSize()
-                                    .border(3.dp, if (ok) OnlineGreen else DangerRed, RoundedCornerShape(14.dp))
-                            )
-                        }
-                        if (isTarget) {
-                            Box(
-                                Modifier
-                                    .matchParentSize()
-                                    .border(3.dp, OnlineGreen, RoundedCornerShape(14.dp))
-                            )
-                        }
-                    }
+                    LandscapeZoneBox(
+                        zone = zone,
+                        page = page,
+                        settings = settings,
+                        nav = nav,
+                        onTap = onTap,
+                        airActive = airActive,
+                        onAirActiveChange = onAirActiveChange,
+                        edit = edit,
+                        dpadSize = dpadSize,
+                        keys = keys,
+                        keyItems = keyItems,
+                        hasDpad = hasDpad,
+                        hasVolume = hasVolume,
+                        hasTouchpad = hasTouchpad,
+                        hasScroll = hasScroll,
+                        drag = drag
+                    )
                 }
             }
         }
 
         if (editing) {
-            val src = drag.activeIndex
-            val tgt = drag.targetIndex
-            if (src in visibleZones.indices) {
-                val ok = tgt in visibleZones.indices && tgt != src
-                val text = if (ok) {
-                    "松手与「${zoneLabels[visibleZones[tgt]]}」互换位置"
-                } else "该位置放不下 · 松手回到原位"
-                DragHintBubble(
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 26.dp).zIndex(230f),
-                    text,
-                    if (ok) OnlineGreen else DangerRed
-                )
-            } else {
-                Text(
-                    "长按组件拖动换位 · 拖灰色分隔条调宽度",
-                    color = Accent, fontSize = 10.sp,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
-            }
+            Text(
+                "拖灰色分隔条调宽度 · 长按按键可换位",
+                color = Accent, fontSize = 10.sp,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
 }
@@ -663,12 +480,10 @@ private fun LandscapeDivider(
     }
 }
 
-/** 单个横屏区域：编辑态整个组件可长按拖动（拖动在外层 Box 上处理）。 */
+/** 单个横屏区域：三区顺序固定，不接受整块拖动换位。 */
 @Composable
 private fun LandscapeZoneBox(
     zone: String,
-    zoneIndex: Int,
-    order: List<String>,
     page: ControlPage,
     settings: SettingsStore,
     nav: NavActions,
@@ -686,56 +501,25 @@ private fun LandscapeZoneBox(
     drag: LandscapeDrag
 ) {
     val editing = edit != null
-    val zoneLabel = when (zone) {
-        SettingsStore.LandscapeZone.CTRL -> "控制区"
-        SettingsStore.LandscapeZone.KEYS -> "按键区"
-        else -> "触控区"
-    }
-    Column(Modifier.fillMaxSize()) {
-        // 只有按键区保留标题栏：区内按键也要单独拖动换位，整块换位改由标题栏承担；
-        // 控制区 / 触控区没有内部拖动冲突，整块本身就是抓手，不再显示标题。
-        if (editing && zone == SettingsStore.LandscapeZone.KEYS) {
-            LandscapeZoneHeader(label = zoneLabel)
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (zone) {
-                SettingsStore.LandscapeZone.CTRL -> LandscapeCtrlZone(
-                    hasVolume, hasDpad, dpadSize, editing, onTap, edit
-                )
-                SettingsStore.LandscapeZone.KEYS -> LandscapeKeyGrid(
-                    keys = keys,
-                    interactive = !editing,
-                    nav = nav,
-                    onTap = onTap,
-                    keyItems = keyItems,
-                    edit = edit,
-                    drag = drag,
-                    modifier = Modifier.fillMaxSize()
-                )
-                else -> LandscapePadZone(
-                    page, settings, onTap, airActive, onAirActiveChange, editing,
-                    hasTouchpad, hasScroll, drag, edit
-                )
-            }
-        }
-    }
-}
-
-/** 区域标题栏：仅作可拖动标识（真正的拖动手势在外层整块组件上）。 */
-@Composable
-private fun LandscapeZoneHeader(label: String) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(26.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Accent.copy(alpha = 0.16f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("⋮⋮ $label", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.width(6.dp))
-            Text("长按拖动换位", color = TextTertiary, fontSize = 9.sp)
+    Box(Modifier.fillMaxSize()) {
+        when (zone) {
+            SettingsStore.LandscapeZone.CTRL -> LandscapeCtrlZone(
+                hasVolume, hasDpad, dpadSize, editing, onTap, edit
+            )
+            SettingsStore.LandscapeZone.KEYS -> LandscapeKeyGrid(
+                keys = keys,
+                interactive = !editing,
+                nav = nav,
+                onTap = onTap,
+                keyItems = keyItems,
+                edit = edit,
+                drag = drag,
+                modifier = Modifier.fillMaxSize()
+            )
+            else -> LandscapePadZone(
+                page, settings, onTap, airActive, onAirActiveChange, editing,
+                hasTouchpad, hasScroll, drag, edit
+            )
         }
     }
 }
