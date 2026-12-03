@@ -43,8 +43,9 @@ object HidRemoteManager {
     }
 
     private var appContext: Context? = null
-    private var hidDevice: BluetoothHidDevice? = null
-    private var connectedDevice: BluetoothDevice? = null
+    // 跨线程读写：主线程 / 蓝牙回调 / 发送线程都会访问，补可见性
+    @Volatile private var hidDevice: BluetoothHidDevice? = null
+    @Volatile private var connectedDevice: BluetoothDevice? = null
     @Volatile private var userInitiatedDisconnect = false
     var appRegistered = false
         private set
@@ -109,6 +110,10 @@ object HidRemoteManager {
     // 专用发送线程，避免阻塞主线程 & 保证报告顺序
     private val sendThread = HandlerThread("HID-Send").also { it.start() }
     private val sendHandler = Handler(sendThread.looper)
+    // 键盘 / 媒体报告需要「按下 → 等待 → 抬起」的严格顺序，单独一条线程，
+    // 让其中的等待不再拖慢鼠标移动与滚动。
+    private val keyThread = HandlerThread("HID-Key").also { it.start() }
+    private val keyHandler = Handler(keyThread.looper)
 
     @Volatile
     var currentButtons: Int = 0
@@ -141,6 +146,8 @@ object HidRemoteManager {
     @Volatile private var initStartedAt = 0L
     // registerApp 进行中标记：避免 onResume 与失败重试同时发起两次注册
     @Volatile private var registering = false
+    // 状态迁移锁：appRegistered / initializing / registering 成组读写，避免并发重复注册
+    private val regLock = Any()
 
     val isConnected: Boolean get() = connectedDevice != null
     val connectedAddress: String? get() = connectedDevice?.address
@@ -222,7 +229,9 @@ object HidRemoteManager {
                     appContext!!.registerReceiver(bluetoothStateReceiver, filter)
                 }
                 bluetoothStateReceiverRegistered = true
-            } catch (e: Exception) { }
+            } catch (e: Exception) {
+                android.util.Log.w("HidRemote", "注册蓝牙状态广播失败", e)
+            }
         }
         if (!bondReceiverRegistered) {
             try {
@@ -234,7 +243,9 @@ object HidRemoteManager {
                     appContext!!.registerReceiver(bondReceiver, filter)
                 }
                 bondReceiverRegistered = true
-            } catch (e: Exception) { }
+            } catch (e: Exception) {
+                android.util.Log.w("HidRemote", "注册配对状态广播失败", e)
+            }
         }
         val adapter = (appContext!!.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
             ?: run { _state.value = HidState.Error("本设备不支持蓝牙"); return false }
@@ -316,8 +327,10 @@ object HidRemoteManager {
 
     private fun registerHidApp() {
         val hid = hidDevice ?: return
-        if (registering) return
-        registering = true
+        synchronized(regLock) {
+            if (registering) return
+            registering = true
+        }
         val sdp = BluetoothHidDeviceAppSdpSettings(
             "BT Remote", "Bluetooth Keyboard Mouse Remote", "OpenSource",
             BluetoothHidDevice.SUBCLASS1_COMBO, HidConstants.HID_DESCRIPTOR
@@ -333,15 +346,19 @@ object HidRemoteManager {
             // 可能被系统判定为重复注册；先注销再重试一次，避免卡死
             _state.value = HidState.Registering
             mainHandler.postDelayed({
-                try { hid.unregisterApp() } catch (e: Exception) { }
+                try { hid.unregisterApp() } catch (e: Exception) {
+                    android.util.Log.w("HidRemote", "注销 HID 应用失败", e)
+                }
                 val retry = try { hid.registerApp(sdp, null, qos, executor, hidCallback) }
                              catch (e: SecurityException) { false }
                 if (retry == true) {
                     onRegistered(clearFailures = false)
                 } else {
-                    appRegistered = false
-                    initializing = false
-                    registering = false
+                    synchronized(regLock) {
+                        appRegistered = false
+                        initializing = false
+                        registering = false
+                    }
                     _state.value = HidState.Error("HID 注册失败，点状态栏重试")
                 }
             }, 350)
@@ -353,9 +370,11 @@ object HidRemoteManager {
      * 连接失败冷却在系统确认注册（onAppStatusChanged）时会被清掉，保证回调到达后必定重试一次。
      */
     private fun onRegistered(clearFailures: Boolean) {
-        appRegistered = true
-        initializing = false
-        registering = false
+        synchronized(regLock) {
+            appRegistered = true
+            initializing = false
+            registering = false
+        }
         if (clearFailures) connectFailedAt.clear()
         if (_state.value !is HidState.Connected) _state.value = HidState.Registered
         mainHandler.post {
@@ -376,9 +395,11 @@ object HidRemoteManager {
                 // 系统真正就绪：清掉失败冷却，再兜一次连接（幂等，已连则跳过）
                 onRegistered(clearFailures = true)
             } else {
-                appRegistered = false
-                initializing = false
-                registering = false
+                synchronized(regLock) {
+                    appRegistered = false
+                    initializing = false
+                    registering = false
+                }
                 _state.value = HidState.Idle
                 scheduleRecovery(1200)
             }
@@ -463,7 +484,9 @@ object HidRemoteManager {
         if (current != null && current.address != device.address) {
             pendingDevice = device
             userInitiatedDisconnect = true   // 阻止断开后自动重连回旧设备
-            try { hid.disconnect(current) } catch (e: Exception) { }
+            try { hid.disconnect(current) } catch (e: Exception) {
+                android.util.Log.w("HidRemote", "断开旧设备失败", e)
+            }
             _lastMessage.value = "正在切换到 ${device.name ?: "设备"}…"
             return
         }
@@ -514,11 +537,13 @@ object HidRemoteManager {
 
     /** 手动重试注册（供状态栏点击调用） */
     fun retryRegister() {
-        appRegistered = false
+        synchronized(regLock) {
+            appRegistered = false
+            initializing = false
+            registering = false
+        }
         profileProxyConnected = false
         hidDevice = null
-        initializing = false
-        registering = false
         connectFailedAt.clear()   // 重试时允许再次主动连接，避免一次失败后永久拒绝
         appContext?.let { init(it) }
     }
@@ -632,7 +657,7 @@ object HidRemoteManager {
 
     /** 单独按一下左 Win / Command 键（Windows 开始菜单、macOS 聚焦）。 */
     fun sendGuiKey() {
-        sendHandler.post {
+        keyHandler.post {
             wakeIfIdle()
             rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardReport(HidReportBuilder.MOD_LEFT_GUI))
             Thread.sleep(40)
@@ -710,7 +735,7 @@ object HidRemoteManager {
 
     // ---- 键盘 ----
     fun sendKeyPress(modifier: Int, keyCode: Int) {
-        sendHandler.post {
+        keyHandler.post {
             wakeIfIdle()
             rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardReport(modifier, keyCode))
             Thread.sleep(50)
@@ -719,19 +744,19 @@ object HidRemoteManager {
     }
 
     fun sendKeyDown(modifier: Int, keyCode: Int) {
-        sendHandler.post {
+        keyHandler.post {
             wakeIfIdle()
             rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardReport(modifier, keyCode))
         }
     }
 
     fun sendKeyUp() {
-        sendHandler.post { rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease()) }
+        keyHandler.post { rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease()) }
     }
 
     // ---- 媒体 ----
     fun sendConsumer(usage: Int) {
-        sendHandler.post {
+        keyHandler.post {
             wakeIfIdle()
             rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(usage))
             Thread.sleep(50)
@@ -746,11 +771,12 @@ object HidRemoteManager {
     fun releaseAll() {
         currentButtons = 0
         sendHandler.post {
-            try {
-                rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(0, 0, 0, 0))
-                rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
-                rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(0))
-            } catch (e: Exception) { }
+            rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(0, 0, 0, 0))
+        }
+        // 键盘 / 媒体的“抬起”走同一条线程，保证与尚未完成的按下保持先后顺序
+        keyHandler.post {
+            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
+            rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(0))
         }
     }
 }
