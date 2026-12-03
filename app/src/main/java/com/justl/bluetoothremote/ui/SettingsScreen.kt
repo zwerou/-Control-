@@ -1,8 +1,18 @@
 package com.justl.bluetoothremote.ui
 
+import android.Manifest
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.justl.bluetoothremote.BuildConfig
 import com.justl.bluetoothremote.ButtonAction
 import com.justl.bluetoothremote.R
@@ -496,11 +507,73 @@ private fun VolumeActionPicker(
 // ==================== 赞赏 ====================
 
 /**
+ * 把赞赏码图片保存到系统相册。
+ * Android 10+ 用 MediaStore 的 RELATIVE_PATH 写入 Pictures，无需存储权限；
+ * Android 9 走旧 MediaStore 路径，需要 WRITE_EXTERNAL_STORAGE（调用方先申请）。
+ */
+private fun saveQrToGallery(context: Context): Boolean {
+    return try {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "掌控-赞赏码-${System.currentTimeMillis()}.webp")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/webp")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/掌控")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: return false
+        val ok = context.contentResolver.openOutputStream(uri)?.use { out ->
+            context.resources.openRawResource(R.drawable.donate_qr).use { it.copyTo(out) }
+            true
+        } ?: false
+        if (!ok) {
+            context.contentResolver.delete(uri, null, null)
+            return false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            context.contentResolver.update(uri, values, null, null)
+        }
+        true
+    } catch (e: Exception) {
+        Log.w("Donate", "保存赞赏码失败", e)
+        false
+    }
+}
+
+/**
  * 赞赏码：微信赞赏 / 支付宝付款合在一张图里，直接整图展示。
  * 图片本身带白底与说明文字，深色主题下加圆角裁切即可。
+ * 点击图片保存到相册；Android 9 先申请存储权限。
  */
 @Composable
 private fun DonateDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        Toast.makeText(
+            context,
+            if (granted && saveQrToGallery(context)) "已保存到相册" else "保存失败，请检查存储权限",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+    fun requestSave() {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            Toast.makeText(
+                context,
+                if (saveQrToGallery(context)) "已保存到相册" else "保存失败，请重试",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = BgSurface,
@@ -520,15 +593,21 @@ private fun DonateDialog(onDismiss: () -> Unit) {
                 Spacer(Modifier.height(14.dp))
                 Image(
                     painter = painterResource(R.drawable.donate_qr),
-                    contentDescription = "微信赞赏与支付宝收款码",
+                    contentDescription = "微信赞赏与支付宝收款码，点击保存到相册",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color.White)
+                        .clickable { requestSave() }
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "点击图片保存到相册",
+                    color = Accent, fontSize = 11.sp, textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(4.dp))
                 Text(
                     "微信赞赏 · 支付宝付款\n打开对应 App 扫一扫即可",
                     color = TextTertiary, fontSize = 11.sp, lineHeight = 17.sp,
