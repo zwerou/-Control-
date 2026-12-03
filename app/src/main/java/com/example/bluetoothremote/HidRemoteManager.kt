@@ -390,6 +390,7 @@ object HidRemoteManager {
                     connectedDevice = device
                     currentButtons = 0
                     lastSendTimeMs = System.currentTimeMillis()
+                    sendFailCount.set(0)
                     connectFailedAt.clear()
                     if (::prefs.isInitialized) {
                         prefs.edit().putString(PREF_LAST_DEVICE, device.address).apply()
@@ -523,11 +524,41 @@ object HidRemoteManager {
     }
 
     // ============ 报告发送（含空闲唤醒） ============
+    /** 发送失败诊断：累计失败次数 + 最近一条错误，节流写 StateFlow，避免高频报告触发大量重组。 */
+    private val sendFailCount = AtomicInteger(0)
+    @Volatile private var lastSendErrorAtMs = 0L
+    private val sendFailReportIntervalMs = 1500L
+
     private fun rawSend(reportId: Int, report: ByteArray) {
         val hid = hidDevice ?: return
         val device = connectedDevice ?: return
-        // 发送失败不做统计（每条报告都更新 StateFlow 会白白产生大量对象与重组检查）
-        try { hid.sendReport(device, reportId, report) } catch (e: Exception) { }
+        try {
+            hid.sendReport(device, reportId, report)
+        } catch (e: Exception) {
+            val n = sendFailCount.incrementAndGet()
+            // 只在首次和每隔一段时间记录一次，既不吞掉失败，也不刷屏/频繁重组
+            val now = System.currentTimeMillis()
+            if (n == 1 || now - lastSendErrorAtMs >= sendFailReportIntervalMs) {
+                lastSendErrorAtMs = now
+                val detail = "${e.javaClass.simpleName}: ${e.message ?: "无消息"}"
+                android.util.Log.w("HidRemote", "sendReport 失败（累计 $n 次，reportId=$reportId）: $detail")
+                _lastMessage.value = "报告发送失败（累计 $n 次）：$detail"
+            }
+        }
+    }
+
+    /**
+     * 发送鼠标位移：超过单字节范围（±127）的位移拆成多条报告按序发出，
+     * 避免高速移动 / 飞鼠大幅转动时被 [HidReportBuilder.mouseReport] 截断丢位移。
+     * 无位移时发一条仅含按键状态的报告，保证点击按下/松开不丢。
+     */
+    private fun sendMouseDelta(buttons: Int, dx: Int, dy: Int, wheel: Int = 0, pan: Int = 0) {
+        val reports = HidReportBuilder.mouseMoveReports(buttons, dx, dy, wheel, pan)
+        if (reports.isEmpty()) {
+            rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(buttons, 0, 0, 0, 0))
+            return
+        }
+        for (r in reports) rawSend(HidConstants.REPORT_ID_MOUSE, r)
     }
 
     private fun wakeIfIdle() {
@@ -555,7 +586,7 @@ object HidRemoteManager {
             val my = accumDy.getAndSet(0)
             if (mx != 0 || my != 0) {
                 wakeIfIdle()
-                rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons, mx, my, 0))
+                sendMouseDelta(currentButtons, mx, my)
             }
         }, mouseIntervalMs)
     }
@@ -563,7 +594,7 @@ object HidRemoteManager {
     fun sendScroll(amount: Int) {
         sendHandler.post {
             wakeIfIdle()
-            rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons, 0, 0, amount))
+            sendMouseDelta(currentButtons, 0, 0, amount)
         }
     }
 
@@ -572,7 +603,7 @@ object HidRemoteManager {
         if (v == 0 && h == 0) return
         sendHandler.post {
             wakeIfIdle()
-            rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons, 0, 0, v, h))
+            sendMouseDelta(currentButtons, 0, 0, v, h)
         }
     }
 
@@ -615,7 +646,7 @@ object HidRemoteManager {
             wakeIfIdle()
             val dx = accumDx.getAndSet(0)
             val dy = accumDy.getAndSet(0)
-            rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons, dx, dy, 0))
+            sendMouseDelta(currentButtons, dx, dy)
         }
     }
 

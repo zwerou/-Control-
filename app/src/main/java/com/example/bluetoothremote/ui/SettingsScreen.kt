@@ -114,10 +114,27 @@ fun SettingsScreen(settings: SettingsStore) {
         AlertDialog(
             onDismissRequest = { showReset = false },
             title = { Text("恢复默认设置？", color = TextPrimary) },
-            text = { Text("所有速度和开关将回到初始状态。", color = TextSecondary, fontSize = 14.sp) },
+            text = {
+                Column {
+                    Text(
+                        "此操作会清除所有自定义页面与布局，不可撤销：",
+                        color = DangerRed, fontSize = 14.sp, fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "• 自建页面全部删除，内置页面还原为初始模板\n" +
+                        "• 每个按键与组件的位置、大小恢复到默认布局\n" +
+                        "• 横屏三栏的顺序与宽度恢复默认\n" +
+                        "• 所有速度、灵敏度与开关回到初始状态",
+                        color = TextSecondary, fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("已配对设备不会删除。", color = TextTertiary, fontSize = 12.sp)
+                }
+            },
             confirmButton = {
                 TextButton(onClick = { settings.resetAll(); showReset = false }) {
-                    Text("恢复", color = DangerRed)
+                    Text("清除并恢复", color = DangerRed)
                 }
             },
             dismissButton = {

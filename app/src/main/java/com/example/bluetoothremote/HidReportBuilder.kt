@@ -71,13 +71,61 @@ object HidReportBuilder {
 
     fun keyboardRelease(): ByteArray = ByteArray(8)
 
+    /** 单条 HID 报告每个 8 位轴的有效上限（有符号字节）。 */
+    const val MOUSE_AXIS_MAX = 127
+    /** 单次位移最多拆成多少条报告：防异常大值灌爆发送线程，正常位移远达不到。 */
+    private const val MAX_MOUSE_REPORTS = 32
+
     fun mouseReport(buttons: Int, dx: Int, dy: Int, wheel: Int, pan: Int = 0): ByteArray = byteArrayOf(
         (buttons and 0x07).toByte(),
-        dx.coerceIn(-127, 127).toByte(),
-        dy.coerceIn(-127, 127).toByte(),
-        wheel.coerceIn(-127, 127).toByte(),
-        pan.coerceIn(-127, 127).toByte()
+        dx.coerceIn(-MOUSE_AXIS_MAX, MOUSE_AXIS_MAX).toByte(),
+        dy.coerceIn(-MOUSE_AXIS_MAX, MOUSE_AXIS_MAX).toByte(),
+        wheel.coerceIn(-MOUSE_AXIS_MAX, MOUSE_AXIS_MAX).toByte(),
+        pan.coerceIn(-MOUSE_AXIS_MAX, MOUSE_AXIS_MAX).toByte()
     )
+
+    /**
+     * 把一次累计位移拆成多条 8 位鼠标报告，每条各轴都在 -127..127 内。
+     *
+     * HID 相对位移是单字节，旧实现只发一条并 [coerceIn] 截断，超过 127 的部分被直接丢弃，
+     * 快速滑动 / 飞鼠大幅转动时表现为「指针少走一截、高速不跟手」。这里把超界部分拆成
+     * 连续多条报告按序发出，位移总量守恒；各轴独立拆分、对齐到相同条数，短轴补 0。
+     *
+     * 返回空列表表示没有位移（按键状态报告由调用方按需单独发）。
+     */
+    fun mouseMoveReports(
+        buttons: Int,
+        dx: Int,
+        dy: Int,
+        wheel: Int,
+        pan: Int = 0
+    ): List<ByteArray> {
+        fun split(v: Int, out: MutableList<Int>) {
+            var left = v
+            while (left != 0 && out.size < MAX_MOUSE_REPORTS) {
+                val step = left.coerceIn(-MOUSE_AXIS_MAX, MOUSE_AXIS_MAX)
+                out.add(step)
+                left -= step
+            }
+        }
+        val xs = ArrayList<Int>(); val ys = ArrayList<Int>()
+        val ws = ArrayList<Int>(); val ps = ArrayList<Int>()
+        split(dx, xs); split(dy, ys); split(wheel, ws); split(pan, ps)
+        val n = maxOf(xs.size, ys.size, ws.size, ps.size)
+        if (n == 0) return emptyList()
+        val b = buttons and 0x07
+        val reports = ArrayList<ByteArray>(n)
+        for (i in 0 until n) {
+            reports += byteArrayOf(
+                b.toByte(),
+                xs.getOrElse(i) { 0 }.toByte(),
+                ys.getOrElse(i) { 0 }.toByte(),
+                ws.getOrElse(i) { 0 }.toByte(),
+                ps.getOrElse(i) { 0 }.toByte()
+            )
+        }
+        return reports
+    }
 
     fun consumerReport(usage: Int): ByteArray = byteArrayOf(
         (usage and 0xFF).toByte(),

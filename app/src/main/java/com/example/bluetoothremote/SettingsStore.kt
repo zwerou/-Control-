@@ -662,6 +662,9 @@ class SettingsStore(context: Context) {
             putString("volumeUpAction", "vol_up"); putString("volumeDownAction", "vol_down")
             putBoolean("allowRotation", true); putBoolean("startFullscreen", true)
             putBoolean("reconnectOnStart", true)
+            // 横屏三栏顺序 / 宽度一并恢复默认（提示中已明确会清除布局）
+            putString("landscapeOrder", LandscapeZone.DEFAULT_ORDER.joinToString(","))
+            putString("landscapeWeights", "1.0,1.0,1.5")
             remove(PAGES_KEY)
             remove(ACTIVE_PAGE_KEY)
         }
@@ -675,6 +678,8 @@ class SettingsStore(context: Context) {
         _volumeUpAction.value = "vol_up"; _volumeDownAction.value = "vol_down"
         _allowRotation.value = true; _startFullscreen.value = true
         _reconnectOnStart.value = true
+        _landscapeOrder.value = LandscapeZone.DEFAULT_ORDER
+        _landscapeWeights.value = listOf(1f, 1f, 1.5f)
         _pages.value = ControlPage.BUILT_IN
         _activePageId.value = ControlPage.PC.id
         _activePage.value = ControlPage.PC
