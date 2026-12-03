@@ -2,6 +2,7 @@ package com.justl.bluetoothremote
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -179,8 +180,9 @@ class SettingsStore(context: Context) {
                     ControlPage.fromSerialized(arr.optString(i))
                 }
                 if (list.isNotEmpty()) return withMissingPresets(list)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 // 坏数据直接回退内置模板
+                Log.w("Settings", "页面数据解析失败，回退内置模板", e)
             }
         }
         // 首次升级：尝试把旧版的单页布局迁移成新页面，尽量保留用户排布
@@ -192,7 +194,8 @@ class SettingsStore(context: Context) {
                     ControlPage.fromSerialized(arr.optString(i))
                 }
                 if (migrated.isNotEmpty()) return withMissingPresets(migrated)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w("Settings", "旧版页面迁移失败", e)
             }
         }
         return ControlPage.BUILT_IN

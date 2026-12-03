@@ -899,7 +899,8 @@ data class ControlPage(
                 val items = (0 until itemsArr.length()).mapNotNull { i ->
                     (itemsArr.opt(i) as? JSONObject)?.let { PageItem.fromJson(it) }
                 }
-                if (items.isEmpty()) return null
+                // 空 items 数组是合法的空白自定义页；只有“有元素但全部解析失败”才视为损坏
+                if (itemsArr.length() > 0 && items.isEmpty()) return null
                 ControlPage(
                     id = id,
                     name = o.optString("name", "自定义"),

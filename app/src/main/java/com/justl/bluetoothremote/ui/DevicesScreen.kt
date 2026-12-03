@@ -38,11 +38,15 @@ fun DevicesScreen(
         onDispose { lifecycle.lifecycle.removeObserver(observer) }
     }
 
-    val devices = remember(refreshTick) {
+    // 副作用移出组合：进入页面 / 回到前台时才读取设备列表
+    var devices by remember { mutableStateOf<List<BluetoothDevice>>(emptyList()) }
+    LaunchedEffect(refreshTick) {
         // 固定按名称排序，避免每次进页顺序乱跳
-        HidRemoteManager.pairedDevices.sortedBy { it.safeName().lowercase() }
+        devices = HidRemoteManager.pairedDevices.sortedBy { it.safeName().lowercase() }
     }
-    val connectedAddr = HidRemoteManager.connectedAddress
+    // 连接状态可观察：状态变化时重新读取地址，避免标记停留在旧值
+    val hidState by HidRemoteManager.state.collectAsState()
+    val connectedAddr = remember(hidState) { HidRemoteManager.connectedAddress }
     val message by HidRemoteManager.lastMessage.collectAsState()
 
     var pendingRemove by remember { mutableStateOf<BluetoothDevice?>(null) }
