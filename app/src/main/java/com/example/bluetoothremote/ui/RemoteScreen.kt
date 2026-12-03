@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -63,10 +64,14 @@ import com.example.bluetoothremote.PageLayout
 import com.example.bluetoothremote.PressMode
 import com.example.bluetoothremote.SettingsStore
 import com.example.bluetoothremote.ui.theme.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
@@ -75,6 +80,9 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+
+/** 编辑态长按拿起阈值：与竖屏保持一致。 */
+private const val LONG_PRESS_MS = 320L
 
 /**
  * 遥控器主页。
@@ -272,10 +280,34 @@ private fun DropHint(
 // ==================== 横屏紧凑布局 ====================
 
 /**
+ * 横屏拖动状态。三大组件与竖屏元素用同一套「长按拿起 → 跟手 → 落位」体验：
+ * 拿起的组件用 graphicsLayer 平移跟手，落点组件亮绿边、无效落点亮红边，
+ * 松手后两个组件以弹簧动画滑到对方槽位，再交换顺序写回数据。
+ */
+@Stable
+private class LandscapeDrag {
+    /** 每个槽位的水平视觉偏移（px），拖动/交换动画时逐帧更新。 */
+    val offsets = mutableStateListOf(0f, 0f, 0f)
+    /** 正在拖动的源槽位序号，-1 表示未在拖。 */
+    var activeIndex by mutableIntStateOf(-1)
+    /** 落点槽位序号，-1=悬空(无效)、-2=拖到自己。 */
+    var targetIndex by mutableIntStateOf(-1)
+    var dy by mutableFloatStateOf(0f)
+
+    /** 按键拖动：正在拖的按键 id 与位移。 */
+    var keyId by mutableStateOf<String?>(null)
+    var keyDx by mutableFloatStateOf(0f)
+    var keyDy by mutableFloatStateOf(0f)
+    var keyTargetId by mutableStateOf<String?>(null)
+
+    val active: Boolean get() = activeIndex >= 0 || keyId != null
+}
+
+/**
  * 横屏三栏：左栏音量 + 方向盘，中栏按键网格，右栏触控板。
  *
  * 横屏的自由坐标会被压扁导致按钮互相压叠，所以这里只读取页面"有哪些组件、哪些按键"，
- * 位置由横屏自己重排。竖屏才是自由拖动的主场。
+ * 位置由横屏自己重排，编辑态下可长按拖动三大组件互换（同竖屏体验）。
  */
 @Composable
 private fun LandscapeRemote(
@@ -288,8 +320,10 @@ private fun LandscapeRemote(
     edit: EditSession?
 ) {
     val editing = edit != null
-    val interactive = !editing
-    val keys = page.items.filter { it.kind == ItemKind.KEY }.mapNotNull { it.action }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val keyItems = page.items.filter { it.kind == ItemKind.KEY }
+    val keys = keyItems.mapNotNull { it.action }
     val hasDpad = page.items.any { it.kind == ItemKind.DPAD }
     val hasTouchpad = page.items.any { it.kind == ItemKind.TOUCHPAD }
     val hasVolume = page.items.any { it.kind == ItemKind.VOLUME }
@@ -308,6 +342,16 @@ private fun LandscapeRemote(
         weights.getOrNull(order.indexOf(z)) ?: 1f
     }
 
+    val drag = remember { LandscapeDrag() }
+    val zoneLabels = mapOf(
+        SettingsStore.LandscapeZone.CTRL to "控制区",
+        SettingsStore.LandscapeZone.KEYS to "按键区",
+        SettingsStore.LandscapeZone.PAD to "触控区"
+    )
+    // 槽位布局（px，相对 Row），onGloballyPositioned 更新、手势里读取，不参与重组
+    val slotLeft = remember { FloatArray(3) }
+    val slotWidth = remember { FloatArray(3) }
+
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -318,6 +362,102 @@ private fun LandscapeRemote(
             (maxWidth * 0.24f).coerceIn(96.dp, 240.dp)
         )
         val totalWidthPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+
+        /** 手指在 Row 坐标系的 x 落在哪个槽位；槽位外返回 -1。 */
+        fun slotAt(rowX: Float): Int {
+            for (i in 0 until visibleZones.size) {
+                if (rowX >= slotLeft[i] && rowX <= slotLeft[i] + slotWidth[i]) return i
+            }
+            return -1
+        }
+
+        /**
+         * 三大组件共用的拖动 Modifier：长按/快速移动拿起，跟手，松手带动画互换。
+         * pointer 坐标相对该 zone 自身，graphicsLayer 平移不改变它；落点 = 槽位原点 + 局部 x。
+         */
+        fun zoneDragModifier(vi: Int): Modifier {
+            if (!editing) return Modifier
+            return Modifier.pointerInput(vi) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val downX = down.position.x
+                    val downY = down.position.y
+                    var movedX = 0f
+                    var movedY = 0f
+                    // 长按 320ms 或移动超过 18dp 任一成立即拿起
+                    val lifted = withTimeoutOrNull(LONG_PRESS_MS) {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
+                            if (!ch.pressed) return@withTimeoutOrNull false
+                            movedX = ch.position.x - downX
+                            movedY = ch.position.y - downY
+                            if (kotlin.math.hypot(movedX, movedY) > 18.dp.toPx()) {
+                                ch.consume()
+                                return@withTimeoutOrNull true
+                            }
+                            ch.consume()
+                        }
+                        false
+                    }
+                    if (lifted == false) return@awaitEachGesture
+
+                    editLiftHaptic(context)
+                    drag.activeIndex = vi
+                    drag.targetIndex = vi
+                    drag.offsets[vi] = 0f
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) break
+                            movedX = ch.position.x - downX
+                            movedY = ch.position.y - downY
+                            drag.dy = movedY * 0.12f
+                            drag.offsets[vi] = movedX
+                            val hit = slotAt(slotLeft[vi] + ch.position.x)
+                            drag.targetIndex = if (hit < 0) -1 else hit
+                            ch.consume()
+                        }
+                    } finally {
+                        val src = vi
+                        val tgt = drag.targetIndex
+                        val startX = drag.offsets[src]
+                        scope.launch {
+                            if (tgt in visibleZones.indices && tgt != src) {
+                                // 两个槽位对向滑行：源滑到目标、目标滑到源
+                                val delta = slotLeft[tgt] - slotLeft[src]
+                                val spec = spring<Float>(stiffness = 420f, dampingRatio = 0.82f, visibilityThreshold = 0.5f)
+                                val a1 = Animatable(startX)
+                                val a2 = Animatable(0f)
+                                a1.animateTo(delta, spec) { drag.offsets[src] = value }
+                                a2.animateTo(-delta, spec) { drag.offsets[tgt] = value }
+                                val swapped = order.toMutableList().apply {
+                                    val a = this[src]
+                                    this[src] = this[tgt]
+                                    this[tgt] = a
+                                }
+                                settings.setLandscapeOrder(swapped)
+                                editSwapHaptic(context)
+                            } else {
+                                Animatable(startX).animateTo(
+                                    0f,
+                                    spring(stiffness = 460f, dampingRatio = 0.86f, visibilityThreshold = 0.5f)
+                                ) { drag.offsets[src] = value }
+                                if (tgt == -1) editBlockedHaptic(context) else editDropHaptic(context)
+                            }
+                            drag.offsets[src] = 0f
+                            if (tgt in visibleZones.indices && tgt != src) drag.offsets[tgt] = 0f
+                            drag.dy = 0f
+                            drag.activeIndex = -1
+                            drag.targetIndex = -1
+                        }
+                    }
+                }
+            }
+        }
+
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(if (editing) 10.dp else 8.dp)) {
             visibleZones.forEachIndexed { vi, zone ->
                 if (vi > 0 && editing) {
@@ -336,7 +476,26 @@ private fun LandscapeRemote(
                     )
                 }
                 val zoneWeight = visibleWeights.getOrNull(vi) ?: 1f
-                Box(Modifier.weight(zoneWeight).fillMaxHeight()) {
+                val isDragging = drag.activeIndex == vi
+                val isTarget = editing && drag.activeIndex >= 0 && drag.activeIndex != vi && drag.targetIndex == vi
+                Box(
+                    Modifier
+                        .weight(zoneWeight)
+                        .fillMaxHeight()
+                        .onGloballyPositioned { c ->
+                            slotLeft[vi] = c.positionInParent().x
+                            slotWidth[vi] = c.size.width.toFloat()
+                        }
+                        .zIndex(if (isDragging) 20f else 0f)
+                        .graphicsLayer {
+                            translationX = drag.offsets.getOrNull(vi) ?: 0f
+                            translationY = if (isDragging) drag.dy else 0f
+                            val s = if (isDragging) 1.03f else 1f
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .then(zoneDragModifier(vi))
+                ) {
                     LandscapeZoneBox(
                         zone = zone,
                         zoneIndex = order.indexOf(zone),
@@ -350,56 +509,99 @@ private fun LandscapeRemote(
                         edit = edit,
                         dpadSize = dpadSize,
                         keys = keys,
+                        keyItems = keyItems,
                         hasDpad = hasDpad,
                         hasVolume = hasVolume,
                         hasTouchpad = hasTouchpad,
-                        hasScroll = hasScroll
+                        hasScroll = hasScroll,
+                        drag = drag
                     )
+                    // 红绿落点提示：目标绿、拖起后悬空红
+                    if (editing && isDragging) {
+                        val ok = drag.targetIndex in visibleZones.indices && drag.targetIndex != vi
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .border(2.dp, if (ok) OnlineGreen else DangerRed, RoundedCornerShape(14.dp))
+                        )
+                    }
+                    if (isTarget) {
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .border(2.dp, OnlineGreen, RoundedCornerShape(14.dp))
+                        )
+                    }
                 }
             }
         }
+
         if (editing) {
-            Text(
-                "拖区域标题互换位置 · 拖灰色分隔条调宽度",
-                color = Accent, fontSize = 10.sp,
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+            val src = drag.activeIndex
+            val tgt = drag.targetIndex
+            if (src in visibleZones.indices) {
+                val ok = tgt in visibleZones.indices && tgt != src
+                val text = if (ok) {
+                    "松手与「${zoneLabels[visibleZones[tgt]]}」互换位置"
+                } else "该位置放不下 · 松手回到原位"
+                DragHintBubble(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 26.dp).zIndex(230f),
+                    text,
+                    if (ok) OnlineGreen else DangerRed
+                )
+            } else {
+                Text(
+                    "长按组件拖动换位 · 拖灰色分隔条调宽度",
+                    color = Accent, fontSize = 10.sp,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
         }
     }
 }
 
-/** 横屏栏间分隔条：编辑态拖动调整相邻两栏宽度。 */
+/** 横屏栏间分隔条：编辑态拖动调整相邻两栏宽度；样式与触控板调节条一致（竖线 + 握把）。 */
 @Composable
 private fun LandscapeDivider(onDrag: (Float) -> Unit) {
     Box(
         Modifier
-            .width(8.dp)
+            .width(22.dp)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(4.dp))
-            .background(Accent.copy(alpha = 0.35f))
+            .clip(RoundedCornerShape(7.dp))
+            .background(Accent.copy(alpha = 0.26f))
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
-                    var totalDx = 0f
                     while (true) {
                         val ev = awaitPointerEvent()
                         if (ev.changes.all { !it.pressed }) break
                         val c = ev.changes.firstOrNull { it.pressed } ?: break
                         val dx = c.position.x - c.previousPosition.x
                         c.consume()
-                        totalDx += dx
                         onDrag(dx)
                     }
                 }
             },
         contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.width(2.dp).height(48.dp).clip(RoundedCornerShape(1.dp)).background(Accent))
+        Box(
+            Modifier
+                .width(2.dp)
+                .fillMaxHeight(0.88f)
+                .clip(RoundedCornerShape(1.dp))
+                .background(Accent.copy(alpha = 0.85f))
+        )
+        Box(
+            Modifier
+                .size(width = 7.dp, height = 34.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Accent)
+        )
     }
 }
 
-/** 单个横屏区域：编辑态带可拖动标题栏（拖到别的区域即互换顺序）。 */
+/** 单个横屏区域：编辑态整个组件可长按拖动（拖动在外层 Box 上处理）。 */
 @Composable
 private fun LandscapeZoneBox(
     zone: String,
@@ -414,10 +616,12 @@ private fun LandscapeZoneBox(
     edit: EditSession?,
     dpadSize: Dp,
     keys: List<ButtonAction>,
+    keyItems: List<PageItem>,
     hasDpad: Boolean,
     hasVolume: Boolean,
     hasTouchpad: Boolean,
-    hasScroll: Boolean
+    hasScroll: Boolean,
+    drag: LandscapeDrag
 ) {
     val editing = edit != null
     val zoneLabel = when (zone) {
@@ -427,20 +631,7 @@ private fun LandscapeZoneBox(
     }
     Column(Modifier.fillMaxSize()) {
         if (editing) {
-            LandscapeZoneHeader(
-                label = zoneLabel,
-                onSwapDir = { dir ->
-                    val target = zoneIndex + dir
-                    if (target in order.indices) {
-                        val swapped = order.toMutableList().apply {
-                            val tmp = this[zoneIndex]
-                            this[zoneIndex] = this[target]
-                            this[target] = tmp
-                        }
-                        settings.setLandscapeOrder(swapped)
-                    }
-                }
-            )
+            LandscapeZoneHeader(label = zoneLabel)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (zone) {
@@ -452,8 +643,9 @@ private fun LandscapeZoneBox(
                     interactive = !editing,
                     nav = nav,
                     onTap = onTap,
-                    keyItems = page.items.filter { it.kind == ItemKind.KEY },
+                    keyItems = keyItems,
                     edit = edit,
+                    drag = drag,
                     modifier = Modifier.fillMaxSize()
                 )
                 else -> LandscapePadZone(
@@ -465,44 +657,21 @@ private fun LandscapeZoneBox(
     }
 }
 
-/** 区域标题栏：向左/右拖动超过半个栏宽，就与相邻区域互换位置。 */
+/** 区域标题栏：仅作可拖动标识（真正的拖动手势在外层整块组件上）。 */
 @Composable
-private fun LandscapeZoneHeader(label: String, onSwapDir: (Int) -> Unit) {
-    val context = LocalContext.current
-    var zoneWidthPx = 0f
+private fun LandscapeZoneHeader(label: String) {
     Box(
         Modifier
             .fillMaxWidth()
             .height(26.dp)
-            .onGloballyPositioned { zoneWidthPx = it.size.width.toFloat() }
             .clip(RoundedCornerShape(6.dp))
-            .background(Accent.copy(alpha = 0.16f))
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    editLiftHaptic(context)
-                    var dx = 0f
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        if (ev.changes.all { !it.pressed }) break
-                        val c = ev.changes.firstOrNull { it.pressed } ?: break
-                        dx = c.position.x - down.position.x
-                        c.consume()
-                    }
-                    // 拖动超过半个栏宽才触发换位，避免误触
-                    val threshold = zoneWidthPx * 0.5f
-                    if (zoneWidthPx > 0f && kotlin.math.abs(dx) > threshold) {
-                        onSwapDir(if (dx < 0) -1 else 1)
-                    }
-                }
-            },
+            .background(Accent.copy(alpha = 0.16f)),
         contentAlignment = Alignment.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("⋮⋮ $label", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.width(6.dp))
-            Text("⇄左右拖动换位", color = TextTertiary, fontSize = 9.sp)
+            Text("长按拖动换位", color = TextTertiary, fontSize = 9.sp)
         }
     }
 }
@@ -519,16 +688,91 @@ private fun LandscapeCtrlZone(
         verticalArrangement = Arrangement.Center
     ) {
         if (hasVolume) {
-            // 按可用宽度自动切换：够宽(>170dp)横排 3×1，否则竖排 1×3，与竖屏规则一致
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                VolumeBar(
-                    Modifier.fillMaxWidth(), onTap, !editing,
-                    vertical = maxWidth < 170.dp
-                )
-            }
+            // 横屏控制区：三个音量按钮横向紧凑排列（− 静音 +）
+            VolumeBar(Modifier.fillMaxWidth(), onTap, !editing, vertical = false)
         }
         if (hasVolume && hasDpad) Spacer(Modifier.height(8.dp))
         if (hasDpad) DpadSection(size = dpadSize, interactive = !editing, onTap = onTap)
+    }
+}
+
+/**
+ * 触控板 / 滚动条之间的调节手柄：横竖屏共用同一套样式与手势逻辑。
+ * 按下记录起始比例，用根坐标累计位移换算比例，松手提交——和竖屏原实现一致，
+ * 不再出现横屏一条细线、竖屏带握把两种样式。
+ */
+@Composable
+private fun PadSplitHandle(
+    modifier: Modifier = Modifier,
+    startRatio: () -> Float,
+    widthPx: Float,
+    minRatio: Float,
+    maxRatio: Float,
+    onStart: () -> Unit = {},
+    onPreview: (Float) -> Unit,
+    onCommit: (Float) -> Unit,
+    onFinish: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val coords = remember { CoordRef() }
+    val latestStart by rememberUpdatedState(startRatio)
+    val latestPreview by rememberUpdatedState(onPreview)
+    val latestCommit by rememberUpdatedState(onCommit)
+    val latestFinish by rememberUpdatedState(onFinish)
+    Box(
+        modifier
+            .width(22.dp)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(7.dp))
+            .background(Accent.copy(alpha = 0.26f))
+            .onGloballyPositioned { coords.value = it }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    if (widthPx <= 0f) return@awaitEachGesture
+                    val lo = minRatio.coerceIn(0.05f, 0.92f)
+                    val hi = maxRatio.coerceIn(lo, 0.95f)
+                    val base = latestStart().coerceIn(lo, hi)
+                    val startX = coords.toRoot(down.position).x
+                    var ratio = base
+                    var moved = 0f
+                    onStart()
+                    editLiftHaptic(context)
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) break
+                            moved = coords.toRoot(ch.position).x - startX
+                            ratio = (base + moved / widthPx).coerceIn(lo, hi)
+                            latestPreview(ratio)
+                            ch.consume()
+                        }
+                    } finally {
+                        if (abs(moved) > 2f) {
+                            latestCommit(ratio)
+                            editDropHaptic(context)
+                        }
+                        latestFinish()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier
+                .width(2.dp)
+                .fillMaxHeight(0.88f)
+                .clip(RoundedCornerShape(1.dp))
+                .background(Accent.copy(alpha = 0.85f))
+        )
+        Box(
+            Modifier
+                .size(width = 7.dp, height = 34.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Accent)
+        )
     }
 }
 
@@ -559,34 +803,13 @@ private fun LandscapePadZone(
                     onAirActiveChange = onAirActiveChange, interactive = !editing
                 )
                 if (editing) {
-                    // 编辑态：可拖动的分隔手柄，实时写回触控板占比
-                    Box(
-                        Modifier
-                            .width(10.dp)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Accent.copy(alpha = 0.4f))
-                            .pointerInput(pad.id) {
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                    down.consume()
-                                    var totalDx = 0f
-                                    while (true) {
-                                        val ev = awaitPointerEvent()
-                                        if (ev.changes.all { !it.pressed }) break
-                                        val c = ev.changes.firstOrNull { it.pressed } ?: break
-                                        totalDx += c.position.x - c.previousPosition.x
-                                        c.consume()
-                                        val newShare = (padShare + totalDx / zoneWidthPx)
-                                            .toFloat().coerceIn(0.5f, 0.92f)
-                                        settings.setItemSplit(pad.id, newShare)
-                                    }
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(Modifier.width(2.dp).height(40.dp).background(Accent))
-                    }
+                    PadSplitHandle(
+                        startRatio = { pad.split },
+                        widthPx = zoneWidthPx,
+                        minRatio = 0.5f, maxRatio = 0.92f,
+                        onPreview = { settings.setItemSplit(pad.id, it) },
+                        onCommit = { settings.setItemSplit(pad.id, it) }
+                    )
                 } else {
                     Spacer(Modifier.width(6.dp))
                 }
@@ -606,7 +829,10 @@ private fun LandscapePadZone(
     }
 }
 
-/** 横屏按键网格：4 列，行高均分，放得下就放大、放不下就自动换行。 */
+/**
+ * 横屏按键网格：4 列，行高均分。编辑态下按键可长按拖动换位并自动重排；
+ * 「＋」作为一枚普通按键显示在列表末尾，点它进入添加。
+ */
 @Composable
 private fun LandscapeKeyGrid(
     keys: List<ButtonAction>,
@@ -615,54 +841,192 @@ private fun LandscapeKeyGrid(
     onTap: () -> Unit,
     keyItems: List<PageItem> = emptyList(),
     edit: EditSession? = null,
+    drag: LandscapeDrag,
     modifier: Modifier = Modifier
 ) {
     val cols = 4
     val editing = edit != null
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // 每个按键 tile 的根坐标范围与原点，拖动时用来换算手指根坐标、判定落点
+    val tileBounds = remember { mutableStateMapOf<String, Rect>() }
+    val tileOrigin = remember { mutableStateMapOf<String, Offset>() }
+    // 拖动中的按键 id 与它当前在哪一格（松手时按此顺序写回）
+    val orderState = remember(keyItems) { keyItems.map { it.id }.toMutableList() }
+
+    /** 手指根坐标落在哪枚按键上（排除自己）。 */
+    fun keyAt(rootX: Float, rootY: Float, selfId: String): String? =
+        tileBounds.entries.firstOrNull { (id, r) ->
+            id != selfId && rootX >= r.left && rootX <= r.right && rootY >= r.top && rootY <= r.bottom
+        }?.key
+
+    // 显示序列：按键 + 末尾一枚「＋」；用 nullable 表示添加位，统一参与自动排列
+    val tiles: List<PageItem?> = if (editing) keyItems + null else keyItems
     Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        keys.chunked(cols).forEach { row ->
+        tiles.chunked(cols).forEach { row ->
             Row(
                 Modifier.fillMaxWidth().weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                row.forEach { action ->
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        KeyTile(
-                            action = action,
-                            width = 44.dp,
-                            interactive = interactive && !editing,
-                            nav = nav,
-                            onTap = onTap
-                        )
-                        // 编辑态：整块覆盖点击 → 打开该按键详情（可替换/删除）
+                row.forEach { item ->
+                    if (item == null) {
+                        // 「＋」作为列表中一枚普通按钮
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Accent.copy(alpha = 0.14f))
+                                .border(1.dp, Accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                .clickable { edit?.onAdd() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Add, "添加按键", tint = Accent, modifier = Modifier.size(22.dp))
+                        }
+                        return@forEach
+                    }
+                    val action = item.action
+                    val itemId = item.id
+                    val dragging = editing && drag.keyId == itemId
+                    val targeted = editing && drag.keyId != null &&
+                        drag.keyId != itemId && drag.keyTargetId == itemId
+
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .onGloballyPositioned { c ->
+                                val p = c.localToRoot(Offset.Zero)
+                                tileOrigin[itemId] = p
+                                tileBounds[itemId] = Rect(
+                                    p.x, p.y,
+                                    p.x + c.size.width.toFloat(), p.y + c.size.height.toFloat()
+                                )
+                            }
+                            .zIndex(if (dragging) 30f else 0f)
+                            .graphicsLayer {
+                                translationX = if (dragging) drag.keyDx else 0f
+                                translationY = if (dragging) drag.keyDy else 0f
+                                val s = if (dragging) 1.09f else 1f
+                                scaleX = s
+                                scaleY = s
+                            }
+                            .then(
+                                if (editing) {
+                                    Modifier.pointerInput(itemId) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            down.consume()
+                                            val origin = tileOrigin[itemId] ?: Offset.Zero
+                                            val downRoot = origin + down.position
+                                            var moved = false
+                                            val lifted = withTimeoutOrNull(LONG_PRESS_MS) {
+                                                while (true) {
+                                                    val ev = awaitPointerEvent()
+                                                    val ch = ev.changes.firstOrNull { it.id == down.id }
+                                                        ?: return@withTimeoutOrNull false
+                                                    if (!ch.pressed) return@withTimeoutOrNull false
+                                                    val root = origin + ch.position
+                                                    if (kotlin.math.hypot(root.x - downRoot.x, root.y - downRoot.y) > 16.dp.toPx()) {
+                                                        moved = true
+                                                        return@withTimeoutOrNull true
+                                                    }
+                                                    ch.consume()
+                                                }
+                                                false
+                                            }
+                                            if (lifted == false && !moved) {
+                                                // 轻点按键 → 详情
+                                                edit?.onDetail(item)
+                                                return@awaitEachGesture
+                                            }
+                                            editLiftHaptic(context)
+                                            drag.keyId = itemId
+                                            drag.keyTargetId = null
+                                            var dx = 0f
+                                            var dy = 0f
+                                            try {
+                                                while (true) {
+                                                    val ev = awaitPointerEvent()
+                                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                                    if (!ch.pressed) break
+                                                    val root = origin + ch.position
+                                                    dx = root.x - downRoot.x
+                                                    dy = root.y - downRoot.y
+                                                    drag.keyDx = dx
+                                                    drag.keyDy = dy
+                                                    drag.keyTargetId = keyAt(root.x, root.y, itemId)
+                                                    ch.consume()
+                                                }
+                                            } finally {
+                                                val target = drag.keyTargetId
+                                                scope.launch {
+                                                    if (target != null) {
+                                                        // 交换顺序 → 网格自动重排；先动画滑回，再写回数据
+                                                        Animatable(0f).animateTo(
+                                                            1f,
+                                                            spring(stiffness = 520f, dampingRatio = 0.86f)
+                                                        ) { }
+                                                        val from = orderState.indexOf(itemId)
+                                                        val to = orderState.indexOf(target)
+                                                        if (from in orderState.indices && to in orderState.indices) {
+                                                            orderState[from] = target
+                                                            orderState[to] = itemId
+                                                            edit?.onReorderKeys(orderState.toList())
+                                                            editSwapHaptic(context)
+                                                        }
+                                                    } else {
+                                                        editDropHaptic(context)
+                                                    }
+                                                    drag.keyDx = 0f
+                                                    drag.keyDy = 0f
+                                                    drag.keyId = null
+                                                    drag.keyTargetId = null
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else Modifier
+                            )
+                    ) {
+                        if (action != null) {
+                            KeyTile(
+                                action = action,
+                                width = 44.dp,
+                                interactive = interactive && !editing,
+                                nav = nav,
+                                onTap = onTap
+                            )
+                        }
                         if (editing) {
-                            val item = keyItems.firstOrNull { it.action == action }
                             Box(
                                 Modifier
                                     .matchParentSize()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .border(1.dp, Accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                                    .clickable { if (item != null) edit.onDetail(item) }
+                                    .border(
+                                        1.dp,
+                                        if (targeted) OnlineGreen else Accent.copy(alpha = 0.5f),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                            )
+                        }
+                        if (dragging) {
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(BgSurface.copy(alpha = 0.55f))
+                                    .border(
+                                        2.dp,
+                                        if (drag.keyTargetId != null) OnlineGreen else DangerRed,
+                                        RoundedCornerShape(10.dp)
+                                    )
                             )
                         }
                     }
                 }
                 val missing = cols - row.size
                 if (missing > 0) Spacer(Modifier.weight(missing.toFloat()))
-            }
-        }
-        // 编辑态：底部「＋」添加按键，与竖屏共用 picker
-        if (editing) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Accent.copy(alpha = 0.16f))
-                    .clickable { edit.onAdd() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("＋ 添加按键", color = Accent, fontSize = 11.sp)
             }
         }
     }
@@ -813,32 +1177,22 @@ private fun ItemHost(
                     }
 
                     if (editing) {
-                        Box(
-                            Modifier
+                        PadSplitHandle(
+                            modifier = Modifier
                                 .align(Alignment.CenterStart)
                                 .offset {
-                                    val half = 10.dp.toPx()
+                                    val half = 11.dp.toPx()
                                     IntOffset((wPx * splitFrac - half).roundToInt(), 0)
-                                }
-                                .width(20.dp)
-                                .fillMaxHeight()
-                                .splitHandle(edit!!, item, wPx, canvasW / PageGrid.COLS),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                Modifier
-                                    .fillMaxHeight()
-                                    .width(2.dp)
-                                    .background(Accent.copy(alpha = 0.8f))
-                            )
-                            // 中间的拖动小握把
-                            Box(
-                                Modifier
-                                    .size(width = 6.dp, height = 34.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(Accent)
-                            )
-                        }
+                                },
+                            startRatio = { if (drag?.splitId == item.id) drag.splitRatio else item.split },
+                            widthPx = wPx,
+                            minRatio = minPad,
+                            maxRatio = maxPad,
+                            onStart = { drag?.beginSplit(item.id, splitFrac) },
+                            onPreview = { drag?.updateSplit(it) },
+                            onCommit = { edit!!.onCommitSplit(item, it) },
+                            onFinish = { drag?.endSplit() }
+                        )
                     }
                 }
             }
@@ -899,22 +1253,14 @@ private fun ItemHost(
 
         // 详情改为轻点组件本体（见 canvasEdit），不再显示左上角 ? 圆按钮。
 
-        // 缩放手柄：只保留右下角一枚箭头，向任意方向拖动都能四向调整大小（同安卓桌面）。
-        // 右下往外拖放大、往里拖缩小；另外三个角不再显示、也不响应拖动。
+        // 缩放手柄：右下角一枚精致把手，向任意方向拖动都能四向调整大小（同安卓桌面）。
         // 触控区完全落在元素内部，避免探到邻居 Box 上被抢走 DOWN 事件。
         if (editing) {
-            // 右下角小圆按钮：/CircleShape 底 + 对角双向箭头，提示可向内/外两个方向缩放
-            Box(
-                Modifier
+            ResizeGrip(
+                modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(Accent.copy(alpha = 0.85f))
-                    .resizeHandle(edit!!, item, siblings, canvasW, canvasH, ResizeCorner.BR),
-                contentAlignment = Alignment.Center
-            ) {
-                ResizeHandleArrow(ResizeCorner.BR, tint = BgBase)
-            }
+                    .resizeHandle(edit!!, item, siblings, canvasW, canvasH, ResizeCorner.BR)
+            )
         }
     }
 }
@@ -1283,16 +1629,39 @@ private class ResizeGesture {
  * 四角缩放箭头：只画一枚朝角外侧的折角箭头，没有圆框，尽量不遮挡内容。
  * 箭头顶点贴在角上，两条短线沿边指向元素外侧，暗示「往这个方向拖」。
  */
+/**
+ * 右下角缩放把手：圆角小方块 + 柔和阴影 + 强调色描边，内嵌双向对角箭头。
+ * 比旧的实心圆更精致，也和编辑态的强调色描边风格统一。
+ */
+@Composable
+private fun ResizeGrip(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .size(28.dp)
+            .graphicsLayer {
+                shadowElevation = 6.dp.toPx()
+                shape = RoundedCornerShape(9.dp)
+                clip = false
+            }
+            .clip(RoundedCornerShape(9.dp))
+            .background(BgSurface2)
+            .border(1.5.dp, Accent.copy(alpha = 0.9f), RoundedCornerShape(9.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        ResizeHandleArrow(ResizeCorner.BR, tint = Accent)
+    }
+}
+
 @Composable
 private fun ResizeHandleArrow(corner: ResizeCorner, tint: Color = Accent) {
     val sx = if (corner == ResizeCorner.TL || corner == ResizeCorner.BL) -1f else 1f
     val sy = if (corner == ResizeCorner.TL || corner == ResizeCorner.TR) -1f else 1f
-    Canvas(Modifier.size(15.dp)) {
-        val stroke = 1.8.dp.toPx()
+    Canvas(Modifier.size(16.dp)) {
+        val stroke = 2.dp.toPx()
         val cx = size.width / 2f
         val cy = size.height / 2f
-        val arm = size.width * 0.32f
-        val wing = arm * 0.5f
+        val arm = size.width * 0.28f
+        val wing = arm * 0.62f
         // 对角主线：从内下角到外上角（以 BR 为例就是 ↗）
         val innerX = cx - sx * arm
         val innerY = cy - sy * arm
@@ -2373,25 +2742,23 @@ private fun VolumeBar(
         return
     }
 
+    // 横向：三个按钮等宽紧凑排列（音量− / 静音 / 音量+），不再夹「音量」文字
     Row(container, verticalAlignment = Alignment.CenterVertically) {
         VolBtn(
-            AppIcons.Remove, "音量−", interactive, repeatable = true,
+            AppIcons.Remove, "音量−", interactive, Modifier.weight(1f).height(40.dp),
+            repeatable = true,
             onRepeat = { HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN) }
         ) {
             onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN)
         }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(AppIcons.VolumeUp, null, tint = Accent, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("音量", color = TextSecondary, fontSize = 12.sp)
-            }
-        }
-        VolBtn(AppIcons.VolumeOff, "静音", interactive) {
+        Spacer(Modifier.width(5.dp))
+        VolBtn(AppIcons.VolumeOff, "静音", interactive, Modifier.weight(1f).height(40.dp)) {
             onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_MUTE)
         }
+        Spacer(Modifier.width(5.dp))
         VolBtn(
-            Icons.Default.Add, "音量+", interactive, repeatable = true,
+            Icons.Default.Add, "音量+", interactive, Modifier.weight(1f).height(40.dp),
+            repeatable = true,
             onRepeat = { HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP) }
         ) {
             onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP)

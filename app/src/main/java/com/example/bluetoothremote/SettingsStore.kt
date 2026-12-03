@@ -517,6 +517,22 @@ class SettingsStore(context: Context) {
         mutateActive { page -> page.withItems(page.items.filterNot { it.id == itemId }) }
     }
 
+    /**
+     * 重排当前页按键的先后顺序（横屏按键网格拖动换位后写回）。
+     * 只重排 KEY 元素在列表里的槽位，其他组件保持原位；没覆盖到的按键维持原顺序。
+     */
+    fun reorderKeys(orderedIds: List<String>) {
+        mutateActive { page ->
+            val byId = page.items.filter { it.kind == ItemKind.KEY }.associateBy { it.id }
+            val ordered = orderedIds.mapNotNull { byId[it] }
+            if (ordered.size != byId.size || ordered.toSet().size != ordered.size) return@mutateActive page
+            var i = 0
+            page.withItems(page.items.map { item ->
+                if (item.kind == ItemKind.KEY) ordered[i++] else item
+            })
+        }
+    }
+
     /** 添加一个功能按键：放进第一个空网格，默认 1×1 格；整页没空位时返回 false。 */
     fun addAction(actionId: String): Boolean {
         val action = ButtonAction.fromId(actionId) ?: return false

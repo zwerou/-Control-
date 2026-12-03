@@ -147,7 +147,8 @@ fun AppRoot(settings: SettingsStore) {
             onCommitSplit = { item, split -> settings.setItemSplit(item.id, split) },
             onAdd = {
                 picker = PickerState.Action(null, null)
-            }
+            },
+            onReorderKeys = { ids -> settings.reorderKeys(ids) }
         )
     } else null
 

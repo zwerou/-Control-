@@ -207,7 +207,9 @@ class EditSession(
     /** 触控板分隔线拖动结束：回调新的触控板宽度占比 */
     val onCommitSplit: (PageItem, Float) -> Unit,
     /** 编辑态下点「＋ 添加」 */
-    val onAdd: () -> Unit
+    val onAdd: () -> Unit,
+    /** 横屏按键区拖动换位后写回按键顺序（参数是按键 id 的新顺序） */
+    val onReorderKeys: (List<String>) -> Unit = {}
 )
 
 // ==================== 触觉反馈 ====================
