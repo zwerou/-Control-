@@ -10,14 +10,12 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.view.MotionEvent
-import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -503,23 +501,9 @@ private fun LandscapeZoneBox(
     drag: LandscapeDrag
 ) {
     val editing = edit != null
-    val context = LocalContext.current
-    Box(
-        Modifier
-            .fillMaxSize()
-            // 横屏三区不支持整块拖动换位：长按控制区/触控区给出明确提示。
-            // 按键区不加这条检测——区内每个小按键要保留自己的长按互换手势，
-            // 父级长按检测会与之抢事件，导致按键长按失效。
-            .then(
-                if (editing && zone != SettingsStore.LandscapeZone.KEYS) {
-                    Modifier.pointerInput(Unit) {
-                        detectTapGestures(onLongPress = {
-                            Toast.makeText(context, "横屏下不支持拖动换位", Toast.LENGTH_SHORT).show()
-                        })
-                    }
-                } else Modifier
-            )
-    ) {
+    // 横屏三区不支持整块拖动换位，也不再挂长按提示——父级长按检测会和
+    // 分隔条拖动、按键长按抢事件，导致拖动分隔条时误弹提示。
+    Box(Modifier.fillMaxSize()) {
         when (zone) {
             SettingsStore.LandscapeZone.CTRL -> LandscapeCtrlZone(
                 hasVolume, hasDpad, dpadSize, editing, onTap, edit
