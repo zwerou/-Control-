@@ -120,7 +120,7 @@ fun RemoteScreen(
                 onTap = ::tap,
                 airActive = airActive,
                 onAirActiveChange = onAirActiveChange,
-                editing = edit != null
+                edit = edit
             )
         } else {
             PortraitCanvas(
@@ -285,14 +285,28 @@ private fun LandscapeRemote(
     onTap: () -> Unit,
     airActive: Boolean,
     onAirActiveChange: (Boolean) -> Unit,
-    editing: Boolean
+    edit: EditSession?
 ) {
+    val editing = edit != null
+    val interactive = !editing
     val keys = page.items.filter { it.kind == ItemKind.KEY }.mapNotNull { it.action }
     val hasDpad = page.items.any { it.kind == ItemKind.DPAD }
     val hasTouchpad = page.items.any { it.kind == ItemKind.TOUCHPAD }
     val hasVolume = page.items.any { it.kind == ItemKind.VOLUME }
     val hasScroll = page.items.any { it.kind == ItemKind.SCROLL }
-    val interactive = !editing
+
+    val order by settings.landscapeOrder.collectAsState()
+    val weights by settings.landscapeWeights.collectAsState()
+    // 某些模板没有触控板/没有按键，空区域不占位，权重按比例保留给可见区域
+    val zoneVisible = mapOf(
+        SettingsStore.LandscapeZone.CTRL to (hasDpad || hasVolume),
+        SettingsStore.LandscapeZone.KEYS to keys.isNotEmpty(),
+        SettingsStore.LandscapeZone.PAD to (hasTouchpad || hasScroll)
+    )
+    val visibleZones = order.filter { zoneVisible[it] == true }
+    val visibleWeights = visibleZones.mapIndexed { i, z ->
+        weights.getOrNull(order.indexOf(z)) ?: 1f
+    }
 
     BoxWithConstraints(
         Modifier
@@ -303,72 +317,292 @@ private fun LandscapeRemote(
             (maxHeight - 92.dp).coerceIn(96.dp, 240.dp),
             (maxWidth * 0.24f).coerceIn(96.dp, 240.dp)
         )
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (hasDpad || hasVolume) {
-                Column(
-                    Modifier.weight(1f).fillMaxHeight(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    if (hasVolume) VolumeBar(Modifier.fillMaxWidth(), onTap, interactive)
-                    if (hasVolume && hasDpad) Spacer(Modifier.height(8.dp))
-                    if (hasDpad) DpadSection(size = dpadSize, interactive = interactive, onTap = onTap)
+        val totalWidthPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(if (editing) 10.dp else 8.dp)) {
+            visibleZones.forEachIndexed { vi, zone ->
+                if (vi > 0 && editing) {
+                    // 两栏之间的分隔条：左右拖动调整相邻两栏宽度比例
+                    LandscapeDivider(
+                        onDrag = { deltaPx ->
+                            val idx = order.indexOf(zone) - 1
+                            if (idx in 0..1) {
+                                val total = (weights.getOrNull(idx) ?: 1f) + (weights.getOrNull(idx + 1) ?: 1f)
+                                val step = (deltaPx / totalWidthPx * total).coerceIn(-total + 1f, total - 1f)
+                                val lw = (weights.getOrNull(idx) ?: 1f) + step
+                                val rw = (weights.getOrNull(idx + 1) ?: 1f) - step
+                                settings.setLandscapeWeightsAt(idx, lw, rw)
+                            }
+                        }
+                    )
                 }
-            }
-            if (keys.isNotEmpty()) {
-                LandscapeKeyGrid(
-                    keys = keys,
-                    interactive = interactive,
-                    nav = nav,
-                    onTap = onTap,
-                    modifier = Modifier.width(198.dp).fillMaxHeight()
-                )
-            }
-            if (hasTouchpad) {
-                // 横屏同样保留触控板右侧的滚动条，比例沿用竖屏里的分隔设置
-                val pad = page.items.first { it.kind == ItemKind.TOUCHPAD }
-                val padShare = pad.split.coerceIn(0.65f, 0.88f)
-                val scrollSpeed by settings.scrollSpeed.collectAsState()
-                val naturalScroll by settings.naturalScroll.collectAsState()
-                val scrollHaptic by settings.scrollHaptic.collectAsState()
-                Row(Modifier.weight(1.5f).fillMaxHeight()) {
-                    TouchpadPanel(
-                        modifier = Modifier.weight(padShare).fillMaxHeight(),
+                val zoneWeight = visibleWeights.getOrNull(vi) ?: 1f
+                Box(Modifier.weight(zoneWeight).fillMaxHeight()) {
+                    LandscapeZoneBox(
+                        zone = zone,
+                        zoneIndex = order.indexOf(zone),
+                        order = order,
+                        page = page,
                         settings = settings,
+                        nav = nav,
                         onTap = onTap,
                         airActive = airActive,
                         onAirActiveChange = onAirActiveChange,
-                        interactive = interactive
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    ScrollStrip(
-                        modifier = Modifier.weight(1f - padShare).fillMaxHeight(),
-                        scrollSpeed = scrollSpeed,
-                        naturalScroll = naturalScroll,
-                        hapticEnabled = scrollHaptic,
-                        interactive = interactive
+                        edit = edit,
+                        dpadSize = dpadSize,
+                        keys = keys,
+                        hasDpad = hasDpad,
+                        hasVolume = hasVolume,
+                        hasTouchpad = hasTouchpad,
+                        hasScroll = hasScroll
                     )
                 }
-            } else if (hasScroll) {
-                val scrollSpeed by settings.scrollSpeed.collectAsState()
-                val naturalScroll by settings.naturalScroll.collectAsState()
-                val scrollHaptic by settings.scrollHaptic.collectAsState()
-                ScrollStrip(
-                    modifier = Modifier.width(64.dp).fillMaxHeight(),
-                    scrollSpeed = scrollSpeed,
-                    naturalScroll = naturalScroll,
-                    hapticEnabled = scrollHaptic,
-                    interactive = interactive
-                )
             }
         }
         if (editing) {
             Text(
-                "横屏为紧凑布局 · 竖屏可自由拖动",
+                "拖区域标题互换位置 · 拖灰色分隔条调宽度",
                 color = Accent, fontSize = 10.sp,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
+    }
+}
+
+/** 横屏栏间分隔条：编辑态拖动调整相邻两栏宽度。 */
+@Composable
+private fun LandscapeDivider(onDrag: (Float) -> Unit) {
+    Box(
+        Modifier
+            .width(8.dp)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(4.dp))
+            .background(Accent.copy(alpha = 0.35f))
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    var totalDx = 0f
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        if (ev.changes.all { !it.pressed }) break
+                        val c = ev.changes.firstOrNull { it.pressed } ?: break
+                        val dx = c.position.x - c.previousPosition.x
+                        c.consume()
+                        totalDx += dx
+                        onDrag(dx)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.width(2.dp).height(48.dp).clip(RoundedCornerShape(1.dp)).background(Accent))
+    }
+}
+
+/** 单个横屏区域：编辑态带可拖动标题栏（拖到别的区域即互换顺序）。 */
+@Composable
+private fun LandscapeZoneBox(
+    zone: String,
+    zoneIndex: Int,
+    order: List<String>,
+    page: ControlPage,
+    settings: SettingsStore,
+    nav: NavActions,
+    onTap: () -> Unit,
+    airActive: Boolean,
+    onAirActiveChange: (Boolean) -> Unit,
+    edit: EditSession?,
+    dpadSize: Dp,
+    keys: List<ButtonAction>,
+    hasDpad: Boolean,
+    hasVolume: Boolean,
+    hasTouchpad: Boolean,
+    hasScroll: Boolean
+) {
+    val editing = edit != null
+    val zoneLabel = when (zone) {
+        SettingsStore.LandscapeZone.CTRL -> "控制区"
+        SettingsStore.LandscapeZone.KEYS -> "按键区"
+        else -> "触控区"
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (editing) {
+            LandscapeZoneHeader(
+                label = zoneLabel,
+                onSwapDir = { dir ->
+                    val target = zoneIndex + dir
+                    if (target in order.indices) {
+                        val swapped = order.toMutableList().apply {
+                            val tmp = this[zoneIndex]
+                            this[zoneIndex] = this[target]
+                            this[target] = tmp
+                        }
+                        settings.setLandscapeOrder(swapped)
+                    }
+                }
+            )
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (zone) {
+                SettingsStore.LandscapeZone.CTRL -> LandscapeCtrlZone(
+                    hasVolume, hasDpad, dpadSize, editing, onTap
+                )
+                SettingsStore.LandscapeZone.KEYS -> LandscapeKeyGrid(
+                    keys = keys,
+                    interactive = !editing,
+                    nav = nav,
+                    onTap = onTap,
+                    keyItems = page.items.filter { it.kind == ItemKind.KEY },
+                    edit = edit,
+                    modifier = Modifier.fillMaxSize()
+                )
+                else -> LandscapePadZone(
+                    page, settings, onTap, airActive, onAirActiveChange, editing,
+                    hasTouchpad, hasScroll
+                )
+            }
+        }
+    }
+}
+
+/** 区域标题栏：向左/右拖动超过半个栏宽，就与相邻区域互换位置。 */
+@Composable
+private fun LandscapeZoneHeader(label: String, onSwapDir: (Int) -> Unit) {
+    val context = LocalContext.current
+    var zoneWidthPx = 0f
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .onGloballyPositioned { zoneWidthPx = it.size.width.toFloat() }
+            .clip(RoundedCornerShape(6.dp))
+            .background(Accent.copy(alpha = 0.16f))
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    editLiftHaptic(context)
+                    var dx = 0f
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        if (ev.changes.all { !it.pressed }) break
+                        val c = ev.changes.firstOrNull { it.pressed } ?: break
+                        dx = c.position.x - down.position.x
+                        c.consume()
+                    }
+                    // 拖动超过半个栏宽才触发换位，避免误触
+                    val threshold = zoneWidthPx * 0.5f
+                    if (zoneWidthPx > 0f && kotlin.math.abs(dx) > threshold) {
+                        onSwapDir(if (dx < 0) -1 else 1)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("⋮⋮ $label", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.width(6.dp))
+            Text("⇄左右拖动换位", color = TextTertiary, fontSize = 9.sp)
+        }
+    }
+}
+
+/** 控制区：音量条 + 方向盘。 */
+@Composable
+private fun LandscapeCtrlZone(
+    hasVolume: Boolean, hasDpad: Boolean, dpadSize: Dp,
+    editing: Boolean, onTap: () -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        if (hasVolume) {
+            // 按可用宽度自动切换：够宽(>170dp)横排 3×1，否则竖排 1×3，与竖屏规则一致
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                VolumeBar(
+                    Modifier.fillMaxWidth(), onTap, !editing,
+                    vertical = maxWidth < 170.dp
+                )
+            }
+        }
+        if (hasVolume && hasDpad) Spacer(Modifier.height(8.dp))
+        if (hasDpad) DpadSection(size = dpadSize, interactive = !editing, onTap = onTap)
+    }
+}
+
+/** 触控区：触控板 + 滚动条（比例可编辑调整），或无触控板时的独立滚动条。 */
+@Composable
+private fun LandscapePadZone(
+    page: ControlPage,
+    settings: SettingsStore,
+    onTap: () -> Unit,
+    airActive: Boolean,
+    onAirActiveChange: (Boolean) -> Unit,
+    editing: Boolean,
+    hasTouchpad: Boolean,
+    hasScroll: Boolean
+) {
+    val scrollSpeed by settings.scrollSpeed.collectAsState()
+    val naturalScroll by settings.naturalScroll.collectAsState()
+    val scrollHaptic by settings.scrollHaptic.collectAsState()
+    if (hasTouchpad) {
+        val pad = page.items.first { it.kind == ItemKind.TOUCHPAD }
+        val padShare = pad.split.coerceIn(0.5f, 0.92f)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val zoneWidthPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+            Row(Modifier.fillMaxSize()) {
+                TouchpadPanel(
+                    modifier = Modifier.weight(padShare).fillMaxHeight(),
+                    settings = settings, onTap = onTap, airActive = airActive,
+                    onAirActiveChange = onAirActiveChange, interactive = !editing
+                )
+                if (editing) {
+                    // 编辑态：可拖动的分隔手柄，实时写回触控板占比
+                    Box(
+                        Modifier
+                            .width(10.dp)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Accent.copy(alpha = 0.4f))
+                            .pointerInput(pad.id) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    down.consume()
+                                    var totalDx = 0f
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        if (ev.changes.all { !it.pressed }) break
+                                        val c = ev.changes.firstOrNull { it.pressed } ?: break
+                                        totalDx += c.position.x - c.previousPosition.x
+                                        c.consume()
+                                        val newShare = (padShare + totalDx / zoneWidthPx)
+                                            .toFloat().coerceIn(0.5f, 0.92f)
+                                        settings.setItemSplit(pad.id, newShare)
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(Modifier.width(2.dp).height(40.dp).background(Accent))
+                    }
+                } else {
+                    Spacer(Modifier.width(6.dp))
+                }
+                ScrollStrip(
+                    modifier = Modifier.weight(1f - padShare).fillMaxHeight(),
+                    scrollSpeed = scrollSpeed, naturalScroll = naturalScroll,
+                    hapticEnabled = scrollHaptic, interactive = !editing
+                )
+            }
+        }
+    } else if (hasScroll) {
+        ScrollStrip(
+            modifier = Modifier.fillMaxSize(),
+            scrollSpeed = scrollSpeed, naturalScroll = naturalScroll,
+            hapticEnabled = scrollHaptic, interactive = !editing
+        )
     }
 }
 
@@ -379,9 +613,12 @@ private fun LandscapeKeyGrid(
     interactive: Boolean,
     nav: NavActions,
     onTap: () -> Unit,
+    keyItems: List<PageItem> = emptyList(),
+    edit: EditSession? = null,
     modifier: Modifier = Modifier
 ) {
     val cols = 4
+    val editing = edit != null
     Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         keys.chunked(cols).forEach { row ->
             Row(
@@ -393,16 +630,39 @@ private fun LandscapeKeyGrid(
                         KeyTile(
                             action = action,
                             width = 44.dp,
-                            interactive = interactive,
+                            interactive = interactive && !editing,
                             nav = nav,
                             onTap = onTap
                         )
+                        // 编辑态：整块覆盖点击 → 打开该按键详情（可替换/删除）
+                        if (editing) {
+                            val item = keyItems.firstOrNull { it.action == action }
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, Accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                    .clickable { if (item != null) edit.onDetail(item) }
+                            )
+                        }
                     }
                 }
                 val missing = cols - row.size
-                if (missing > 0) {
-                    Spacer(Modifier.weight(missing.toFloat()))
-                }
+                if (missing > 0) Spacer(Modifier.weight(missing.toFloat()))
+            }
+        }
+        // 编辑态：底部「＋」添加按键，与竖屏共用 picker
+        if (editing) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Accent.copy(alpha = 0.16f))
+                    .clickable { edit.onAdd() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("＋ 添加按键", color = Accent, fontSize = 11.sp)
             }
         }
     }
@@ -596,12 +856,17 @@ private fun ItemHost(
                 )
             }
 
-            ItemKind.VOLUME -> VolumeBar(
-                modifier = Modifier.fillMaxSize(),
-                onTap = onTap,
-                interactive = !editing,
-                vertical = true
-            )
+            ItemKind.VOLUME -> {
+                // 按占位格数自动切换排列：列数>行数=宽条(3×1)用横排，否则竖条(1×3)用竖排。
+                val cols = (item.w / PageGrid.CELL_W).roundToInt().coerceAtLeast(1)
+                val rows = (item.h / PageGrid.CELL_H).roundToInt().coerceAtLeast(1)
+                VolumeBar(
+                    modifier = Modifier.fillMaxSize(),
+                    onTap = onTap,
+                    interactive = !editing,
+                    vertical = rows >= cols
+                )
+            }
         }
 
         // 编辑态描边画在最上层，不影响组件自身的圆角与内容
@@ -638,14 +903,17 @@ private fun ItemHost(
         // 右下往外拖放大、往里拖缩小；另外三个角不再显示、也不响应拖动。
         // 触控区完全落在元素内部，避免探到邻居 Box 上被抢走 DOWN 事件。
         if (editing) {
+            // 右下角小圆按钮：/CircleShape 底 + 对角双向箭头，提示可向内/外两个方向缩放
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .size(24.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Accent.copy(alpha = 0.85f))
                     .resizeHandle(edit!!, item, siblings, canvasW, canvasH, ResizeCorner.BR),
                 contentAlignment = Alignment.Center
             ) {
-                ResizeHandleArrow(ResizeCorner.BR)
+                ResizeHandleArrow(ResizeCorner.BR, tint = BgBase)
             }
         }
     }
@@ -779,9 +1047,13 @@ private fun resizeBox(
         cols = k
         rows = k
     } else {
-        cols = (curCols + dCols).coerceAtLeast(minCols.toFloat()).coerceAtMost(gridMaxCols)
-        rows = (curRows + dRows).coerceAtLeast(minRows.toFloat()).coerceAtMost(gridMaxRows)
-        val (c2, r2) = limitGrow(cols, rows)
+        // 边界只限制「放大」：靠右/下边缘时 gridMaxCols 可能小于当前格数，
+        // 若无条件 coerceAtMost 会把缩小/微调也夹死，表现为边缘元素拖不动缩放。
+        var c = (curCols + dCols).coerceAtLeast(minCols.toFloat())
+        var r = (curRows + dRows).coerceAtLeast(minRows.toFloat())
+        if (c > curCols) c = c.coerceAtMost(gridMaxCols)
+        if (r > curRows) r = r.coerceAtMost(gridMaxRows)
+        val (c2, r2) = limitGrow(c, r)
         cols = c2
         rows = r2
     }
@@ -1012,19 +1284,27 @@ private class ResizeGesture {
  * 箭头顶点贴在角上，两条短线沿边指向元素外侧，暗示「往这个方向拖」。
  */
 @Composable
-private fun ResizeHandleArrow(corner: ResizeCorner) {
+private fun ResizeHandleArrow(corner: ResizeCorner, tint: Color = Accent) {
     val sx = if (corner == ResizeCorner.TL || corner == ResizeCorner.BL) -1f else 1f
     val sy = if (corner == ResizeCorner.TL || corner == ResizeCorner.TR) -1f else 1f
-    Canvas(Modifier.size(16.dp)) {
+    Canvas(Modifier.size(15.dp)) {
         val stroke = 1.8.dp.toPx()
         val cx = size.width / 2f
         val cy = size.height / 2f
-        val arm = size.width * 0.30f
-        // 箭头顶点朝角外，两条臂往中心收
-        val tipX = cx + sx * arm
-        val tipY = cy + sy * arm
-        drawLine(Accent, Offset(cx - sx * arm, tipY), Offset(tipX, tipY), stroke)
-        drawLine(Accent, Offset(tipX, cy - sy * arm), Offset(tipX, tipY), stroke)
+        val arm = size.width * 0.32f
+        val wing = arm * 0.5f
+        // 对角主线：从内下角到外上角（以 BR 为例就是 ↗）
+        val innerX = cx - sx * arm
+        val innerY = cy - sy * arm
+        val outerX = cx + sx * arm
+        val outerY = cy + sy * arm
+        drawLine(tint, Offset(innerX, innerY), Offset(outerX, outerY), stroke)
+        // 外端箭头尖（朝角外 ↗）
+        drawLine(tint, Offset(outerX - sx * wing, outerY), Offset(outerX, outerY), stroke)
+        drawLine(tint, Offset(outerX, outerY - sy * wing), Offset(outerX, outerY), stroke)
+        // 内端箭头尖（朝角内 ↙）——双向，提示可向内缩小 / 向外放大
+        drawLine(tint, Offset(innerX + sx * wing, innerY), Offset(innerX, innerY), stroke)
+        drawLine(tint, Offset(innerX, innerY + sy * wing), Offset(innerX, innerY), stroke)
     }
 }
 

@@ -36,6 +36,7 @@ import com.example.bluetoothremote.ButtonAction
 import com.example.bluetoothremote.ControlPage
 import com.example.bluetoothremote.ItemKind
 import com.example.bluetoothremote.PageItem
+import com.example.bluetoothremote.PageGrid
 import com.example.bluetoothremote.PickerGroup
 import com.example.bluetoothremote.PressMode
 import com.example.bluetoothremote.SettingsStore
@@ -240,16 +241,22 @@ fun ActionPickerOverlay(
     onDismiss: () -> Unit
 ) {
     var help by remember { mutableStateOf<HelpInfo?>(null) }
+    // 添加模式：点击按键先打开与编辑页相同的详情页，底部按钮为「添加」
+    var detailAction by remember { mutableStateOf<ButtonAction?>(null) }
+    val addingMode = current == null
     var query by remember { mutableStateOf("") }
 
     val widgetTab = "组件"
+    val allTab = "全部"
+    // 第一栏固定「全部」，默认选中，一次看到所有按键，不用逐分类翻找
     val tabs = remember(showWidgets) {
         buildList {
+            add(allTab)
             if (showWidgets) add(widgetTab)
             ButtonAction.PICKER_GROUPS.forEach { add(it.title) }
         }
     }
-    var tab by remember(showWidgets) { mutableStateOf(tabs.first()) }
+    var tab by remember(showWidgets) { mutableStateOf(allTab) }
 
     // 搜索按分类顺序展开（常用在前），同一条目只出现一次
     val allActions = remember {
@@ -257,6 +264,14 @@ fun ActionPickerOverlay(
             ButtonAction.PICKER_GROUPS.forEach { addAll(it.actions) }
             addAll(ButtonAction.entries)
         }.distinct()
+    }
+    // 添加模式：点击按键打开统一详情页；更换/编辑模式保持点击即选中
+    val pickOrDetail: (String) -> Unit = { id ->
+        if (addingMode) {
+            ButtonAction.fromId(id)?.let { detailAction = it } ?: onPickAction(id)
+        } else {
+            onPickAction(id)
+        }
     }
     val results = remember(query) {
         val q = query.trim()
@@ -330,10 +345,25 @@ fun ActionPickerOverlay(
                                     group = PickerGroup("", results, cols = 3),
                                     current = current,
                                     showHint = true,
-                                    onPick = onPickAction,
+                                    onPick = pickOrDetail,
                                     onHelp = { help = actionHelp(it) }
                                 )
                             }
+                        }
+
+                        tab == allTab -> {
+                            Text(
+                                "全部按键 · ${allActions.size} 个",
+                                color = TextTertiary,
+                                fontSize = 11.sp
+                            )
+                            Spacer(Modifier.height(7.dp))
+                            ActionGrid(
+                                group = PickerGroup("", allActions, cols = 3),
+                                current = current,
+                                onPick = pickOrDetail,
+                                onHelp = { help = actionHelp(it) }
+                            )
                         }
 
                         tab == widgetTab -> WidgetGrid(
@@ -347,7 +377,7 @@ fun ActionPickerOverlay(
                                 ActionGrid(
                                     group = group,
                                     current = current,
-                                    onPick = onPickAction,
+                                    onPick = pickOrDetail,
                                     onHelp = { help = actionHelp(it) }
                                 )
                             }
@@ -356,7 +386,8 @@ fun ActionPickerOverlay(
 
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "点一下直接添加 · 长按查看功能说明",
+                        if (addingMode) "点一下查看按钮详情并添加 · 长按快速看说明"
+                        else "点一下更换为此功能 · 长按看说明",
                         color = TextTertiary, fontSize = 11.sp
                     )
                 }
@@ -364,6 +395,27 @@ fun ActionPickerOverlay(
         }
 
         help?.let { info -> HelpOverlay(info) { help = null } }
+
+        // 添加模式：点击按键 → 与编辑页相同的详情页，底部按钮改为「添加」
+        detailAction?.let { act ->
+            val tempItem = PageItem(
+                id = "pending_${act.id}",
+                kind = ItemKind.KEY,
+                action = act,
+                cx = 0.5f, cy = 0.5f,
+                w = PageGrid.CELL_W, h = PageGrid.CELL_H
+            )
+            ItemDetailOverlay(
+                item = tempItem,
+                onReplace = {},
+                onRemove = {
+                    onPickAction(act.id)
+                    detailAction = null
+                },
+                onDismiss = { detailAction = null },
+                primaryIsAdd = true
+            )
+        }
     }
 }
 
@@ -468,6 +520,36 @@ private fun ActionGrid(
     }
 
     val gap = if (group.compact) 6.dp else 8.dp
+    // 「键盘区」按 字母 / 数字 / 符号 分小节，合并后仍然好找
+    if (group.title == "键盘区") {
+        val sections = listOf(
+            "字母" to group.actions.filter { it.id.startsWith("key_") },
+            "数字" to group.actions.filter { it.id.startsWith("num_") },
+            "符号" to group.actions.filter {
+                !it.id.startsWith("key_") && !it.id.startsWith("num_")
+            }
+        )
+        sections.forEach { (label, actions) ->
+            if (actions.isEmpty()) return@forEach
+            Text("— $label —", color = TextTertiary, fontSize = 11.sp,
+                modifier = Modifier.padding(vertical = 4.dp))
+            actions.chunked(group.cols).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    row.forEach { a ->
+                        ActionChip(
+                            action = a, active = a == current, compact = group.compact,
+                            subtitle = if (showHint) a.hint.ifBlank { a.keyFace } else "",
+                            modifier = Modifier.weight(1f),
+                            onLongClick = { onHelp(a) }
+                        ) { onPick(a.id) }
+                    }
+                    if (row.size < group.cols) Spacer(Modifier.weight((group.cols - row.size).toFloat()))
+                }
+                Spacer(Modifier.height(5.dp))
+            }
+        }
+        return
+    }
     group.actions.chunked(group.cols).forEach { row ->
         Row(
             Modifier.fillMaxWidth(),
@@ -782,7 +864,10 @@ internal fun ItemDetailOverlay(
     item: PageItem,
     onReplace: () -> Unit,
     onRemove: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** 底部主按钮文案：编辑详情=「移除」，添加页=「添加」。 */
+    primaryLabel: String = "移除",
+    primaryIsAdd: Boolean = false
 ) {
     val action = item.action
     OverlayScaffold(onDismiss) {
@@ -848,10 +933,15 @@ internal fun ItemDetailOverlay(
 
                 Spacer(Modifier.height(18.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (action != null) {
-                        DetailButton("更换功能", Accent, Modifier.weight(1f), onReplace)
+                    if (primaryIsAdd) {
+                        // 添加页：单一「添加」按钮，点了就添加该按键并关闭
+                        DetailButton("＋ 添加", Accent, Modifier.fillMaxWidth(), onRemove)
+                    } else {
+                        if (action != null) {
+                            DetailButton("更换功能", Accent, Modifier.weight(1f), onReplace)
+                        }
+                        DetailButton(primaryLabel, DangerRed, Modifier.weight(1f), onRemove)
                     }
-                    DetailButton("移除", DangerRed, Modifier.weight(1f), onRemove)
                 }
 
                 Spacer(Modifier.height(12.dp))

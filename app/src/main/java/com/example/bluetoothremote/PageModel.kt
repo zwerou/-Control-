@@ -237,9 +237,19 @@ enum class ButtonAction(
                 ),
                 cols = 3
             ),
-            PickerGroup("字母", listOf(LETTER_A, LETTER_B, LETTER_C, LETTER_D, LETTER_E, LETTER_F, LETTER_G, LETTER_H, LETTER_I, LETTER_J, LETTER_K, LETTER_L, LETTER_M, LETTER_N, LETTER_O, LETTER_P, LETTER_Q, LETTER_R, LETTER_S, LETTER_T, LETTER_U, LETTER_V, LETTER_W, LETTER_X, LETTER_Y, LETTER_Z), cols = 6, compact = true),
-            PickerGroup("数字", listOf(DIGIT_1, DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_5, DIGIT_6, DIGIT_7, DIGIT_8, DIGIT_9, DIGIT_0), cols = 5, compact = true),
-            PickerGroup("符号", listOf(MINUS, EQUAL, LBRACKET, RBRACKET, BACKSLASH, SEMICOLON, QUOTE, BACKTICK, COMMA, DOT, SLASH), cols = 6, compact = true),
+            // 字母 / 数字 / 符号合并到「键盘区」，一次进入按小节查找，不用在多个分类间切换
+            PickerGroup(
+                "键盘区",
+                listOf(
+                    LETTER_A, LETTER_B, LETTER_C, LETTER_D, LETTER_E, LETTER_F, LETTER_G, LETTER_H,
+                    LETTER_I, LETTER_J, LETTER_K, LETTER_L, LETTER_M, LETTER_N, LETTER_O, LETTER_P,
+                    LETTER_Q, LETTER_R, LETTER_S, LETTER_T, LETTER_U, LETTER_V, LETTER_W, LETTER_X,
+                    LETTER_Y, LETTER_Z,
+                    DIGIT_1, DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_5, DIGIT_6, DIGIT_7, DIGIT_8, DIGIT_9, DIGIT_0,
+                    MINUS, EQUAL, LBRACKET, RBRACKET, BACKSLASH, SEMICOLON, QUOTE, BACKTICK, COMMA, DOT, SLASH
+                ),
+                cols = 6, compact = true
+            ),
             PickerGroup("功能键", listOf(F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12), cols = 4, compact = true),
             PickerGroup(
                 "快捷键",

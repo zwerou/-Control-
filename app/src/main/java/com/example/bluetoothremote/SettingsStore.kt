@@ -45,6 +45,54 @@ class SettingsStore(context: Context) {
     private val _scrollStripWidth = MutableStateFlow(float("scrollStripWidth", 65f))
     val scrollStripWidth: StateFlow<Float> = _scrollStripWidth.asStateFlow()
 
+    // ---------- 横屏三栏布局 ----------
+    /** 区域 key：ctrl=音量+方向盘、keys=按键网格、pad=触控板+滚动条。 */
+    object LandscapeZone {
+        const val CTRL = "ctrl"
+        const val KEYS = "keys"
+        const val PAD = "pad"
+        val DEFAULT_ORDER = listOf(CTRL, KEYS, PAD)
+    }
+
+    /** 横屏三栏顺序，"ctrl,keys,pad" 等逗号分隔；非法/缺失时回退默认。 */
+    private val _landscapeOrder = MutableStateFlow(
+        prefs.getString("landscapeOrder", null)?.split(",")?.filter { it in LandscapeZone.DEFAULT_ORDER }
+            ?.takeIf { it.size == 3 && it.toSet().size == 3 } ?: LandscapeZone.DEFAULT_ORDER
+    )
+    val landscapeOrder: StateFlow<List<String>> = _landscapeOrder.asStateFlow()
+
+    /** 横屏三栏宽度权重，按 [landscapeOrder] 的顺序排列，默认 1:1:1.5。 */
+    private val _landscapeWeights = MutableStateFlow(
+        prefs.getString("landscapeWeights", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }
+            ?.takeIf { it.size == 3 } ?: listOf(1f, 1f, 1.5f)
+    )
+    val landscapeWeights: StateFlow<List<Float>> = _landscapeWeights.asStateFlow()
+
+    fun setLandscapeOrder(order: List<String>) {
+        if (order.size != 3 || order.toSet().size != 3 || !order.all { it in LandscapeZone.DEFAULT_ORDER }) return
+        _landscapeOrder.value = order
+        save { putString("landscapeOrder", order.joinToString(",")) }
+    }
+
+    /** 与某区域相邻的两栏之间调整分界：把 [zone] 与右侧区域的宽度按 delta 比例重新分配。 */
+    fun setLandscapeWeightsAt(index: Int, leftW: Float, rightW: Float) {
+        val cur = _landscapeWeights.value.toMutableList()
+        if (index !in 0..1 || index + 1 !in cur.indices) return
+        cur[index] = leftW.coerceIn(0.5f, 3f)
+        cur[index + 1] = rightW.coerceIn(0.5f, 3f)
+        _landscapeWeights.value = cur
+        save { putString("landscapeWeights", cur.joinToString(",")) }
+    }
+
+    fun resetLandscapeLayout() {
+        _landscapeOrder.value = LandscapeZone.DEFAULT_ORDER
+        _landscapeWeights.value = listOf(1f, 1f, 1.5f)
+        save {
+            putString("landscapeOrder", LandscapeZone.DEFAULT_ORDER.joinToString(","))
+            putString("landscapeWeights", "1.0,1.0,1.5")
+        }
+    }
+
     // ---------- 飞鼠（陀螺仪指向） ----------
     private val _airMouse = MutableStateFlow(bool("airMouse", false))
     val airMouse: StateFlow<Boolean> = _airMouse.asStateFlow()
