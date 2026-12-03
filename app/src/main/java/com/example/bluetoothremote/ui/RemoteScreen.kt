@@ -813,8 +813,9 @@ private fun LandscapeKeyGrid(
                                                 false
                                             }
                                             if (lifted == false && !moved) {
-                                                // 轻点按键 → 详情
-                                                edit?.onDetail(item)
+                                                // 横屏编辑态只保留「长按拖动换位」。
+                                                // 轻点不再打开详情/更换功能——横屏按键是自动重排的，
+                                                // 在这里改功能会连带改掉竖屏布局里的同一个按键。
                                                 return@awaitEachGesture
                                             }
                                             editLiftHaptic(context)

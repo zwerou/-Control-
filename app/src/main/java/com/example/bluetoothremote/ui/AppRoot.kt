@@ -177,8 +177,9 @@ fun AppRoot(settings: SettingsStore) {
                 },
                 onDevices = { page = Page.Devices },
                 onSettings = { page = Page.Settings },
-                // 编辑态在顶栏多一个「＋ 添加」，和四个固定按钮排在同一行
-                onAdd = if (editMode != EditMode.OFF) {
+                // 编辑态在顶栏多一个「＋ 添加」，横屏不提供入口：
+                // 横屏按键区是自动重排的，新加的按键回到竖屏会挤成一堆。
+                onAdd = if (editMode != EditMode.OFF && !landscapeAdd) {
                     { picker = PickerState.Action(null, null) }
                 } else null
             )
@@ -220,15 +221,17 @@ fun AppRoot(settings: SettingsStore) {
                     showWidgets = ps.itemId == null,
                     onPickAction = { id ->
                         val itemId = ps.itemId
+                        // 统一按竖屏画布规则放置：横屏已不提供添加入口，
+                        // 也就不会再把按键塞到没有坐标的空位上。
                         if (itemId != null) {
                             settings.setItemAction(itemId, id)
-                        } else if (!settings.addAction(id, allowOverflow = landscapeAdd)) {
+                        } else if (!settings.addAction(id)) {
                             Toast.makeText(context, "当前页面没有空位了，先移除或缩小其他元素", Toast.LENGTH_SHORT).show()
                         }
                         picker = null
                     },
                     onPickWidget = { kind ->
-                        if (!settings.addWidget(kind, allowOverflow = landscapeAdd)) {
+                        if (!settings.addWidget(kind)) {
                             Toast.makeText(context, "放不下：已存在同类组件或页面没有空位", Toast.LENGTH_SHORT).show()
                         }
                         picker = null
