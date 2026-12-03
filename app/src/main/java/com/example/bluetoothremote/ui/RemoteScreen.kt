@@ -10,12 +10,14 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.view.MotionEvent
+import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -501,7 +503,23 @@ private fun LandscapeZoneBox(
     drag: LandscapeDrag
 ) {
     val editing = edit != null
-    Box(Modifier.fillMaxSize()) {
+    val context = LocalContext.current
+    Box(
+        Modifier
+            .fillMaxSize()
+            // 横屏三区不支持整块拖动换位：长按控制区/触控区给出明确提示。
+            // 按键区不加这条检测——区内每个小按键要保留自己的长按互换手势，
+            // 父级长按检测会与之抢事件，导致按键长按失效。
+            .then(
+                if (editing && zone != SettingsStore.LandscapeZone.KEYS) {
+                    Modifier.pointerInput(Unit) {
+                        detectTapGestures(onLongPress = {
+                            Toast.makeText(context, "横屏下不支持拖动换位", Toast.LENGTH_SHORT).show()
+                        })
+                    }
+                } else Modifier
+            )
+    ) {
         when (zone) {
             SettingsStore.LandscapeZone.CTRL -> LandscapeCtrlZone(
                 hasVolume, hasDpad, dpadSize, editing, onTap, edit
@@ -746,8 +764,8 @@ private fun LandscapeKeyGrid(
             id != selfId && rootX >= r.left && rootX <= r.right && rootY >= r.top && rootY <= r.bottom
         }?.key
 
-    // 显示序列：按键 + 末尾一枚「＋」；用 nullable 表示添加位，统一参与自动排列
-    val tiles: List<PageItem?> = if (editing) keyItems + null else keyItems
+    // 只显示已有按键；添加统一走顶部「＋」按钮，列表里不再放「＋」tile。
+    val tiles: List<PageItem> = keyItems
     Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         tiles.chunked(cols).forEach { row ->
             Row(
@@ -755,22 +773,6 @@ private fun LandscapeKeyGrid(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 row.forEach { item ->
-                    if (item == null) {
-                        // 「＋」作为列表中一枚普通按钮
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Accent.copy(alpha = 0.14f))
-                                .border(1.dp, Accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                                .clickable { edit?.onAdd() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Add, "添加按键", tint = Accent, modifier = Modifier.size(22.dp))
-                        }
-                        return@forEach
-                    }
                     val action = item.action
                     val itemId = item.id
                     val dragging = editing && drag.keyId == itemId

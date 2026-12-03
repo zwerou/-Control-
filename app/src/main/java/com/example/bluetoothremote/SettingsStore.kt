@@ -545,11 +545,15 @@ class SettingsStore(context: Context) {
         }
     }
 
-    /** 添加一个功能按键：放进第一个空网格，默认 1×1 格；整页没空位时返回 false。 */
-    fun addAction(actionId: String): Boolean {
+    /**
+     * 添加一个功能按键：放进第一个空网格，默认 1×1 格。
+     * [allowOverflow] = true 时（横屏按键区，自动排列不看坐标），
+     * 整页没空位也会找一个冲突最少的格子放下，避免"没有空位"而无法添加。
+     */
+    fun addAction(actionId: String, allowOverflow: Boolean = false): Boolean {
         val action = ButtonAction.fromId(actionId) ?: return false
         val page = _activePage.value
-        val spot = firstFreeCell(page) ?: return false
+        val spot = firstFreeCell(page) ?: if (allowOverflow) leastOccupiedCell(page) else return false
         val (cx, cy) = spot
         val item = PageItem(
             id = "add_${System.currentTimeMillis()}_${page.items.size}",
@@ -574,8 +578,11 @@ class SettingsStore(context: Context) {
         }
     }
 
-    /** 添加一个组件（方向盘 / 触控板 / 音量条）。同一页同类组件只保留一个。 */
-    fun addWidget(kind: ItemKind): Boolean {
+    /**
+     * 添加一个组件（方向盘 / 触控板 / 音量条）。同一页同类组件只保留一个。
+     * [allowOverflow] 同 [addAction]：横屏组件区自动布局，不依赖竖屏画布空位。
+     */
+    fun addWidget(kind: ItemKind, allowOverflow: Boolean = false): Boolean {
         if (kind == ItemKind.KEY) return false
         // 滚动条已并入触控板，不再单独添加
         if (kind == ItemKind.SCROLL) return false
@@ -583,7 +590,8 @@ class SettingsStore(context: Context) {
         if (page.items.any { it.kind == kind }) return false
         val cols = kind.defaultCols
         val rows = kind.defaultRows
-        val (col, row) = firstFreeBlock(page, cols, rows) ?: return false
+        val (col, row) = firstFreeBlock(page, cols, rows)
+            ?: if (allowOverflow) 0 to 0 else return false
         val item = PageItem(
             id = "widget_${kind.key}_${System.currentTimeMillis()}",
             kind = kind,
@@ -609,6 +617,36 @@ class SettingsStore(context: Context) {
             }
         }
         return null
+    }
+
+    /**
+     * 页面已满时的兜底落点：挑一个与现有元素重叠最少的格子。
+     * 只服务于横屏（按键区按列表自动排列，坐标不影响横屏显示），
+     * 尽量让竖屏下的重叠也最小。
+     */
+    private fun leastOccupiedCell(page: ControlPage): Pair<Float, Float> {
+        var bestX = PageGrid.cx(0)
+        var bestY = PageGrid.cy(0)
+        var bestCount = Int.MAX_VALUE
+        for (row in 0 until PageGrid.ROWS) {
+            for (col in 0 until PageGrid.COLS) {
+                val cx = PageGrid.cx(col)
+                val cy = PageGrid.cy(row)
+                val count = page.items.count {
+                    PageLayout.overlaps(
+                        cx, cy, PageGrid.CELL_W, PageGrid.CELL_H,
+                        it.cx, it.cy, it.w, it.h
+                    )
+                }
+                if (count == 0) return cx to cy
+                if (count < bestCount) {
+                    bestCount = count
+                    bestX = cx
+                    bestY = cy
+                }
+            }
+        }
+        return bestX to bestY
     }
 
     /** 第一块能放下 cols×rows 的空白区域；放不下时返回 null。 */

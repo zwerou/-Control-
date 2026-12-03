@@ -67,6 +67,10 @@ fun AppRoot(settings: SettingsStore) {
 
     val hidState by HidRemoteManager.state.collectAsState()
     val context = LocalContext.current
+    // 横屏三区按列表自动排列、不占竖屏画布坐标，添加时允许超出 5×9 画布空位，
+    // 避免「页面没有空位」导致横屏无法继续加按键。
+    val configuration = LocalConfiguration.current
+    val landscapeAdd = configuration.screenWidthDp > configuration.screenHeightDp * 1.12f
 
     fun exitEdit() {
         editMode = EditMode.OFF
@@ -218,13 +222,13 @@ fun AppRoot(settings: SettingsStore) {
                         val itemId = ps.itemId
                         if (itemId != null) {
                             settings.setItemAction(itemId, id)
-                        } else if (!settings.addAction(id)) {
+                        } else if (!settings.addAction(id, allowOverflow = landscapeAdd)) {
                             Toast.makeText(context, "当前页面没有空位了，先移除或缩小其他元素", Toast.LENGTH_SHORT).show()
                         }
                         picker = null
                     },
                     onPickWidget = { kind ->
-                        if (!settings.addWidget(kind)) {
+                        if (!settings.addWidget(kind, allowOverflow = landscapeAdd)) {
                             Toast.makeText(context, "放不下：已存在同类组件或页面没有空位", Toast.LENGTH_SHORT).show()
                         }
                         picker = null
