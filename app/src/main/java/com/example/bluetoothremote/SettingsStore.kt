@@ -70,8 +70,20 @@ class SettingsStore(context: Context) {
 
     fun setLandscapeOrder(order: List<String>) {
         if (order.size != 3 || order.toSet().size != 3 || !order.all { it in LandscapeZone.DEFAULT_ORDER }) return
+        // 宽度权重跟区域走，不跟位置走：换位后每个区域保留自己的宽度，
+        // 否则 weights 仍按旧顺序解释，分隔条调整的就是错误的区域（表现为「换位后失效」）。
+        val oldOrder = _landscapeOrder.value
+        val oldWeights = _landscapeWeights.value
+        val newWeights = order.map { zone ->
+            val i = oldOrder.indexOf(zone)
+            oldWeights.getOrNull(i) ?: 1f
+        }
         _landscapeOrder.value = order
-        save { putString("landscapeOrder", order.joinToString(",")) }
+        _landscapeWeights.value = newWeights
+        save {
+            putString("landscapeOrder", order.joinToString(","))
+            putString("landscapeWeights", newWeights.joinToString(","))
+        }
     }
 
     /** 与某区域相邻的两栏之间调整分界：把 [zone] 与右侧区域的宽度按 delta 比例重新分配。 */
