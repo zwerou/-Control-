@@ -300,6 +300,9 @@ private class LandscapeDrag {
     var keyDy by mutableFloatStateOf(0f)
     var keyTargetId by mutableStateOf<String?>(null)
 
+    /** 分隔条(栏间 / 触控板内)正在拖动：期间整块 zone 拖动必须让位，避免两个手势并发。 */
+    var dividerActive by mutableStateOf(false)
+
     val active: Boolean get() = activeIndex >= 0 || keyId != null
 }
 
@@ -392,6 +395,8 @@ private fun LandscapeRemote(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     // 按键区：只有按在标题栏上才拿起整块，区内按键交给它们自己的拖动
                     if (headerOnly && down.position.y > headerH) return@awaitEachGesture
+                    // 分隔条(栏间/触控板)先消费了这次按下 -> 整块拖动直接让位，避免两个手势并发
+                    if (drag.dividerActive) return@awaitEachGesture
                     down.consume()
                     val downX = down.position.x
                     val downY = down.position.y
@@ -403,6 +408,8 @@ private fun LandscapeRemote(
                             val ev = awaitPointerEvent()
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
                             if (!ch.pressed) return@withTimeoutOrNull false
+                            // 等待期间分隔条被抢先按下也要放弃
+                            if (drag.dividerActive) return@withTimeoutOrNull false
                             movedX = ch.position.x - downX
                             movedY = ch.position.y - downY
                             if (kotlin.math.hypot(movedX, movedY) > 18.dp.toPx()) {
@@ -470,7 +477,9 @@ private fun LandscapeRemote(
             }
         }
 
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(if (editing) 10.dp else 8.dp)) {
+        // 编辑态不再给栏间留 spacedBy：分隔条本体(与竖屏同款 22dp)自己就是间隔，
+        // 否则分隔条左右各多 10dp，空隙过大。
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(if (editing) 0.dp else 8.dp)) {
             visibleZones.forEachIndexed { vi, zone ->
                 if (vi > 0 && editing) {
                     // 两栏之间的分隔条：左右拖动调整相邻两栏宽度比例
@@ -484,7 +493,8 @@ private fun LandscapeRemote(
                                 val rw = (weights.getOrNull(idx + 1) ?: 1f) - step
                                 settings.setLandscapeWeightsAt(idx, lw, rw)
                             }
-                        }
+                        },
+                        onActiveChange = { drag.dividerActive = it }
                     )
                 }
                 val zoneWeight = visibleWeights.getOrNull(vi) ?: 1f
@@ -591,22 +601,30 @@ private fun LandscapeRemote(
 
 /** 横屏栏间分隔条：编辑态拖动调整相邻两栏宽度；样式与触控板调节条一致（竖线 + 握把）。 */
 @Composable
-private fun LandscapeDivider(onDrag: (Float) -> Unit) {
+private fun LandscapeDivider(
+    onDrag: (Float) -> Unit,
+    onActiveChange: (Boolean) -> Unit = {}
+) {
     Box(
         Modifier
             .width(22.dp)
             .fillMaxHeight()
             .pointerInput(Unit) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = true)
                     down.consume()
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        if (ev.changes.all { !it.pressed }) break
-                        val c = ev.changes.firstOrNull { it.pressed } ?: break
-                        val dx = c.position.x - c.previousPosition.x
-                        c.consume()
-                        onDrag(dx)
+                    onActiveChange(true)
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            if (ev.changes.all { !it.pressed }) break
+                            val c = ev.changes.firstOrNull { it.pressed } ?: break
+                            val dx = c.position.x - c.previousPosition.x
+                            c.consume()
+                            onDrag(dx)
+                        }
+                    } finally {
+                        onActiveChange(false)
                     }
                 }
             },
@@ -679,7 +697,7 @@ private fun LandscapeZoneBox(
                 )
                 else -> LandscapePadZone(
                     page, settings, onTap, airActive, onAirActiveChange, editing,
-                    hasTouchpad, hasScroll
+                    hasTouchpad, hasScroll, drag
                 )
             }
         }
@@ -813,7 +831,8 @@ private fun LandscapePadZone(
     onAirActiveChange: (Boolean) -> Unit,
     editing: Boolean,
     hasTouchpad: Boolean,
-    hasScroll: Boolean
+    hasScroll: Boolean,
+    drag: LandscapeDrag
 ) {
     val scrollSpeed by settings.scrollSpeed.collectAsState()
     val naturalScroll by settings.naturalScroll.collectAsState()
@@ -834,8 +853,10 @@ private fun LandscapePadZone(
                         startRatio = { pad.split },
                         widthPx = zoneWidthPx,
                         minRatio = 0.5f, maxRatio = 0.92f,
+                        onStart = { drag.dividerActive = true },
                         onPreview = { settings.setItemSplit(pad.id, it) },
-                        onCommit = { settings.setItemSplit(pad.id, it) }
+                        onCommit = { settings.setItemSplit(pad.id, it) },
+                        onFinish = { drag.dividerActive = false }
                     )
                 } else {
                     Spacer(Modifier.width(6.dp))
@@ -1139,14 +1160,20 @@ private fun ItemHost(
     val corner = if (item.kind == ItemKind.KEY) 13.dp else 16.dp
     val editing = edit != null
 
+    // 拿起的放大幅度按"固定的视觉增量"换算：小按钮仍接近 1.07，触控板这类大组件
+    // 用更小的比例，抬手反馈和小按钮一致，又不会因为体积大放大后溢出屏幕。
+    val liftInset = 6.dp
+    val liftScaleX = if (dragging) (1f + liftInset / wDp).coerceAtMost(1.07f) else 1f
+    val liftScaleY = if (dragging) (1f + liftInset / hDp).coerceAtMost(1.07f) else 1f
+
     Box(
         Modifier
             .offset { IntOffset((leftPx + dx).roundToInt(), (topPx + dy).roundToInt()) }
             .size(wDp, hDp)
             .zIndex(if (dragging || resizing) 100f else 0f)
             .graphicsLayer {
-                scaleX = if (dragging) 1.07f else 1f
-                scaleY = if (dragging) 1.07f else 1f
+                scaleX = liftScaleX
+                scaleY = liftScaleY
                 alpha = if (dragging) 0.97f else 1f
             }
             .canvasEdit(item, edit, canvasW, canvasH),
