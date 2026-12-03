@@ -542,8 +542,10 @@ private fun LandscapeCtrlZone(
             verticalArrangement = Arrangement.Center
         ) {
             if (hasVolume) {
-                // 横屏控制区：三个音量按钮横向紧凑排列（− 静音 +）；编辑态和竖屏一样描边
-                Box(Modifier.fillMaxWidth().editFrame(edit, 11.dp)) {
+                // 横屏控制区：三个音量按钮横向排列（− 静音 +）；编辑态和竖屏一样描边。
+                // 固定 56dp 高度，让内部按「均分宽度 vs 可用高度」算出的按钮保持正方形，
+                // 不加高度会退回内容包裹、按钮又变回扁长条。
+                Box(Modifier.fillMaxWidth().height(56.dp).editFrame(edit, 11.dp)) {
                     VolumeBar(Modifier.fillMaxWidth(), onTap, !editing, vertical = false)
                 }
             }
@@ -1224,19 +1226,16 @@ private fun resizeBox(
     val curRows = (item.h / PageGrid.CELL_H).coerceAtLeast(0.5f)
 
     // 各类组件的最小尺寸：方向盘 2×2，触控板整体至少 3×2（内部再保证触控板 2 格、滚动条半格）。
-    // 音量条要能放下「− / 静音 / +」三个按钮，所以排列方向那一维至少 3 格、另一维 1 格即可：
-    // 宽条(4×3 等)缩到 4×1 必须放行，竖条(1×3)仍保持 3 行高，避免太短不好按。
-    val volumeLandscape = item.w >= item.h
+    // 音量条只要求「容积 ≥ 3 格」而不按当前形态锁方向：横条(3×1)与竖条(1×3)可以
+    // 直接沿对角线拖动互相切换，中途允许 2×1 这类临时小尺寸，松手时再补足到 3 格。
     val minCols = when (item.kind) {
         ItemKind.DPAD -> 2
         ItemKind.TOUCHPAD -> 3
-        ItemKind.VOLUME -> if (volumeLandscape) 3 else 1
         else -> 1
     }
     val minRows = when (item.kind) {
         ItemKind.DPAD -> 2
         ItemKind.TOUCHPAD -> 2
-        ItemKind.VOLUME -> if (volumeLandscape) 1 else 3
         else -> 1
     }
 
@@ -1313,6 +1312,14 @@ private fun resizeBox(
         } else {
             c = snapAxis(cols, dCols, minCols).coerceAtMost(gridMaxCols)
             r = snapAxis(rows, dRows, minRows).coerceAtMost(gridMaxRows)
+            // 音量条：容积至少 3 格才能摆下「− / 静音 / +」。
+            // 拖动中允许 2×1 / 1×2 过渡，松手时按长宽比补成 3×1 或 1×3，
+            // 这样横竖两种形态之间可以直接对拖，不需要先松开再拖第二次。
+            if (item.kind == ItemKind.VOLUME && c * r < 3f) {
+                if (c >= r) c = 3f else r = 3f
+                c = c.coerceAtMost(gridMaxCols)
+                r = r.coerceAtMost(gridMaxRows)
+            }
         }
 
         // 判定标准必须是「重叠不比当前更糟」，而不是「完全不许重叠」。
@@ -2598,7 +2605,8 @@ private fun VolumeBar(
         .clip(RoundedCornerShape(16.dp))
         .background(BgSurface)
         .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(16.dp))
-        .padding(horizontal = 6.dp, vertical = 4.dp)
+        // 内边距尽量小，让三个按钮铺满占位格；留 2~4dp 只是为了不贴死容器圆角。
+        .padding(horizontal = 4.dp, vertical = 2.dp)
 
     if (vertical) {
         // 竖屏按 1 列 × 4 格摆放：音量加 / 静音 / 音量减 从上到下
@@ -2626,26 +2634,37 @@ private fun VolumeBar(
         return
     }
 
-    // 横向：三个按钮等宽紧凑排列（音量− / 静音 / 音量+），不再夹「音量」文字
-    Row(container, verticalAlignment = Alignment.CenterVertically) {
-        VolBtn(
-            AppIcons.Remove, "音量−", interactive, Modifier.weight(1f).height(40.dp),
-            repeatable = true,
-            onRepeat = { HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN) }
+    // 横向：三个按钮均分所在区域。按钮尺寸取「均分宽度」与「可用高度」的较小值，
+    // 一是接近正方形（旧实现固定 40dp 高，会被拉成扁长条），
+    // 二是尽量铺满 1 行高的格子（3×1 / 3×2 不再上下留白）。
+    BoxWithConstraints(container.fillMaxSize()) {
+        val gap = 5.dp
+        val btnW = ((maxWidth - gap * 2) / 3).coerceAtLeast(1.dp)
+        val btnH = minOf(btnW, maxHeight)
+        Row(
+            Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN)
-        }
-        Spacer(Modifier.width(5.dp))
-        VolBtn(AppIcons.VolumeOff, "静音", interactive, Modifier.weight(1f).height(40.dp)) {
-            onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_MUTE)
-        }
-        Spacer(Modifier.width(5.dp))
-        VolBtn(
-            Icons.Default.Add, "音量+", interactive, Modifier.weight(1f).height(40.dp),
-            repeatable = true,
-            onRepeat = { HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP) }
-        ) {
-            onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP)
+            VolBtn(
+                AppIcons.Remove, "音量−", interactive, Modifier.size(btnW, btnH),
+                repeatable = true,
+                onRepeat = { HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN) }
+            ) {
+                onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_DOWN)
+            }
+            Spacer(Modifier.width(gap))
+            VolBtn(AppIcons.VolumeOff, "静音", interactive, Modifier.size(btnW, btnH)) {
+                onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_MUTE)
+            }
+            Spacer(Modifier.width(gap))
+            VolBtn(
+                Icons.Default.Add, "音量+", interactive, Modifier.size(btnW, btnH),
+                repeatable = true,
+                onRepeat = { HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP) }
+            ) {
+                onTap(); HidRemoteManager.sendConsumer(HidConstants.CONSUMER_VOLUME_UP)
+            }
         }
     }
 }
