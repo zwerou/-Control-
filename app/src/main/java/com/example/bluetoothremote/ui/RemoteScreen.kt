@@ -362,6 +362,10 @@ private fun LandscapeRemote(
             (maxWidth * 0.24f).coerceIn(96.dp, 240.dp)
         )
         val totalWidthPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val zoneCount = visibleZones.size.coerceAtLeast(1)
+        // 可用宽度去掉栏间分隔条后均分，作为每个 zone 最小宽度的退让上限
+        val gapCount = (visibleZones.size - 1).coerceAtLeast(0)
+        val zoneMinCap = (maxWidth - 8.dp * gapCount) / zoneCount
 
         /** 手指在 Row 坐标系的 x 落在哪个槽位；槽位外返回 -1。 */
         fun slotAt(rowX: Float): Int {
@@ -373,13 +377,21 @@ private fun LandscapeRemote(
 
         /**
          * 三大组件共用的拖动 Modifier：长按/快速移动拿起，跟手，松手带动画互换。
-         * pointer 坐标相对该 zone 自身，graphicsLayer 平移不改变它；落点 = 槽位原点 + 局部 x。
+         *
+         * 必须挂在"不随拖动移动"的外层槽位 Box 上：视觉位移放到内层 Box 用 offset 实现，
+         * 这样 pointerInput 的局部坐标始终稳定，不会像旧版那样被 graphicsLayer 的
+         * scale/translation 反向映射干扰，导致跟手发粘。
+         *
+         * [headerOnly] = true 时只认顶部标题栏区域的按下（按键区用，避免与区内按键拖动冲突）。
          */
-        fun zoneDragModifier(vi: Int): Modifier {
+        val headerH = with(LocalDensity.current) { 26.dp.toPx() }
+        fun zoneDragModifier(vi: Int, headerOnly: Boolean = false): Modifier {
             if (!editing) return Modifier
-            return Modifier.pointerInput(vi) {
+            return Modifier.pointerInput(vi, headerOnly) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    // 按键区：只有按在标题栏上才拿起整块，区内按键交给它们自己的拖动
+                    if (headerOnly && down.position.y > headerH) return@awaitEachGesture
                     down.consume()
                     val downX = down.position.x
                     val downY = down.position.y
@@ -478,59 +490,76 @@ private fun LandscapeRemote(
                 val zoneWeight = visibleWeights.getOrNull(vi) ?: 1f
                 val isDragging = drag.activeIndex == vi
                 val isTarget = editing && drag.activeIndex >= 0 && drag.activeIndex != vi && drag.targetIndex == vi
+                // 各区域最小宽度：和竖屏一样保证组件不变形。方向盘/音量条至少 120dp，
+                // 按键区至少 120dp，触控区(触控板+滚动条)至少 150dp；三区和超过屏宽时按比例退让。
+                val preferredMin = when (zone) {
+                    SettingsStore.LandscapeZone.CTRL -> 120.dp
+                    SettingsStore.LandscapeZone.KEYS -> 120.dp
+                    else -> 150.dp
+                }
+                val minZoneWidth = minOf(preferredMin, zoneMinCap)
+                // 外层槽位：位置固定，只负责捕获手势与记录落点区域，局部坐标始终稳定
                 Box(
                     Modifier
-                        .weight(zoneWeight)
+                        .weight(zoneWeight, fill = false)
+                        .widthIn(min = minZoneWidth)
                         .fillMaxHeight()
                         .onGloballyPositioned { c ->
                             slotLeft[vi] = c.positionInParent().x
                             slotWidth[vi] = c.size.width.toFloat()
                         }
-                        .zIndex(if (isDragging) 20f else 0f)
-                        .graphicsLayer {
-                            translationX = drag.offsets.getOrNull(vi) ?: 0f
-                            translationY = if (isDragging) drag.dy else 0f
-                            val s = if (isDragging) 1.03f else 1f
-                            scaleX = s
-                            scaleY = s
-                        }
-                        .then(zoneDragModifier(vi))
+                        // 按键区只有标题栏能拿起整块，避免与区内按键拖动冲突
+                        .then(zoneDragModifier(vi, headerOnly = zone == SettingsStore.LandscapeZone.KEYS))
                 ) {
-                    LandscapeZoneBox(
-                        zone = zone,
-                        zoneIndex = order.indexOf(zone),
-                        order = order,
-                        page = page,
-                        settings = settings,
-                        nav = nav,
-                        onTap = onTap,
-                        airActive = airActive,
-                        onAirActiveChange = onAirActiveChange,
-                        edit = edit,
-                        dpadSize = dpadSize,
-                        keys = keys,
-                        keyItems = keyItems,
-                        hasDpad = hasDpad,
-                        hasVolume = hasVolume,
-                        hasTouchpad = hasTouchpad,
-                        hasScroll = hasScroll,
-                        drag = drag
-                    )
-                    // 红绿落点提示：目标绿、拖起后悬空红
-                    if (editing && isDragging) {
-                        val ok = drag.targetIndex in visibleZones.indices && drag.targetIndex != vi
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                .border(2.dp, if (ok) OnlineGreen else DangerRed, RoundedCornerShape(14.dp))
+                    // 内层视觉层：跟手位移只放在这里（offset 不改变父级局部坐标），
+                    // 拖动时不再放大，仅用加粗边框提示落点。
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .offset {
+                                IntOffset(
+                                    (drag.offsets.getOrNull(vi) ?: 0f).roundToInt(),
+                                    (if (isDragging) drag.dy else 0f).roundToInt()
+                                )
+                            }
+                            .zIndex(if (isDragging) 20f else 0f)
+                    ) {
+                        LandscapeZoneBox(
+                            zone = zone,
+                            zoneIndex = order.indexOf(zone),
+                            order = order,
+                            page = page,
+                            settings = settings,
+                            nav = nav,
+                            onTap = onTap,
+                            airActive = airActive,
+                            onAirActiveChange = onAirActiveChange,
+                            edit = edit,
+                            dpadSize = dpadSize,
+                            keys = keys,
+                            keyItems = keyItems,
+                            hasDpad = hasDpad,
+                            hasVolume = hasVolume,
+                            hasTouchpad = hasTouchpad,
+                            hasScroll = hasScroll,
+                            drag = drag
                         )
-                    }
-                    if (isTarget) {
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                .border(2.dp, OnlineGreen, RoundedCornerShape(14.dp))
-                        )
+                        // 红绿落点提示：目标绿、拖起后悬空红（加粗边框，不再放大）
+                        if (editing && isDragging) {
+                            val ok = drag.targetIndex in visibleZones.indices && drag.targetIndex != vi
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .border(3.dp, if (ok) OnlineGreen else DangerRed, RoundedCornerShape(14.dp))
+                            )
+                        }
+                        if (isTarget) {
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .border(3.dp, OnlineGreen, RoundedCornerShape(14.dp))
+                            )
+                        }
                     }
                 }
             }
@@ -567,8 +596,6 @@ private fun LandscapeDivider(onDrag: (Float) -> Unit) {
         Modifier
             .width(22.dp)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(7.dp))
-            .background(Accent.copy(alpha = 0.26f))
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -630,7 +657,9 @@ private fun LandscapeZoneBox(
         else -> "触控区"
     }
     Column(Modifier.fillMaxSize()) {
-        if (editing) {
+        // 只有按键区保留标题栏：区内按键也要单独拖动换位，整块换位改由标题栏承担；
+        // 控制区 / 触控区没有内部拖动冲突，整块本身就是抓手，不再显示标题。
+        if (editing && zone == SettingsStore.LandscapeZone.KEYS) {
             LandscapeZoneHeader(label = zoneLabel)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -723,8 +752,6 @@ private fun PadSplitHandle(
         modifier
             .width(22.dp)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(7.dp))
-            .background(Accent.copy(alpha = 0.26f))
             .onGloballyPositioned { coords.value = it }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -1337,17 +1364,20 @@ private fun resizeBox(
     val curCols = (item.w / PageGrid.CELL_W).coerceAtLeast(0.5f)
     val curRows = (item.h / PageGrid.CELL_H).coerceAtLeast(0.5f)
 
-    // 各类组件的最小尺寸：方向盘 2×2，触控板整体至少 3×2（内部再保证触控板 2 格、滚动条半格），
-    // 音量条至少 1×3（竖条太短不好按）
+    // 各类组件的最小尺寸：方向盘 2×2，触控板整体至少 3×2（内部再保证触控板 2 格、滚动条半格）。
+    // 音量条要能放下「− / 静音 / +」三个按钮，所以排列方向那一维至少 3 格、另一维 1 格即可：
+    // 宽条(4×3 等)缩到 4×1 必须放行，竖条(1×3)仍保持 3 行高，避免太短不好按。
+    val volumeLandscape = item.w >= item.h
     val minCols = when (item.kind) {
         ItemKind.DPAD -> 2
         ItemKind.TOUCHPAD -> 3
+        ItemKind.VOLUME -> if (volumeLandscape) 3 else 1
         else -> 1
     }
     val minRows = when (item.kind) {
         ItemKind.DPAD -> 2
         ItemKind.TOUCHPAD -> 2
-        ItemKind.VOLUME -> 3
+        ItemKind.VOLUME -> if (volumeLandscape) 1 else 3
         else -> 1
     }
 
