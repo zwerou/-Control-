@@ -62,6 +62,8 @@ fun AppRoot(settings: SettingsStore) {
     // 布局编辑：关闭 / 编辑
     var editMode by remember { mutableStateOf(EditMode.OFF) }
     var picker by remember { mutableStateOf<PickerState?>(null) }
+    // HID 注册失败说明框：点状态栏「重试」时先解释原因，再决定是否重试
+    var showHidHelp by remember { mutableStateOf(false) }
     val dragState = remember { DragState() }
     val currentPage by settings.activePage.collectAsState()
 
@@ -169,7 +171,10 @@ fun AppRoot(settings: SettingsStore) {
                 statusText = statusText,
                 needsRetry = needsRetry,
                 editMode = editMode,
-                onRetry = { HidRemoteManager.retryRegister() },
+                onRetry = {
+                    if (hidState is HidRemoteManager.HidState.Error) showHidHelp = true
+                    else HidRemoteManager.retryRegister()
+                },
                 onBack = { page = Page.Remote },
                 onSwitch = { overlay = 3 },
                 onEdit = {
@@ -211,6 +216,18 @@ fun AppRoot(settings: SettingsStore) {
         if (overlay == 1) FloatingKeyboardPanel(settings) { overlay = 0 }
         if (overlay == 2) FloatingShortcutPanel(settings) { overlay = 0 }
         if (overlay == 3) PageMenuOverlay(settings) { overlay = 0 }
+
+        // HID 注册失败的原因说明
+        if (showHidHelp) {
+            HidHelpDialog(
+                huaweiSuspected = (hidState as? HidRemoteManager.HidState.Error)?.huaweiSuspected == true,
+                onDismiss = { showHidHelp = false },
+                onRetry = {
+                    showHidHelp = false
+                    HidRemoteManager.retryRegister()
+                }
+            )
+        }
 
         // 功能 / 组件 / 详情面板
         when (val ps = picker) {
@@ -493,4 +510,49 @@ private fun StatusLine(
             )
         }
     }
+}
+
+/** HID 注册失败说明：列出常见原因，疑似华为/鸿蒙设备时把兼容环境置顶。 */
+@Composable
+private fun HidHelpDialog(
+    huaweiSuspected: Boolean,
+    onDismiss: () -> Unit,
+    onRetry: () -> Unit
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("HID 注册失败", color = TextPrimary) },
+        text = {
+            Column {
+                if (huaweiSuspected) {
+                    Text(
+                        "检测到华为 / 荣耀设备，如果你在鸿蒙系统上通过「卓易通」等兼容环境打开本应用，",
+                        color = DangerRed, fontSize = 14.sp, fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        "这类兼容环境通常无法注册蓝牙 HID（把手机模拟成键盘 / 鼠标）。请改用原生安卓设备，或等待兼容层适配。",
+                        color = TextSecondary, fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text("其他可能原因：", color = TextTertiary, fontSize = 12.sp)
+                }
+                Text(
+                    "• 其他蓝牙鼠标 / 键盘类 App 占用了 HID，退出后重试\n" +
+                            "• 蓝牙刚开关或状态异常，关开蓝牙后重试\n" +
+                            "• 应用上次未正常退出，重启应用或手机后重试",
+                    color = TextSecondary, fontSize = 13.sp
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onRetry) {
+                Text("重试注册", color = Accent)
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text("知道了", color = TextSecondary)
+            }
+        }
+    )
 }

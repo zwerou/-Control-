@@ -39,7 +39,8 @@ object HidRemoteManager {
         data object Registering : HidState
         data object Registered : HidState
         data class Connected(val deviceName: String) : HidState
-        data class Error(val message: String) : HidState
+        /** huaweiSuspected 仅用于失败说明文案排序，不参与任何功能判断。 */
+        data class Error(val message: String, val huaweiSuspected: Boolean = false) : HidState
     }
 
     private var appContext: Context? = null
@@ -325,6 +326,20 @@ object HidRemoteManager {
         }, delayMs)
     }
 
+    /**
+     * 疑似华为/荣耀设备（含鸿蒙卓易通容器）。
+     * 仅用于注册失败时把「兼容环境可能不支持 HID」这条提示排到最前，
+     * 不参与任何连接/注册逻辑判断，避免误伤普通安卓机。
+     */
+    private fun isHuaweiDevice(): Boolean {
+        val maker = Build.MANUFACTURER.orEmpty()
+        val brand = Build.BRAND.orEmpty()
+        return listOf(maker, brand).any {
+            it.contains("HUAWEI", true) || it.contains("HONOR", true) ||
+                    it.contains("华为", true) || it.contains("荣耀", true)
+        }
+    }
+
     private fun registerHidApp() {
         val hid = hidDevice ?: return
         synchronized(regLock) {
@@ -359,7 +374,10 @@ object HidRemoteManager {
                         initializing = false
                         registering = false
                     }
-                    _state.value = HidState.Error("HID 注册失败，点状态栏重试")
+                    _state.value = HidState.Error(
+                        "HID 注册失败，点看原因",
+                        huaweiSuspected = isHuaweiDevice()
+                    )
                 }
             }, 350)
         }
