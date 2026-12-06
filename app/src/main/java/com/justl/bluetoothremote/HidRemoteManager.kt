@@ -39,8 +39,8 @@ object HidRemoteManager {
         data object Registering : HidState
         data object Registered : HidState
         data class Connected(val deviceName: String) : HidState
-        /** huaweiSuspected 仅用于失败说明文案排序，不参与任何功能判断。 */
-        data class Error(val message: String, val huaweiSuspected: Boolean = false) : HidState
+        /** compatSuspected 仅用于失败说明文案排序，不参与任何功能判断。 */
+        data class Error(val message: String, val compatSuspected: Boolean = false) : HidState
     }
 
     private var appContext: Context? = null
@@ -327,17 +327,26 @@ object HidRemoteManager {
     }
 
     /**
-     * 疑似华为/荣耀设备（含鸿蒙卓易通容器）。
-     * 仅用于注册失败时把「兼容环境可能不支持 HID」这条提示排到最前，
-     * 不参与任何连接/注册逻辑判断，避免误伤普通安卓机。
+     * 疑似鸿蒙兼容环境（卓易通 / 出境易容器）。
+     * 只用安装来源包名判断：卓易通容器里 Build.MANUFACTURER/BRAND/MODEL 都是通用安卓值，识别不出来，
+     * 但安装本应用的来源包名是 com.zhuoyi.appstore.lite（出境易同理），这是可靠信号。
+     * 仅用于注册失败时把「兼容环境可能不支持 HID」这条提示排到最前，不参与任何连接/注册逻辑。
      */
-    private fun isHuaweiDevice(): Boolean {
-        val maker = Build.MANUFACTURER.orEmpty()
-        val brand = Build.BRAND.orEmpty()
-        return listOf(maker, brand).any {
-            it.contains("HUAWEI", true) || it.contains("HONOR", true) ||
-                    it.contains("华为", true) || it.contains("荣耀", true)
+    private fun isCompatEnvSuspected(): Boolean {
+        val ctx = appContext ?: return false
+        val installer = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                ctx.packageManager.getInstallSourceInfo(ctx.packageName).installingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.packageManager.getInstallerPackageName(ctx.packageName)
+            }
+        } catch (e: Exception) {
+            null
         }
+        val pkg = installer.orEmpty()
+        return pkg.contains("zhuoyi", true) || pkg.contains("chujingyi", true) ||
+                pkg.contains("harmony", true) || pkg.contains("hongmeng", true)
     }
 
     private fun registerHidApp() {
@@ -376,7 +385,7 @@ object HidRemoteManager {
                     }
                     _state.value = HidState.Error(
                         "HID 注册失败，点看原因",
-                        huaweiSuspected = isHuaweiDevice()
+                        compatSuspected = isCompatEnvSuspected()
                     )
                 }
             }, 350)

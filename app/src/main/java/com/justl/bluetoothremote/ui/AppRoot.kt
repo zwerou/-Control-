@@ -220,7 +220,7 @@ fun AppRoot(settings: SettingsStore) {
         // HID 注册失败的原因说明
         if (showHidHelp) {
             HidHelpDialog(
-                huaweiSuspected = (hidState as? HidRemoteManager.HidState.Error)?.huaweiSuspected == true,
+                compatSuspected = (hidState as? HidRemoteManager.HidState.Error)?.compatSuspected == true,
                 onDismiss = { showHidHelp = false },
                 onRetry = {
                     showHidHelp = false
@@ -512,10 +512,10 @@ private fun StatusLine(
     }
 }
 
-/** HID 注册失败说明：列出常见原因，疑似华为/鸿蒙设备时把兼容环境置顶。 */
+/** HID 注册失败说明：列出常见原因，疑似鸿蒙兼容环境时把兼容环境置顶。 */
 @Composable
 private fun HidHelpDialog(
-    huaweiSuspected: Boolean,
+    compatSuspected: Boolean,
     onDismiss: () -> Unit,
     onRetry: () -> Unit
 ) {
@@ -524,13 +524,13 @@ private fun HidHelpDialog(
         title = { Text("HID 注册失败", color = TextPrimary) },
         text = {
             Column {
-                if (huaweiSuspected) {
+                if (compatSuspected) {
                     Text(
-                        "检测到华为 / 荣耀设备，如果你在鸿蒙系统上通过「卓易通」等兼容环境打开本应用，",
+                        "检测到本应用运行在鸿蒙兼容环境（卓易通 / 出境易）中。",
                         color = DangerRed, fontSize = 14.sp, fontWeight = FontWeight.Medium
                     )
                     Text(
-                        "这类兼容环境通常无法注册蓝牙 HID（把手机模拟成键盘 / 鼠标）。请改用原生安卓设备，或等待兼容层适配。",
+                        "这类容器通常无法注册蓝牙 HID（把手机模拟成键盘 / 鼠标），重试也无法解决。请改用原生安卓设备，或等待兼容层适配。",
                         color = TextSecondary, fontSize = 13.sp
                     )
                     Spacer(Modifier.height(10.dp))
