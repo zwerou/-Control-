@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +19,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.justl.bluetoothremote.ui.AppRoot
 import com.justl.bluetoothremote.ui.theme.RemoteTheme
+import com.justl.bluetoothremote.ui.theme.setBurnSafe
 
 class MainActivity : ComponentActivity() {
 
@@ -51,10 +53,13 @@ class MainActivity : ComponentActivity() {
                 val rotation by settings.allowRotation.collectAsState()
                 val fullscreen by settings.startFullscreen.collectAsState()
                 val autoReconnect by settings.reconnectOnStart.collectAsState()
-                LaunchedEffect(rotation, fullscreen) { applyWindowSettings() }
+                val keepAwake by settings.keepAwake.collectAsState()
+                val burnSafe by settings.burnSafe.collectAsState()
+                LaunchedEffect(rotation, fullscreen, keepAwake) { applyWindowSettings() }
                 LaunchedEffect(autoReconnect) {
                     HidRemoteManager.autoReconnectEnabled = autoReconnect
                 }
+                LaunchedEffect(burnSafe) { setBurnSafe(burnSafe) }
                 AppRoot(settings = settings)
             }
         }
@@ -79,6 +84,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyWindowSettings() {
+        // 防止熄屏：遥控过程中保持屏幕常亮；关闭后即时恢复系统默认休眠
+        if (settings.keepAwake.value) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+
         requestedOrientation = if (settings.allowRotation.value)
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         else

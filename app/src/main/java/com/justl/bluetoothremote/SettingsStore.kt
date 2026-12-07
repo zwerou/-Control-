@@ -161,6 +161,14 @@ class SettingsStore(context: Context) {
     private val _reconnectOnStart = MutableStateFlow(bool("reconnectOnStart", true))
     val reconnectOnStart: StateFlow<Boolean> = _reconnectOnStart.asStateFlow()
 
+    /** 防止熄屏：遥控时保持屏幕常亮（默认关闭）。 */
+    private val _keepAwake = MutableStateFlow(bool("keepAwake", false))
+    val keepAwake: StateFlow<Boolean> = _keepAwake.asStateFlow()
+
+    /** 防烧屏：把所有亮色元素压暗为低亮度配色（默认关闭）。 */
+    private val _burnSafe = MutableStateFlow(bool("burnSafe", false))
+    val burnSafe: StateFlow<Boolean> = _burnSafe.asStateFlow()
+
     // ---------- 多页面（自由画布） ----------
     private val PAGES_KEY = "control_pages_v2"
     private val ACTIVE_PAGE_KEY = "active_page_id_v2"
@@ -702,6 +710,8 @@ class SettingsStore(context: Context) {
     fun setAllowRotation(v: Boolean) { _allowRotation.value = v; save { putBoolean("allowRotation", v) } }
     fun setStartFullscreen(v: Boolean) { _startFullscreen.value = v; save { putBoolean("startFullscreen", v) } }
     fun setReconnectOnStart(v: Boolean) { _reconnectOnStart.value = v; save { putBoolean("reconnectOnStart", v) } }
+    fun setKeepAwake(v: Boolean) { _keepAwake.value = v; save { putBoolean("keepAwake", v) } }
+    fun setBurnSafe(v: Boolean) { _burnSafe.value = v; save { putBoolean("burnSafe", v) } }
 
     fun resetAll() {
         save {
@@ -715,6 +725,7 @@ class SettingsStore(context: Context) {
             putString("volumeUpAction", "vol_up"); putString("volumeDownAction", "vol_down")
             putBoolean("allowRotation", true); putBoolean("startFullscreen", true)
             putBoolean("reconnectOnStart", true)
+            putBoolean("keepAwake", false); putBoolean("burnSafe", false)
             // 横屏三栏顺序 / 宽度一并恢复默认（提示中已明确会清除布局）
             putString("landscapeOrder", LandscapeZone.DEFAULT_ORDER.joinToString(","))
             putString("landscapeWeights", "1.0,1.0,1.5")
@@ -731,6 +742,7 @@ class SettingsStore(context: Context) {
         _volumeUpAction.value = "vol_up"; _volumeDownAction.value = "vol_down"
         _allowRotation.value = true; _startFullscreen.value = true
         _reconnectOnStart.value = true
+        _keepAwake.value = false; _burnSafe.value = false
         _landscapeOrder.value = LandscapeZone.DEFAULT_ORDER
         _landscapeWeights.value = listOf(1f, 1f, 1.5f)
         _pages.value = ControlPage.BUILT_IN

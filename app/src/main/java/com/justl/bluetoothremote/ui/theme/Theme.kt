@@ -10,26 +10,25 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-private val DarkColors = darkColorScheme(
-    primary = Accent,
-    onPrimary = Color(0xFF0B0E14),
-    primaryContainer = AccentDeep,
-    onPrimaryContainer = TextPrimary,
-    secondary = AccentAlt,
-    onSecondary = Color(0xFF0B0E14),
-    background = BgBase,
-    onBackground = TextPrimary,
-    surface = BgSurface,
-    onSurface = TextPrimary,
-    surfaceVariant = BgSurface2,
-    onSurfaceVariant = TextSecondary,
-    outline = BgElevated,
-    error = DangerRed
-)
-
-/** 固定深色主题，简洁专注。 */
+/** 固定深色主题，简洁专注。调色板随防烧屏开关切换，此处在组合期读取以触发刷新。 */
 @Composable
 fun RemoteTheme(content: @Composable () -> Unit) {
+    val darkColors = darkColorScheme(
+        primary = Accent,
+        onPrimary = Color(0xFF0B0E14),
+        primaryContainer = AccentDeep,
+        onPrimaryContainer = TextPrimary,
+        secondary = AccentAlt,
+        onSecondary = Color(0xFF0B0E14),
+        background = BgBase,
+        onBackground = TextPrimary,
+        surface = BgSurface,
+        onSurface = TextPrimary,
+        surfaceVariant = BgSurface2,
+        onSurfaceVariant = TextSecondary,
+        outline = BgElevated,
+        error = DangerRed
+    )
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -42,5 +41,5 @@ fun RemoteTheme(content: @Composable () -> Unit) {
             }
         }
     }
-    MaterialTheme(colorScheme = DarkColors, content = content)
+    MaterialTheme(colorScheme = darkColors, content = content)
 }

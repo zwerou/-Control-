@@ -65,6 +65,8 @@ fun SettingsScreen(settings: SettingsStore) {
     val reconnect by settings.reconnectOnStart.collectAsState()
     val rotation by settings.allowRotation.collectAsState()
     val fullscreen by settings.startFullscreen.collectAsState()
+    val keepAwake by settings.keepAwake.collectAsState()
+    val burnSafe by settings.burnSafe.collectAsState()
 
     var showReset by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
@@ -270,6 +272,14 @@ fun SettingsScreen(settings: SettingsStore) {
             DividerLine()
             SwitchSetting("启动全屏", "隐藏状态栏，获得更大操作区域", fullscreen) {
                 settings.setStartFullscreen(it)
+            }
+            DividerLine()
+            SwitchSetting("防止熄屏", "遥控时屏幕保持常亮，不再自动熄灭（会增加耗电）", keepAwake) {
+                settings.setKeepAwake(it)
+            }
+            DividerLine()
+            SwitchSetting("防烧屏", "把所有亮色元素调暗为低亮度配色，减少 OLED 长时间显示留下的残影；关闭即恢复原配色", burnSafe) {
+                settings.setBurnSafe(it)
             }
         }
 
