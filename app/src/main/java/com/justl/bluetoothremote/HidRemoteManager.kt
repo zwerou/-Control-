@@ -531,7 +531,7 @@ object HidRemoteManager {
         val connState = try { hid.getConnectionState(device) } catch (e: Exception) { -1 }
         if (connState == BluetoothProfile.STATE_CONNECTED) {
             connectedDevice = device
-            _state.value = HidState.Connected(device.name ?: "已连接设备")
+            _state.value = HidState.Connected(safeDeviceName(device))
             return
         }
         // HID 一次只能连一个主机：已连着别的设备时，先断开旧设备，
@@ -543,7 +543,7 @@ object HidRemoteManager {
             try { hid.disconnect(current) } catch (e: Exception) {
                 android.util.Log.w("HidRemote", "断开旧设备失败", e)
             }
-            _lastMessage.value = "正在切换到 ${device.name ?: "设备"}…"
+            _lastMessage.value = "正在切换到 ${safeDeviceName(device)}…"
             return
         }
         val now = System.currentTimeMillis()
@@ -557,7 +557,7 @@ object HidRemoteManager {
             connectFailedAt[device.address] = now
             _lastMessage.value = "主动连接被拒绝：请在手机点“让手机可被发现”，再从电脑侧添加设备"
         } else {
-            _lastMessage.value = "正在连接 ${device.name ?: "设备"}…"
+            _lastMessage.value = "正在连接 ${safeDeviceName(device)}…"
         }
     }
 
