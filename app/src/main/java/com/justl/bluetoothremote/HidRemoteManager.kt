@@ -738,19 +738,24 @@ object HidRemoteManager {
         else -> 0
     }
 
-    /** 发一次鼠标单击（含点击保护）：独立中键、音量映射单击、sendHidAction 共用。 */
+    /** 右键不双击，无需点击保护；清除保护窗口让飞鼠光标立即恢复全速。左/中键保留保护以对齐双击落点。 */
+    private fun prepareAirClickGuard(bit: Int) {
+        if (bit == HidReportBuilder.MOUSE_RIGHT) clearAirClickGuard() else guardAirClick()
+    }
+
+    /** 发一次鼠标单击：独立中键、音量映射单击、sendHidAction 共用。 */
     fun sendMouseActionClick(action: ButtonAction) {
         val bit = mouseBit(action)
         if (bit == 0) return
-        guardAirClick()
+        prepareAirClickGuard(bit)
         sendMouseClick(bit)
     }
 
-    /** 按下鼠标键（含点击保护），返回按下的键位供松手时释放。 */
+    /** 按下鼠标键，返回按下的键位供松手时释放。 */
     fun sendMouseActionDown(action: ButtonAction): Int {
         val bit = mouseBit(action)
         if (bit == 0) return 0
-        guardAirClick()
+        prepareAirClickGuard(bit)
         sendMouseButton(bit, true)
         return bit
     }
