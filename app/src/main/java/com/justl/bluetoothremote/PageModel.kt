@@ -125,7 +125,7 @@ enum class ButtonAction(
     PAD_START("pad_start", "手柄 菜单键", "Menu / Start", "", PressMode.HOLD, keyFace = "MENU", padBit = 7),
     PAD_LS("pad_ls", "手柄 L3", "左摇杆按下", "", PressMode.HOLD, keyFace = "L3", padBit = 8),
     PAD_RS("pad_rs", "手柄 R3", "右摇杆按下", "", PressMode.HOLD, keyFace = "R3", padBit = 9),
-    PAD_GUIDE("pad_guide", "手柄 Guide", "Xbox / 主页键", "", PressMode.HOLD, keyFace = "GUIDE", padBit = 10),
+    PAD_GUIDE("pad_guide", "手柄 Guide", "Xbox / 主页键", "", PressMode.HOLD, keyFace = "G", padBit = 10),
     // 扳机只发 Z / Rz 轴，不占按钮位
     PAD_LT("pad_lt", "手柄 LT", "左扳机", "", PressMode.HOLD, keyFace = "LT", triggerIndex = 0),
     PAD_RT("pad_rt", "手柄 RT", "右扳机", "", PressMode.HOLD, keyFace = "RT", triggerIndex = 1),
@@ -1208,12 +1208,12 @@ data class ControlPage(
                 // 顶部肩键：左 LT / LB，右 RB / RT；正中间是手柄主页键（Guide）
                 landKey(ButtonAction.PAD_LT, 0.05f, 0.115f, 0.075f, 0.13f),
                 landKey(ButtonAction.PAD_LB, 0.14f, 0.115f, 0.075f, 0.13f),
-                landKey(ButtonAction.PAD_GUIDE, 0.5f, 0.115f, 0.05f, 0.10f),
+                landKey(ButtonAction.PAD_GUIDE, 0.5f, 0.115f, 0.06f, 0.10f),
                 landKey(ButtonAction.PAD_RB, 0.835f, 0.115f, 0.075f, 0.13f),
                 landKey(ButtonAction.PAD_RT, 0.925f, 0.115f, 0.075f, 0.13f),
                 // 视图 / 菜单键在主页键两侧，和真实手柄一致
-                landKey(ButtonAction.PAD_SELECT, 0.44f, 0.115f, 0.05f, 0.10f),
-                landKey(ButtonAction.PAD_START, 0.56f, 0.115f, 0.05f, 0.10f),
+                landKey(ButtonAction.PAD_SELECT, 0.43f, 0.115f, 0.05f, 0.10f),
+                landKey(ButtonAction.PAD_START, 0.57f, 0.115f, 0.05f, 0.10f),
                 // 主区：左摇杆 → 十字键 → 右摇杆 → ABXY
                 landWidget(ItemKind.JOYSTICK, 0.115f, 0.60f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f),
                 landWidget(ItemKind.DPAD, 0.355f, 0.60f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f, mode = 1),
