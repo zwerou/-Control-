@@ -541,7 +541,8 @@ object HidRemoteManager {
      * 注意不能在这里调 setScanMode，系统对话框已经替我们开好了。
      */
     fun onDiscoverableGranted(grantedSeconds: Int) {
-        val seconds = grantedSeconds.coerceIn(1, 300)
+        // 个别 ROM 会忽略时长参数、按自己的上限授予；这里统一压到 60 秒内
+        val seconds = grantedSeconds.coerceIn(1, discoverableSeconds)
         val end = System.currentTimeMillis() + seconds * 1000L
         discoverEndMs = end
         // 只有可发现窗口（+ 配对宽限）内配对的设备才自动进白名单
