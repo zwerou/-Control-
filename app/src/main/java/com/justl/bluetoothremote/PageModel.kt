@@ -7,7 +7,7 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
- * 页面模型：自由画布 + 5×9 网格。
+ * 页面模型：自由画布 + 5×10 网格。
  *
  * 每个页面由一组 [PageItem] 组成，位置与尺寸都用**归一化坐标**（0..1）描述，
  * 但会吸附到 [PageGrid] 定义的网格上：横向 5 格、竖向 9 格。
@@ -20,9 +20,9 @@ import kotlin.math.roundToInt
  */
 object PageGrid {
     const val COLS = 5
-    const val ROWS = 9
+    const val ROWS = 10
     const val CELL_W = 1f / COLS   // 0.2
-    const val CELL_H = 1f / ROWS   // ≈0.111
+    const val CELL_H = 1f / ROWS   // 0.1
 
     /** 第 col 列（跨 spanX 格）的中心横坐标。 */
     fun cx(col: Int, spanX: Int = 1): Float = (col + spanX / 2f) * CELL_W
@@ -57,7 +57,9 @@ enum class ButtonAction(
     /** 非 0 时直接按这个 HID 键码发送，字母 / 数字 / F 键共用同一条发送逻辑。 */
     val hidKey: Int = 0,
     /** 组合键的修饰键位（Ctrl / Shift / Alt / Win），与 hidKey 一起发送。 */
-    val mod: Int = 0
+    val mod: Int = 0,
+    /** 手柄按钮索引 0..15（-1 = 非手柄键）：按下发 Report 4 的对应 bit。 */
+    val padBit: Int = -1
 ) {
     // ---- 功能键 F1–F12 ----
     F1("f1", "F1", "", "", PressMode.CLICK, hidKey = HidReportBuilder.KEY_F1),
@@ -84,7 +86,7 @@ enum class ButtonAction(
     // ---- 演示 / 翻页 ----
     PAGE_UP("page_up", "PgUp", "上一页", "page_up", PressMode.CLICK),
     PAGE_DOWN("page_down", "PgDn", "下一页", "page_down", PressMode.CLICK),
-    BLACK_SCREEN("black", "B", "黑屏", "", PressMode.CLICK),
+    BLACK_SCREEN("black", "黑屏", "", "black_screen", PressMode.CLICK, keyFace = "B"),
 
     // ---- 媒体 ----
     PLAY_PAUSE("play_pause", "播放", "", "play_pause", PressMode.CLICK),
@@ -106,11 +108,27 @@ enum class ButtonAction(
     ANDROID_BACK("android_back", "安卓返回", "", "android_back", PressMode.CLICK),
     ANDROID_HOME("android_home", "安卓主页", "", "android_home", PressMode.CLICK),
     ANDROID_TASKS("android_tasks", "安卓任务", "", "android_tasks", PressMode.CLICK),
+    ANDROID_POWER("android_power", "电源", "锁屏 / 睡眠", "power", PressMode.CLICK),
+    ANDROID_MENU("android_menu", "菜单", "选项菜单", "menu", PressMode.CLICK),
 
-    // ---- 鼠标：三个键共用同款鼠标图标，靠文字区分 ----
-    LEFT_CLICK("left_click", "左键", "", "mouse", PressMode.CLICK),
-    MIDDLE_CLICK("middle_click", "中键", "", "mouse", PressMode.CLICK),
-    RIGHT_CLICK("right_click", "右键", "", "mouse", PressMode.CLICK),
+    // ---- 游戏手柄按钮（HID Report 4，按住保持、松手释放）----
+    PAD_A("pad_a", "手柄 A", "", "", PressMode.HOLD, keyFace = "A", padBit = 0),
+    PAD_B("pad_b", "手柄 B", "", "", PressMode.HOLD, keyFace = "B", padBit = 1),
+    PAD_X("pad_x", "手柄 X", "", "", PressMode.HOLD, keyFace = "X", padBit = 3),
+    PAD_Y("pad_y", "手柄 Y", "", "", PressMode.HOLD, keyFace = "Y", padBit = 4),
+    PAD_LB("pad_lb", "手柄 LB", "", "", PressMode.HOLD, keyFace = "LB", padBit = 6),
+    PAD_RB("pad_rb", "手柄 RB", "", "", PressMode.HOLD, keyFace = "RB", padBit = 7),
+    PAD_LT("pad_lt", "手柄 LT", "", "", PressMode.HOLD, keyFace = "LT", padBit = 8),
+    PAD_RT("pad_rt", "手柄 RT", "", "", PressMode.HOLD, keyFace = "RT", padBit = 9),
+    PAD_LS("pad_ls", "手柄 L3", "", "", PressMode.HOLD, keyFace = "L3", padBit = 10),
+    PAD_RS("pad_rs", "手柄 R3", "", "", PressMode.HOLD, keyFace = "R3", padBit = 11),
+    PAD_START("pad_start", "手柄 Start", "", "", PressMode.HOLD, keyFace = "START", padBit = 12),
+    PAD_SELECT("pad_select", "手柄 Select", "", "", PressMode.HOLD, keyFace = "SEL", padBit = 13),
+
+    // ---- 鼠标：同一套鼠标外形，左 / 中 / 右键各自高亮对应位置 ----
+    LEFT_CLICK("left_click", "左键", "", "mouse_left", PressMode.CLICK),
+    MIDDLE_CLICK("middle_click", "中键", "", "mouse_middle", PressMode.CLICK),
+    RIGHT_CLICK("right_click", "右键", "", "mouse_right", PressMode.CLICK),
     SCROLL_UP("scroll_up", "上滚", "", "scroll_up", PressMode.REPEAT),
     SCROLL_DOWN("scroll_down", "下滚", "", "scroll_down", PressMode.REPEAT),
 
@@ -172,55 +190,128 @@ enum class ButtonAction(
     SLASH("sym_slash", "斜杠", "", "", PressMode.CLICK, keyFace = "/", hidKey = HidReportBuilder.KEY_SLASH),
 
     // ---- 编辑 / 导航 ----
-    INSERT("insert", "插入", "", "", PressMode.CLICK, keyFace = "Ins", hidKey = HidReportBuilder.KEY_INSERT),
-    HOME_KEY("home", "回到行首", "", "", PressMode.CLICK, keyFace = "Home", hidKey = HidReportBuilder.KEY_HOME),
-    END_KEY("end", "跳到行尾", "", "", PressMode.CLICK, keyFace = "End", hidKey = HidReportBuilder.KEY_END),
+    INSERT("insert", "插入", "", "insert", PressMode.CLICK, keyFace = "Ins", hidKey = HidReportBuilder.KEY_INSERT),
+    HOME_KEY("home", "回到行首", "", "line_home", PressMode.CLICK, keyFace = "Home", hidKey = HidReportBuilder.KEY_HOME),
+    END_KEY("end", "跳到行尾", "", "line_end", PressMode.CLICK, keyFace = "End", hidKey = HidReportBuilder.KEY_END),
     ARROW_UP("arrow_up", "方向上", "", "", PressMode.CLICK, keyFace = "↑", hidKey = HidReportBuilder.KEY_UP_ARROW),
     ARROW_DOWN("arrow_down", "方向下", "", "", PressMode.CLICK, keyFace = "↓", hidKey = HidReportBuilder.KEY_DOWN_ARROW),
     ARROW_LEFT("arrow_left", "方向左", "", "", PressMode.CLICK, keyFace = "←", hidKey = HidReportBuilder.KEY_LEFT_ARROW),
     ARROW_RIGHT("arrow_right", "方向右", "", "", PressMode.CLICK, keyFace = "→", hidKey = HidReportBuilder.KEY_RIGHT_ARROW),
-    CAPS_LOCK("caps", "大写锁定", "", "", PressMode.CLICK, keyFace = "Caps", hidKey = HidReportBuilder.KEY_CAPS_LOCK),
-    PRINT_SCREEN("print_screen", "截屏", "", "", PressMode.CLICK, keyFace = "PrtSc", hidKey = HidReportBuilder.KEY_PRINT_SCREEN),
+    CAPS_LOCK("caps", "大写锁定", "", "caps_lock", PressMode.CLICK, keyFace = "Caps", hidKey = HidReportBuilder.KEY_CAPS_LOCK),
+    PRINT_SCREEN("print_screen", "截屏", "", "print", PressMode.CLICK, keyFace = "PrtSc", hidKey = HidReportBuilder.KEY_PRINT_SCREEN),
 
     // ---- 常用组合键：hidKey + mod 一次发完 ----
-    COPY("copy", "复制", "Ctrl+C", "", PressMode.CLICK,
+    COPY("copy", "复制", "Ctrl+C", "copy", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_C, mod = HidReportBuilder.MOD_LEFT_CTRL),
-    PASTE("paste", "粘贴", "Ctrl+V", "", PressMode.CLICK,
+    PASTE("paste", "粘贴", "Ctrl+V", "paste", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_V, mod = HidReportBuilder.MOD_LEFT_CTRL),
-    CUT("cut", "剪切", "Ctrl+X", "", PressMode.CLICK,
+    CUT("cut", "剪切", "Ctrl+X", "cut", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_X, mod = HidReportBuilder.MOD_LEFT_CTRL),
-    UNDO("undo", "撤销", "Ctrl+Z", "", PressMode.CLICK,
+    UNDO("undo", "撤销", "Ctrl+Z", "undo", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_Z, mod = HidReportBuilder.MOD_LEFT_CTRL),
-    REDO("redo", "重做", "Ctrl+Y", "", PressMode.CLICK,
+    REDO("redo", "重做", "Ctrl+Y", "redo", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_Y, mod = HidReportBuilder.MOD_LEFT_CTRL),
-    SELECT_ALL("select_all", "全选", "Ctrl+A", "", PressMode.CLICK,
+    SELECT_ALL("select_all", "全选", "Ctrl+A", "select_all", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_A, mod = HidReportBuilder.MOD_LEFT_CTRL),
-    SAVE("save", "保存", "Ctrl+S", "", PressMode.CLICK,
+    SAVE("save", "保存", "Ctrl+S", "save", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_S, mod = HidReportBuilder.MOD_LEFT_CTRL),
-    FIND("find", "查找", "Ctrl+F", "", PressMode.CLICK,
+    FIND("find", "查找", "Ctrl+F", "find", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_F, mod = HidReportBuilder.MOD_LEFT_CTRL),
-    NEW_TAB("new_tab", "新标签", "Ctrl+T", "", PressMode.CLICK,
+    NEW_TAB("new_tab", "新标签", "Ctrl+T", "new_tab", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_T, mod = HidReportBuilder.MOD_LEFT_CTRL),
-    CLOSE_TAB("close_tab", "关标签", "Ctrl+W", "", PressMode.CLICK,
+    CLOSE_TAB("close_tab", "关标签", "Ctrl+W", "close_tab", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_W, mod = HidReportBuilder.MOD_LEFT_CTRL),
-    REOPEN_TAB("reopen_tab", "恢复标签", "Ctrl+Shift+T", "", PressMode.CLICK,
+    REOPEN_TAB("reopen_tab", "恢复标签", "Ctrl+Shift+T", "reopen_tab", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_T,
         mod = HidReportBuilder.MOD_LEFT_CTRL or HidReportBuilder.MOD_LEFT_SHIFT),
-    TASK_MGR("task_mgr", "任务管理", "Ctrl+Shift+Esc", "", PressMode.CLICK,
+    TASK_MGR("task_mgr", "任务管理", "Ctrl+Shift+Esc", "task_mgr", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_ESC,
         mod = HidReportBuilder.MOD_LEFT_CTRL or HidReportBuilder.MOD_LEFT_SHIFT),
-    ALT_F4("alt_f4", "关窗口", "Alt+F4", "", PressMode.CLICK,
+    ALT_F4("alt_f4", "关窗口", "Alt+F4", "close_window", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_F4, mod = HidReportBuilder.MOD_LEFT_ALT),
-    WIN_E("win_e", "文件管理", "Win+E", "", PressMode.CLICK,
+    WIN_E("win_e", "文件管理", "Win+E", "folder", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_E, mod = HidReportBuilder.MOD_LEFT_GUI),
-    WIN_R("win_r", "运行", "Win+R", "", PressMode.CLICK,
+    WIN_R("win_r", "运行", "Win+R", "run", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_R, mod = HidReportBuilder.MOD_LEFT_GUI),
-    LOCK_PC("lock", "锁屏", "Win+L", "", PressMode.CLICK,
+    LOCK_PC("lock", "锁屏", "Win+L", "lock", PressMode.CLICK,
         hidKey = HidReportBuilder.KEY_L, mod = HidReportBuilder.MOD_LEFT_GUI),
 
+    // ---- 组合键补充：浏览器/编辑器高频操作 ----
+    NEXT_TAB("next_tab", "下标签", "Ctrl+Tab", "next_tab", PressMode.CLICK,
+        hidKey = HidReportBuilder.KEY_TAB, mod = HidReportBuilder.MOD_LEFT_CTRL),
+    PREV_TAB("prev_tab", "上标签", "Ctrl+Shift+Tab", "prev_tab", PressMode.CLICK,
+        hidKey = HidReportBuilder.KEY_TAB,
+        mod = HidReportBuilder.MOD_LEFT_CTRL or HidReportBuilder.MOD_LEFT_SHIFT),
+    BOLD("bold", "加粗", "Ctrl+B", "bold", PressMode.CLICK,
+        hidKey = HidReportBuilder.KEY_B, mod = HidReportBuilder.MOD_LEFT_CTRL),
+    ITALIC("italic", "斜体", "Ctrl+I", "italic", PressMode.CLICK,
+        hidKey = HidReportBuilder.KEY_I, mod = HidReportBuilder.MOD_LEFT_CTRL),
+    UNDERLINE("underline", "下划线", "Ctrl+U", "underline", PressMode.CLICK,
+        hidKey = HidReportBuilder.KEY_U, mod = HidReportBuilder.MOD_LEFT_CTRL),
+    BOOKMARK("bookmark", "收藏", "Ctrl+D", "bookmark", PressMode.CLICK,
+        hidKey = HidReportBuilder.KEY_D, mod = HidReportBuilder.MOD_LEFT_CTRL),
+    TASK_VIEW("task_view", "任务视图", "Win+Tab", "task_view", PressMode.CLICK,
+        hidKey = HidReportBuilder.KEY_TAB, mod = HidReportBuilder.MOD_LEFT_GUI),
+    WIN_SETTINGS("win_settings", "系统设置", "Win+I", "settings", PressMode.CLICK,
+        hidKey = HidReportBuilder.KEY_I, mod = HidReportBuilder.MOD_LEFT_GUI),
+    WIN_SCREENSHOT("win_shot", "截图", "Win+Shift+S", "screenshot", PressMode.CLICK,
+        hidKey = HidReportBuilder.KEY_S,
+        mod = HidReportBuilder.MOD_LEFT_GUI or HidReportBuilder.MOD_LEFT_SHIFT),
+    CTRL_ALT_DEL("ctrl_alt_del", "安全选项", "Ctrl+Alt+Del", "security", PressMode.CLICK,
+        hidKey = HidReportBuilder.KEY_DELETE,
+        mod = HidReportBuilder.MOD_LEFT_CTRL or HidReportBuilder.MOD_LEFT_ALT),
+    ALT_SPACE("alt_space", "窗口菜单", "Alt+Space", "menu", PressMode.CLICK,
+        hidKey = HidReportBuilder.KEY_SPACE, mod = HidReportBuilder.MOD_LEFT_ALT),
+    SHIFT_TAB("shift_tab", "反切焦点", "Shift+Tab", "reverse_tab", PressMode.CLICK,
+        hidKey = HidReportBuilder.KEY_TAB, mod = HidReportBuilder.MOD_LEFT_SHIFT),
+
+    // ---- 独立修饰键：单击发送「修饰键 + 无按键」报告，供游戏/快捷键组合前导使用 ----
+    MOD_CTRL("mod_ctrl", "Ctrl", "左 Ctrl", "", PressMode.CLICK,
+        hidKey = 0, mod = HidReportBuilder.MOD_LEFT_CTRL),
+    MOD_SHIFT("mod_shift", "Shift", "左 Shift", "", PressMode.CLICK,
+        hidKey = 0, mod = HidReportBuilder.MOD_LEFT_SHIFT),
+    MOD_ALT("mod_alt", "Alt", "左 Alt", "", PressMode.CLICK,
+        hidKey = 0, mod = HidReportBuilder.MOD_LEFT_ALT),
+    MOD_GUI("mod_gui", "Win", "左 Win", "", PressMode.CLICK,
+        hidKey = 0, mod = HidReportBuilder.MOD_LEFT_GUI),
+
+    // ---- 数字小键盘 ----
+    NUM_LOCK("num_lock", "Num", "数字锁定", "", PressMode.CLICK, keyFace = "Num",
+        hidKey = HidReportBuilder.KEY_NUM_LOCK),
+    KP_1("kp_1", "1", "", "", PressMode.CLICK, keyFace = "1", hidKey = HidReportBuilder.KEY_KP_1),
+    KP_2("kp_2", "2", "", "", PressMode.CLICK, keyFace = "2", hidKey = HidReportBuilder.KEY_KP_2),
+    KP_3("kp_3", "3", "", "", PressMode.CLICK, keyFace = "3", hidKey = HidReportBuilder.KEY_KP_3),
+    KP_4("kp_4", "4", "", "", PressMode.CLICK, keyFace = "4", hidKey = HidReportBuilder.KEY_KP_4),
+    KP_5("kp_5", "5", "", "", PressMode.CLICK, keyFace = "5", hidKey = HidReportBuilder.KEY_KP_5),
+    KP_6("kp_6", "6", "", "", PressMode.CLICK, keyFace = "6", hidKey = HidReportBuilder.KEY_KP_6),
+    KP_7("kp_7", "7", "", "", PressMode.CLICK, keyFace = "7", hidKey = HidReportBuilder.KEY_KP_7),
+    KP_8("kp_8", "8", "", "", PressMode.CLICK, keyFace = "8", hidKey = HidReportBuilder.KEY_KP_8),
+    KP_9("kp_9", "9", "", "", PressMode.CLICK, keyFace = "9", hidKey = HidReportBuilder.KEY_KP_9),
+    KP_0("kp_0", "0", "", "", PressMode.CLICK, keyFace = "0", hidKey = HidReportBuilder.KEY_KP_0),
+    KP_DOT("kp_dot", "·", "小数点", "", PressMode.CLICK, keyFace = ".", hidKey = HidReportBuilder.KEY_KP_DOT),
+    KP_ADD("kp_add", "+", "", "", PressMode.CLICK, keyFace = "+", hidKey = HidReportBuilder.KEY_KP_ADD),
+    KP_SUB("kp_sub", "−", "", "", PressMode.CLICK, keyFace = "−", hidKey = HidReportBuilder.KEY_KP_SUB),
+    KP_MUL("kp_mul", "×", "", "", PressMode.CLICK, keyFace = "×", hidKey = HidReportBuilder.KEY_KP_MUL),
+    KP_DIV("kp_div", "÷", "", "", PressMode.CLICK, keyFace = "÷", hidKey = HidReportBuilder.KEY_KP_DIV),
+    KP_ENTER("kp_enter", "↵", "小键盘回车", "", PressMode.CLICK, keyFace = "↵",
+        hidKey = HidReportBuilder.KEY_KP_ENTER),
+
+    // ---- Consumer 补充：快进快退 / 亮度 / 应用快捷 ----
+    FAST_FORWARD("fast_forward", "快进", "", "fast_forward", PressMode.CLICK),
+    REWIND("rewind", "快退", "", "rewind", PressMode.CLICK),
+    BRIGHT_UP("bright_up", "亮度+", "", "bright_up", PressMode.REPEAT),
+    BRIGHT_DOWN("bright_down", "亮度−", "", "bright_down", PressMode.REPEAT),
+    EMAIL("email", "邮件", "", "email", PressMode.CLICK),
+    CALCULATOR("calculator", "计算器", "", "calculator", PressMode.CLICK),
+    BROWSER("browser", "浏览器", "", "browser", PressMode.CLICK),
+    SEARCH("search", "搜索", "", "search", PressMode.CLICK),
+    SLEEP("sleep", "睡眠", "", "sleep", PressMode.CLICK, keyFace = "☾"),
+    REFRESH("consumer_refresh", "刷新", "", "refresh", PressMode.CLICK),
+    EJECT("eject", "弹出", "", "eject", PressMode.CLICK, keyFace = "⏏"),
+
     // ---- 媒体 / 导航补充 ----
-    STOP("stop", "停止", "", "", PressMode.CLICK, keyFace = "■"),
-    FORWARD("forward", "前进", "Alt+→", "", PressMode.CLICK, keyFace = "→");
+    STOP("stop", "停止", "", "stop", PressMode.CLICK, keyFace = "■"),
+    FORWARD("forward", "前进", "Alt+→", "forward", PressMode.CLICK, keyFace = "→");
 
     companion object {
         fun fromId(id: String?): ButtonAction? = entries.find { it.id == id }
@@ -255,10 +346,24 @@ enum class ButtonAction(
                 "快捷键",
                 listOf(
                     COPY, PASTE, CUT, UNDO, REDO, SELECT_ALL,
-                    SAVE, FIND, NEW_TAB, CLOSE_TAB, REOPEN_TAB,
-                    TASK_MGR, ALT_F4, WIN_E, WIN_R, LOCK_PC
+                    SAVE, FIND, NEW_TAB, CLOSE_TAB, REOPEN_TAB, NEXT_TAB, PREV_TAB,
+                    BOLD, ITALIC, UNDERLINE, BOOKMARK,
+                    TASK_MGR, TASK_VIEW, ALT_F4, WIN_E, WIN_R, WIN_SETTINGS, WIN_SCREENSHOT,
+                    CTRL_ALT_DEL, ALT_SPACE, SHIFT_TAB, LOCK_PC
                 ),
                 cols = 3
+            ),
+            PickerGroup(
+                "修饰/小键盘",
+                listOf(
+                    MOD_CTRL, MOD_SHIFT, MOD_ALT, MOD_GUI,
+                    NUM_LOCK,
+                    KP_7, KP_8, KP_9, KP_ADD,
+                    KP_4, KP_5, KP_6, KP_SUB,
+                    KP_1, KP_2, KP_3, KP_MUL,
+                    KP_0, KP_DOT, KP_ENTER, KP_DIV
+                ),
+                cols = 4, compact = true
             ),
             PickerGroup(
                 "编辑 / 导航",
@@ -282,11 +387,34 @@ enum class ButtonAction(
             ),
             PickerGroup(
                 "媒体 / 音量",
-                listOf(PLAY_PAUSE, PREV_TRACK, NEXT_TRACK, STOP, VOL_UP, MUTE, VOL_DOWN),
+                listOf(
+                    PLAY_PAUSE, PREV_TRACK, NEXT_TRACK, STOP,
+                    REWIND, FAST_FORWARD, EJECT,
+                    VOL_UP, MUTE, VOL_DOWN,
+                    BRIGHT_UP, BRIGHT_DOWN
+                ),
+                cols = 3
+            ),
+            PickerGroup(
+                "应用快捷",
+                listOf(EMAIL, CALCULATOR, BROWSER, SEARCH, REFRESH, SLEEP),
                 cols = 3
             ),
             PickerGroup("演示", listOf(ESC, PAGE_UP, PAGE_DOWN, BLACK_SCREEN, F5, F11), cols = 3),
-            PickerGroup("安卓键", listOf(ANDROID_BACK, ANDROID_HOME, ANDROID_TASKS), cols = 3),
+            PickerGroup(
+                "安卓键",
+                listOf(ANDROID_BACK, ANDROID_HOME, ANDROID_TASKS, ANDROID_POWER, ANDROID_MENU),
+                cols = 3
+            ),
+            PickerGroup(
+                "手柄键",
+                listOf(
+                    PAD_A, PAD_B, PAD_X, PAD_Y,
+                    PAD_LB, PAD_RB, PAD_LT, PAD_RT,
+                    PAD_LS, PAD_RS, PAD_START, PAD_SELECT
+                ),
+                cols = 4
+            ),
             PickerGroup("面板", listOf(SHORTCUTS, KEYBOARD), cols = 3)
         )
     }
@@ -296,12 +424,22 @@ enum class ButtonAction(
 enum class ItemKind(val key: String, val label: String) {
     KEY("key", "按键"),
     DPAD("dpad", "方向盘"),
+    JOYSTICK("joystick", "摇杆"),
     TOUCHPAD("touchpad", "触控板"),
     SCROLL("scroll", "滚动条"),
-    VOLUME("volume", "音量条");
+    VOLUME("volume", "音量条"),
+    /** 系统状态组件：连接状态圆点 + 当前页面名，固定必备、不可删除。 */
+    STATUS("status", "状态"),
 
-    /** 只有方向盘强制等比（2×2、3×3…）；按键可以自由宽高，如 2×1、1×2、3×2。 */
-    val uniform: Boolean get() = this == DPAD
+    /**
+     * 全屏画布：不是画布里的组件，而是**整页**的形态。
+     * 添加后整页铺满、脱离 5×10 网格，内部按钮按相对坐标自由摆放；
+     * 画布本身不可移动 / 缩放、没有详情页，只通过顶栏「＋」往里加按钮。
+     */
+    FULLCANVAS("fullcanvas", "全屏画布");
+
+    /** 方向盘与摇杆强制等比（2×2、3×3…）；按键可以自由宽高，如 2×1、1×2、3×2。 */
+    val uniform: Boolean get() = this == DPAD || this == JOYSTICK
 
     /**
      * 新建时的宽度格数：一律用最小形态落地，添加后再拖右下角放大。
@@ -310,20 +448,26 @@ enum class ItemKind(val key: String, val label: String) {
     val defaultCols: Int
         get() = when (this) {
             KEY -> 1
+            FULLCANVAS -> 5
             DPAD -> 2
+            JOYSTICK -> 2
             TOUCHPAD -> 3
             SCROLL -> 1
             VOLUME -> 1
+            STATUS -> 1
         }
 
     /** 新建时的高度格数：与 [defaultCols] 一起构成最小形态。 */
     val defaultRows: Int
         get() = when (this) {
             KEY -> 1
+            FULLCANVAS -> 9
             DPAD -> 2
+            JOYSTICK -> 2
             TOUCHPAD -> 2
             SCROLL -> 3
             VOLUME -> 3
+            STATUS -> 1
         }
 
     companion object {
@@ -331,14 +475,98 @@ enum class ItemKind(val key: String, val label: String) {
     }
 }
 
+/** 历史遗留必备组件 id 前缀（旧版顶栏下沉到画布的按钮），加载时统一清理。 */
+const val PINNED_ID_PREFIX = "sys_"
+
+/** 判断一个元素是否为旧版遗留的必备组件（状态栏 / sys_ 前缀）。 */
+fun isPinnedItem(item: PageItem): Boolean =
+    item.id.startsWith(PINNED_ID_PREFIX) || item.kind == ItemKind.STATUS
+
 /**
  * 页面上的一个元素。
  *
  * @param cx 中心点横坐标，0..1（相对可用宽度），对齐到 1/5 网格
  * @param cy 中心点纵坐标，0..1（相对可用高度），对齐到 1/10 网格
  * @param w  宽度，0..1，通常是 0.2 的整数倍
- * @param h  高度，0..1，通常是 0.1 的整数倍
+ * @param h  高度，0..1，通常是 1/10 的整数倍
  */
+/**
+ * 画布页（全屏画布）里的一个子按钮。
+ *
+ * 坐标与尺寸都是**相对父画布的百分比**（0..1），不吸附网格：
+ * 这样画布整体缩放、横竖屏旋转时，内部布局按比例跟随，不依赖屏幕尺寸。
+ *
+ * @param x 中心点横坐标，0..1
+ * @param y 中心点纵坐标，0..1
+ * @param w 宽度占比，0..1
+ * @param h 高度占比，0..1
+ */
+data class CanvasChild(
+    /** 按键类组件（kind == KEY）绑定的功能；方向盘 / 触控板等组件为 null。 */
+    val action: ButtonAction? = null,
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float,
+    /** 子项类型：KEY 或任意组件（方向盘 / 摇杆 / 触控板 / 滚动条 / 音量条）。 */
+    val kind: ItemKind = ItemKind.KEY,
+    /** 摇杆模式：0 = 方向键，1 = 游戏手柄。其他类型忽略。 */
+    val mode: Int = 0
+) {
+    /** 子项在页面上的显示名。 */
+    val label: String get() = action?.label ?: kind.label
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        action?.let { put("a", it.id) }
+        put("x", x.toDouble())
+        put("y", y.toDouble())
+        put("w", w.toDouble())
+        put("h", h.toDouble())
+        if (kind != ItemKind.KEY) put("k", kind.key)
+        if (mode != 0) put("m", mode)
+    }
+
+    companion object {
+        /** 新建时的尺寸（占画布宽 / 高的比例），接近竖屏网格里的一格。 */
+        fun defaultSize(kind: ItemKind): Pair<Float, Float> = when (kind) {
+            ItemKind.KEY -> 0.17f to 0.09f
+            ItemKind.DPAD, ItemKind.JOYSTICK -> PageGrid.CELL_W * 2f to PageGrid.CELL_H * 2f
+            ItemKind.TOUCHPAD -> 0.64f to 0.42f
+            ItemKind.SCROLL -> 0.10f to 0.40f
+            ItemKind.VOLUME -> 0.18f to 0.30f
+            ItemKind.STATUS -> 0.30f to 0.09f
+            ItemKind.FULLCANVAS -> 0.6f to 0.4f
+        }
+
+        /**
+         * 缩放时的最小尺寸（相对画布的宽 / 高）。
+         * 触控板、方向盘这类组件低于这个尺寸就没法正常操作了，必须保住。
+         */
+        fun minSize(kind: ItemKind): Pair<Float, Float> = when (kind) {
+            ItemKind.KEY -> 0.085f to 0.05f
+            // 方向盘 / 摇杆：与网格页一致的最小 2×2 格（共 4 格），内部箭头和中心圆才排得开
+            ItemKind.DPAD, ItemKind.JOYSTICK -> PageGrid.CELL_W * 2f to PageGrid.CELL_H * 2f
+            ItemKind.TOUCHPAD -> 0.42f to 0.26f
+            ItemKind.SCROLL -> 0.07f to 0.24f
+            ItemKind.VOLUME -> 0.11f to 0.20f
+            ItemKind.STATUS -> 0.18f to 0.06f
+            ItemKind.FULLCANVAS -> 0.3f to 0.2f
+        }
+
+        fun fromJson(o: JSONObject): CanvasChild? {
+            val kind = ItemKind.fromKey(o.optString("k", ItemKind.KEY.key))
+            val action = ButtonAction.fromId(o.optString("a", ""))
+            if (kind == ItemKind.KEY && action == null) return null
+            val (minW, minH) = minSize(kind)
+            val w = o.optDouble("w", 0.3).toFloat().coerceIn(minW, 1f)
+            val h = o.optDouble("h", 0.3).toFloat().coerceIn(minH, 1f)
+            val x = o.optDouble("x", 0.5).toFloat().coerceIn(w / 2f, 1f - w / 2f)
+            val y = o.optDouble("y", 0.5).toFloat().coerceIn(h / 2f, 1f - h / 2f)
+            return CanvasChild(action, x, y, w, h, kind, o.optInt("m", 0).coerceIn(0, 1))
+        }
+    }
+}
+
 data class PageItem(
     val id: String,
     val kind: ItemKind,
@@ -348,7 +576,9 @@ data class PageItem(
     val w: Float,
     val h: Float,
     /** 触控板内部的比例：左侧触控板占总宽度的百分比，右侧为滚动条。其他类型忽略。 */
-    val split: Float = 0.8f
+    val split: Float = 0.8f,
+    /** 摇杆模式：0 = 方向键摇杆，1 = 游戏手柄（左摇杆轴）。其他类型忽略。 */
+    val mode: Int = 0
 ) {
     fun moved(nx: Float, ny: Float) = copy(cx = nx, cy = ny)
     fun resized(nw: Float, nh: Float) = copy(w = nw, h = nh)
@@ -363,6 +593,7 @@ data class PageItem(
         put("w", w.toDouble())
         put("h", h.toDouble())
         if (kind == ItemKind.TOUCHPAD) put("s", split.toDouble())
+        if (kind == ItemKind.JOYSTICK && mode != 0) put("m", mode)
     }
 
     companion object {
@@ -378,9 +609,12 @@ data class PageItem(
             val hRaw = if (rawH > 0.02f) rawH else when (kind) {
                 ItemKind.KEY -> PageGrid.CELL_H
                 ItemKind.DPAD -> PageGrid.CELL_H * 3
+                ItemKind.JOYSTICK -> PageGrid.CELL_H * 3
                 ItemKind.SCROLL -> PageGrid.CELL_H * 3
                 ItemKind.VOLUME -> PageGrid.CELL_H * 4
                 ItemKind.TOUCHPAD -> PageGrid.CELL_H * 4
+                ItemKind.STATUS -> PageGrid.CELL_H
+                ItemKind.FULLCANVAS -> PageGrid.CELL_H * 9
             }
             var w = wRaw
             var h = hRaw.coerceIn(0.04f, 1f)
@@ -402,6 +636,13 @@ data class PageItem(
                 cy = cy.coerceIn(halfH, (1f - halfH).coerceAtLeast(halfH))
             }
 
+            // 非等比元素也要把中心夹到「半个尺寸」以内，否则老存档里越界的元素
+            // 会有一半挂在屏幕外，拖动热区都点不到。
+            val halfW = (w / 2f).coerceAtMost(0.5f)
+            val halfH = (h / 2f).coerceAtMost(0.5f)
+            cx = cx.coerceIn(halfW, (1f - halfW).coerceAtLeast(halfW))
+            cy = cy.coerceIn(halfH, (1f - halfH).coerceAtLeast(halfH))
+
             return PageItem(
                 id = id,
                 kind = kind,
@@ -410,7 +651,8 @@ data class PageItem(
                 cy = cy,
                 w = w,
                 h = h,
-                split = o.optDouble("s", 0.8).toFloat().coerceIn(0.2f, 0.92f)
+                split = o.optDouble("s", 0.8).toFloat().coerceIn(0.2f, 0.92f),
+                mode = o.optInt("m", 0).coerceIn(0, 1)
             )
         }
     }
@@ -677,19 +919,29 @@ object PageLayout {
  * 一个遥控页面：预设类型 + 自由摆放的元素列表。
  *
  * 内置四个模板：电脑 / 电视 / 纯触控板 / 演示，另可基于任意页新建自定义页。
- * 所有模板都按 5×9 网格排布：普通按键 1×1，方向盘 3×3，触控板 4×4～5×4（右侧自带滚动条）。
+ * 所有模板都按 5×10 网格排布：普通按键 1×1，方向盘 3×3，触控板 4×4～5×4（右侧自带滚动条）。
  */
 data class ControlPage(
     val id: String,
     val name: String,
     val preset: Preset,
-    val items: List<PageItem>
+    val items: List<PageItem>,
+    /**
+     * 全屏画布页：整页脱离 5×10 网格，铺满整个遥控器区域，
+     * 内容全部来自 [freeChildren]，[items] 不再参与渲染。
+     */
+    val freeform: Boolean = false,
+    /** 全屏画布里的按钮 / 组件，坐标是相对整页的百分比（0..1）。 */
+    val freeChildren: List<CanvasChild> = emptyList()
 ) {
     enum class Preset(val key: String, val label: String) {
         PC("pc", "电脑"),
         TV("tv", "电视"),
         TOUCHPAD("touchpad", "纯触控板"),
         PRESENTER("presenter", "演示"),
+        MEDIA("media", "媒体"),
+        OFFICE("office", "办公"),
+        GAME("game", "游戏"),
         CUSTOM("custom", "自定义");
 
         companion object {
@@ -699,6 +951,7 @@ data class ControlPage(
 
     fun renamed(newName: String) = copy(name = newName)
     fun withItems(list: List<PageItem>) = copy(items = list)
+    fun withFreeChildren(list: List<CanvasChild>) = copy(freeChildren = list)
 
     fun serialize(): String = JSONObject().apply {
         put("id", id)
@@ -707,9 +960,19 @@ data class ControlPage(
         val arr = JSONArray()
         items.forEach { arr.put(it.toJson()) }
         put("items", arr)
+        if (freeform) put("ff", true)
+        if (freeChildren.isNotEmpty()) {
+            put("fc", JSONArray().apply { freeChildren.forEach { put(it.toJson()) } })
+        }
     }.toString()
 
     companion object {
+        /**
+         * 顶栏（编辑 / 设备 / 设置 / 状态+页面切换）已经是独立于网格的固定组件，
+         * 不再作为 [PageItem] 落进画布。保留此函数返回空表，供旧存档迁移识别使用。
+         */
+        fun pinnedItems(): List<PageItem> = emptyList()
+
         private class Builder {
             val list = mutableListOf<PageItem>()
 
@@ -739,20 +1002,29 @@ data class ControlPage(
 
             fun dpad(col: Int, row: Int, span: Int) = add(ItemKind.DPAD, null, col, row, span, span)
 
+            fun joystick(col: Int, row: Int, span: Int) =
+                add(ItemKind.JOYSTICK, null, col, row, span, span)
+
             /** 触控板：右侧自带滚动条，[split] 是触控板占整个组件宽度的比例。 */
             fun pad(col: Int, row: Int, spanX: Int, spanY: Int, split: Float = 0.8f) =
                 add(ItemKind.TOUCHPAD, null, col, row, spanX, spanY, split)
 
             fun volume(col: Int, row: Int, spanY: Int = 4) =
                 add(ItemKind.VOLUME, null, col, row, 1, spanY)
+
+            /** 必备组件：编辑 / 页面 / 设备 / 设置 / 状态，固定在末行。 */
+            fun pinned() { list += pinnedItems() }
         }
 
         private inline fun page(id: String, name: String, preset: Preset, block: Builder.() -> Unit) =
             ControlPage(id, name, preset, Builder().apply(block).list)
 
-        // ==================== 内置模板（5 列 × 9 行） ====================
+        // ==================== 内置模板（5 列 × 10 行） ====================
 
-        /** 电脑：顶部 5 键 / 左音量右导航 / 中间 3×3 方向盘 / 下方 5×4 触控板（右侧自带滚动条）。 */
+        /**
+         * 电脑：第 1 行 5 键；左侧 音量+ / 静音 / 音量− / 开始，右侧 切换窗口 / 桌面 / 后退，
+         * 中间 3×3 方向盘；第 5 行 快捷键 / 键盘 / 左键 / 右键；底部 5×4 触控板（右侧自带滚动条）。
+         */
         val PC: ControlPage = page("preset_pc", "电脑", Preset.PC) {
             key(ButtonAction.ESC, 0, 0)
             key(ButtonAction.F11, 1, 0)
@@ -763,75 +1035,212 @@ data class ControlPage(
             key(ButtonAction.VOL_UP, 0, 1)
             key(ButtonAction.MUTE, 0, 2)
             key(ButtonAction.VOL_DOWN, 0, 3)
+            key(ButtonAction.START, 0, 4)
             dpad(1, 1, 3)
             key(ButtonAction.SWITCH_WIN, 4, 1)
             key(ButtonAction.DESKTOP, 4, 2)
             key(ButtonAction.BACK, 4, 3)
 
-            pad(0, 4, 5, 4)
+            key(ButtonAction.SHORTCUTS, 1, 4)
+            key(ButtonAction.KEYBOARD, 2, 4)
+            key(ButtonAction.LEFT_CLICK, 3, 4)
+            key(ButtonAction.RIGHT_CLICK, 4, 4)
 
-            key(ButtonAction.LEFT_CLICK, 0, 8)
-            key(ButtonAction.START, 1, 8)
-            key(ButtonAction.SHORTCUTS, 2, 8)
-            key(ButtonAction.KEYBOARD, 3, 8)
-            key(ButtonAction.RIGHT_CLICK, 4, 8)
+            pad(0, 5, 5, 5)
+            pinned()
         }
 
         /** 电视：上方媒体键，中间音量 + 方向盘 + 安卓三键，底部 5×4 触控板（含滚动条）。 */
         val TV: ControlPage = page("preset_tv", "电视", Preset.TV) {
-            key(ButtonAction.PREV_TRACK, 1, 1)
-            key(ButtonAction.PLAY_PAUSE, 2, 1)
-            key(ButtonAction.NEXT_TRACK, 3, 1)
-            key(ButtonAction.KEYBOARD, 4, 1)
+            key(ButtonAction.PREV_TRACK, 1, 0)
+            key(ButtonAction.PLAY_PAUSE, 2, 0)
+            key(ButtonAction.NEXT_TRACK, 3, 0)
+            key(ButtonAction.KEYBOARD, 4, 0)
 
-            key(ButtonAction.VOL_UP, 0, 2)
-            key(ButtonAction.MUTE, 0, 3)
-            key(ButtonAction.VOL_DOWN, 0, 4)
-            dpad(1, 2, 3)
-            key(ButtonAction.ANDROID_TASKS, 4, 2)
-            key(ButtonAction.ANDROID_HOME, 4, 3)
-            key(ButtonAction.ANDROID_BACK, 4, 4)
+            key(ButtonAction.VOL_UP, 0, 1)
+            key(ButtonAction.MUTE, 0, 2)
+            key(ButtonAction.VOL_DOWN, 0, 3)
+            dpad(1, 1, 3)
+            key(ButtonAction.ANDROID_TASKS, 4, 1)
+            key(ButtonAction.ANDROID_HOME, 4, 2)
+            key(ButtonAction.ANDROID_BACK, 4, 3)
 
-            pad(0, 5, 5, 4)
+            pad(0, 4, 5, 6)
+            pinned()
         }
 
         /** 纯触控板：5×8 大触控板（含滚动条），底栏左中右鼠标键 + 面板入口。 */
         val TOUCHPAD: ControlPage = page("preset_touchpad", "纯触控板", Preset.TOUCHPAD) {
-            pad(0, 0, 5, 8)
-            key(ButtonAction.LEFT_CLICK, 0, 8)
-            key(ButtonAction.MIDDLE_CLICK, 1, 8)
-            key(ButtonAction.RIGHT_CLICK, 2, 8)
-            key(ButtonAction.SHORTCUTS, 3, 8)
-            key(ButtonAction.KEYBOARD, 4, 8)
+            pad(0, 0, 5, 9)
+            key(ButtonAction.LEFT_CLICK, 0, 9)
+            key(ButtonAction.MIDDLE_CLICK, 1, 9)
+            key(ButtonAction.RIGHT_CLICK, 2, 9)
+            key(ButtonAction.SHORTCUTS, 3, 9)
+            key(ButtonAction.KEYBOARD, 4, 9)
+            pinned()
         }
 
-        /** 演示：2×2 大号上/下一页 + 4×4 触控板当激光笔（含滚动条）+ 全屏 / 黑屏 / 结束。 */
+        /**
+         * 演示：第 1–2 行 2×2 大号上/下一页 + 中间竖条黑屏；3–6 行整宽 5×4 触控板（激光笔，
+         * 右侧自带滚动条）；底部三行放放映相关键与音量三键、鼠标键，全部 1×1，不再用音量条。
+         */
         val PRESENTER: ControlPage = page("preset_presenter", "演示", Preset.PRESENTER) {
             key(ButtonAction.PAGE_UP, 0, 0, 2, 2)
+            key(ButtonAction.BLACK_SCREEN, 2, 0, 1, 2)
             key(ButtonAction.PAGE_DOWN, 3, 0, 2, 2)
 
-            pad(0, 2, 4, 4)
+            pad(0, 2, 5, 5)
 
-            key(ButtonAction.F5, 0, 6)
-            key(ButtonAction.BLACK_SCREEN, 1, 6)
-            key(ButtonAction.ESC, 2, 6)
-            key(ButtonAction.SWITCH_WIN, 3, 6)
-            volume(4, 6, 3)
+            key(ButtonAction.F5, 0, 7)
+            key(ButtonAction.ESC, 1, 7)
+            key(ButtonAction.SWITCH_WIN, 2, 7)
+            key(ButtonAction.VOL_UP, 3, 7)
+            key(ButtonAction.VOL_DOWN, 4, 7)
 
-            key(ButtonAction.BACK, 0, 7)
-            key(ButtonAction.DESKTOP, 1, 7)
-
+            key(ButtonAction.MUTE, 0, 8)
             key(ButtonAction.SHORTCUTS, 1, 8)
-            key(ButtonAction.KEYBOARD, 3, 8)
+            key(ButtonAction.KEYBOARD, 2, 8)
+            key(ButtonAction.BACK, 3, 8)
+            key(ButtonAction.DESKTOP, 4, 8)
+
+            key(ButtonAction.LEFT_CLICK, 1, 9)
+            key(ButtonAction.MIDDLE_CLICK, 2, 9)
+            key(ButtonAction.RIGHT_CLICK, 3, 9)
+            pinned()
         }
 
-        val BUILT_IN = listOf(PC, TV, TOUCHPAD, PRESENTER)
+        /** 媒体：宽播放键 + 上一曲/下一曲 + 快退快进 + 音量行，下面方向盘与左右导航，底部大触控板。 */
+        val MEDIA: ControlPage = page("preset_media", "媒体", Preset.MEDIA) {
+            key(ButtonAction.PREV_TRACK, 0, 0)
+            key(ButtonAction.PLAY_PAUSE, 1, 0, 3, 1)
+            key(ButtonAction.NEXT_TRACK, 4, 0)
+
+            key(ButtonAction.REWIND, 0, 1)
+            key(ButtonAction.VOL_UP, 1, 1)
+            key(ButtonAction.MUTE, 2, 1)
+            key(ButtonAction.VOL_DOWN, 3, 1)
+            key(ButtonAction.FAST_FORWARD, 4, 1)
+
+            key(ButtonAction.F11, 0, 2)
+            key(ButtonAction.BRIGHT_UP, 0, 3)
+            key(ButtonAction.BRIGHT_DOWN, 0, 4)
+            dpad(1, 2, 3)
+            key(ButtonAction.BACK, 4, 2)
+            key(ButtonAction.DESKTOP, 4, 3)
+            key(ButtonAction.SWITCH_WIN, 4, 4)
+
+            pad(0, 5, 5, 5)
+            pinned()
+        }
+
+        /** 办公：常用组合键三行（标签 / 剪贴 / 系统），中间 5×5 大触控板，底栏鼠标键与面板入口。 */
+        val OFFICE: ControlPage = page("preset_office", "办公", Preset.OFFICE) {
+            key(ButtonAction.NEW_TAB, 0, 0)
+            key(ButtonAction.CLOSE_TAB, 1, 0)
+            key(ButtonAction.REOPEN_TAB, 2, 0)
+            key(ButtonAction.FIND, 3, 0)
+            key(ButtonAction.REFRESH, 4, 0)
+
+            key(ButtonAction.COPY, 0, 1)
+            key(ButtonAction.PASTE, 1, 1)
+            key(ButtonAction.CUT, 2, 1)
+            key(ButtonAction.UNDO, 3, 1)
+            key(ButtonAction.REDO, 4, 1)
+
+            key(ButtonAction.SELECT_ALL, 0, 2)
+            key(ButtonAction.SAVE, 1, 2)
+            key(ButtonAction.TASK_MGR, 2, 2)
+            key(ButtonAction.ALT_F4, 3, 2)
+            key(ButtonAction.LOCK_PC, 4, 2)
+
+            pad(0, 3, 5, 6)
+
+            key(ButtonAction.SHORTCUTS, 0, 9)
+            key(ButtonAction.KEYBOARD, 1, 9)
+            key(ButtonAction.LEFT_CLICK, 2, 9)
+            key(ButtonAction.MIDDLE_CLICK, 3, 9)
+            key(ButtonAction.RIGHT_CLICK, 4, 9)
+            pinned()
+        }
+
+        /**
+         * 游戏：**全屏画布页**，按真实手柄的排布重构——
+         * 左上 LT / LB、右上 RT / RB 肩键；左摇杆 + 下方十字键；右侧 ABXY + 下方右摇杆；
+         * 中间 Select / Start；底部三行电脑辅助键（Esc/Tab/空格/回车、音量、鼠标键、系统键）。
+         */
+        /**
+         * 游戏：**横屏为主的手柄布局**（全屏画布页）。
+         *
+         * 坐标按「横屏视角」设计：宽 = 屏幕长边、高 = 短边，也就是玩家真正握持时的画面；
+         * 写进 [CanvasChild] 前用 [landKey] / [landWidget] 转成竖屏存储坐标
+         * （整块逆时针转 90°：横屏的 x 轴 = 竖屏的 y 轴，横屏的 y 轴 = 竖屏 x 的反向）。
+         * 这样竖屏看是转了个方向，横屏看就是标准手柄。
+         */
+        val GAME: ControlPage = ControlPage(
+            id = "preset_game",
+            name = "游戏",
+            preset = Preset.GAME,
+            items = pinnedItems(),
+            freeform = true,
+            freeChildren = listOf(
+                // 顶部肩键：左 LT / LB，右 RB / RT
+                landKey(ButtonAction.PAD_LT, 0.075f, 0.115f, 0.075f, 0.13f),
+                landKey(ButtonAction.PAD_LB, 0.165f, 0.115f, 0.075f, 0.13f),
+                landKey(ButtonAction.PAD_RB, 0.835f, 0.115f, 0.075f, 0.13f),
+                landKey(ButtonAction.PAD_RT, 0.925f, 0.115f, 0.075f, 0.13f),
+                // 中间 Select / Start
+                landKey(ButtonAction.PAD_SELECT, 0.46f, 0.115f, 0.06f, 0.115f),
+                landKey(ButtonAction.PAD_START, 0.54f, 0.115f, 0.06f, 0.115f),
+                // 主区：左摇杆 → 十字键 → 右摇杆 → ABXY
+                landWidget(ItemKind.JOYSTICK, 0.125f, 0.60f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f, mode = 1),
+                landWidget(ItemKind.DPAD, 0.375f, 0.60f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f),
+                landWidget(ItemKind.JOYSTICK, 0.625f, 0.44f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f, mode = 1),
+                // ABXY 菱形
+                landKey(ButtonAction.PAD_Y, 0.863f, 0.41f, 0.058f, 0.125f),
+                landKey(ButtonAction.PAD_X, 0.785f, 0.545f, 0.058f, 0.125f),
+                landKey(ButtonAction.PAD_B, 0.941f, 0.545f, 0.058f, 0.125f),
+                landKey(ButtonAction.PAD_A, 0.863f, 0.68f, 0.058f, 0.125f),
+                // 底部一行辅助键
+                landKey(ButtonAction.ESC, 0.075f, 0.875f, 0.082f, 0.115f),
+                landKey(ButtonAction.TAB, 0.195f, 0.875f, 0.082f, 0.115f),
+                landKey(ButtonAction.SPACE, 0.325f, 0.875f, 0.10f, 0.115f),
+                landKey(ButtonAction.ENTER, 0.45f, 0.875f, 0.082f, 0.115f),
+                landKey(ButtonAction.VOL_UP, 0.57f, 0.875f, 0.082f, 0.115f),
+                landKey(ButtonAction.VOL_DOWN, 0.69f, 0.875f, 0.082f, 0.115f),
+                landKey(ButtonAction.MUTE, 0.81f, 0.875f, 0.082f, 0.115f),
+                landKey(ButtonAction.KEYBOARD, 0.93f, 0.875f, 0.082f, 0.115f)
+            )
+        )
+
+        /**
+         * 横屏坐标 → 竖屏存储坐标。
+         *
+         * 横屏把整块竖屏画面逆时针转了 90°，所以反推：竖屏 x = 1 − 横屏 y，竖屏 y = 横屏 x；
+         * 尺寸方向对调：竖屏 w 占短边 = 横屏 h，竖屏 h 占长边 = 横屏 w。
+         */
+        private fun landKey(a: ButtonAction, hx: Float, hy: Float, hw: Float, hh: Float) =
+            CanvasChild(a, x = 1f - hy, y = hx, w = hh, h = hw, kind = ItemKind.KEY, mode = 0)
+
+        /** 同上，用于方向盘 / 摇杆这类没有功能键的组件。 */
+        private fun landWidget(
+            kind: ItemKind,
+            hx: Float,
+            hy: Float,
+            hw: Float,
+            hh: Float,
+            mode: Int = 0
+        ) = CanvasChild(null, x = 1f - hy, y = hx, w = hh, h = hw, kind = kind, mode = mode)
+
+        val BUILT_IN = listOf(PC, TV, TOUCHPAD, PRESENTER, MEDIA, OFFICE, GAME)
 
         fun builtInFor(preset: Preset): ControlPage? = when (preset) {
             Preset.PC -> PC
             Preset.TV -> TV
             Preset.TOUCHPAD -> TOUCHPAD
             Preset.PRESENTER -> PRESENTER
+            Preset.MEDIA -> MEDIA
+            Preset.OFFICE -> OFFICE
+            Preset.GAME -> GAME
             Preset.CUSTOM -> null
         }
 
@@ -841,7 +1250,7 @@ data class ControlPage(
             id = id,
             name = name,
             preset = Preset.CUSTOM,
-            items = emptyList()
+            items = pinnedItems()
         )
 
         fun customFrom(base: ControlPage, id: String, name: String): ControlPage = base.copy(
@@ -909,7 +1318,15 @@ data class ControlPage(
                     id = id,
                     name = o.optString("name", "自定义"),
                     preset = Preset.fromKey(o.optString("preset", "custom")),
-                    items = mergeScrollIntoPad(items)
+                    items = mergeScrollIntoPad(items),
+                    freeform = o.optBoolean("ff", false),
+                    freeChildren = o.optJSONArray("fc")?.let { arr ->
+                        buildList {
+                            for (i in 0 until arr.length()) {
+                                arr.optJSONObject(i)?.let { CanvasChild.fromJson(it) }?.let { add(it) }
+                            }
+                        }
+                    } ?: emptyList()
                 )
             } catch (e: Exception) {
                 null
@@ -918,7 +1335,7 @@ data class ControlPage(
 
         /**
          * 旧版（v1.0.44 及以前）把主页拆成 TOP/LEFT/RIGHT/BOTTOM 四个固定区域，
-         * 每区容量 5/3/3/5，用 `|` 和 `,` 连接。这里把它换算成 5×9 网格坐标。
+         * 每区容量 5/3/3/5，用 `|` 和 `,` 连接。这里把它换算成 5×10 网格坐标。
          */
         private fun migrateLegacy(o: JSONObject): ControlPage? {
             val layoutRaw = o.optString("layout", "")

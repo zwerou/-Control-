@@ -41,6 +41,10 @@ object HidReportBuilder {
     const val KEY_COMMA = 0x36; const val KEY_DOT = 0x37; const val KEY_SLASH = 0x38
     const val KEY_CAPS_LOCK = 0x39
     const val KEY_PRINT_SCREEN = 0x46
+    // 系统键：0x65 = Application / Menu（安卓 KEYCODE_MENU，Windows 右键菜单键）
+    //         0x66 = Power（Windows 睡眠，安卓映射 KEYCODE_POWER）
+    const val KEY_MENU = 0x65
+    const val KEY_POWER = 0x66
     const val KEY_SCROLL_LOCK = 0x47
     const val KEY_PAUSE = 0x48
 
@@ -57,10 +61,39 @@ object HidReportBuilder {
     const val KEY_RIGHT_ARROW = 0x4F; const val KEY_LEFT_ARROW = 0x50
     const val KEY_DOWN_ARROW = 0x51; const val KEY_UP_ARROW = 0x52
 
+    // 数字小键盘（标准 HID usage 0x53–0x63，落在键盘描述符 0x00–0x65 范围内）
+    const val KEY_NUM_LOCK = 0x53
+    const val KEY_KP_DIV = 0x54; const val KEY_KP_MUL = 0x55
+    const val KEY_KP_SUB = 0x56; const val KEY_KP_ADD = 0x57
+    const val KEY_KP_ENTER = 0x58
+    const val KEY_KP_1 = 0x59; const val KEY_KP_2 = 0x5A; const val KEY_KP_3 = 0x5B
+    const val KEY_KP_4 = 0x5C; const val KEY_KP_5 = 0x5D; const val KEY_KP_6 = 0x5E
+    const val KEY_KP_7 = 0x5F; const val KEY_KP_8 = 0x60; const val KEY_KP_9 = 0x61
+    const val KEY_KP_0 = 0x62; const val KEY_KP_DOT = 0x63
+
     // 鼠标按键位
     const val MOUSE_LEFT = 0x01
     const val MOUSE_RIGHT = 0x02
     const val MOUSE_MIDDLE = 0x04
+
+    /**
+     * 手柄报告：16 位按钮 + 4 个绝对轴（X/Y 左摇杆中心 128，Z/Rz 扳机 0..255）。
+     * 字节序与描述符一致：buttons 低 8 位 / 高 8 位 / X / Y / Z / Rz。
+     */
+    fun gamepadReport(
+        buttons: Int,
+        x: Int = 128,
+        y: Int = 128,
+        z: Int = 0,
+        rz: Int = 0
+    ): ByteArray = byteArrayOf(
+        (buttons and 0xFF).toByte(),
+        ((buttons shr 8) and 0xFF).toByte(),
+        x.coerceIn(0, 255).toByte(),
+        y.coerceIn(0, 255).toByte(),
+        z.coerceIn(0, 255).toByte(),
+        rz.coerceIn(0, 255).toByte()
+    )
 
     fun keyboardReport(modifier: Int, vararg keys: Int): ByteArray {
         val report = ByteArray(8)

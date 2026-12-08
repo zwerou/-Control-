@@ -15,27 +15,33 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.justl.bluetoothremote.ButtonAction
 import com.justl.bluetoothremote.HidRemoteManager
+import com.justl.bluetoothremote.ItemKind
+import com.justl.bluetoothremote.PageItem
+import com.justl.bluetoothremote.isPinnedItem
 import com.justl.bluetoothremote.SettingsStore
 import com.justl.bluetoothremote.ui.theme.*
 
@@ -49,6 +55,12 @@ private sealed interface PickerState {
     data class Action(val itemId: String?, val current: ButtonAction?) : PickerState
     /** 点「详情说明」，查看这个按钮到底做什么 */
     data class Detail(val itemId: String) : PickerState
+    /** 全屏画布页：添加按钮 / 组件到画布上 */
+    object FreeChild : PickerState
+    /** 全屏画布里的按钮换功能（按画布子项下标定位，不在 page.items 里） */
+    data class FreeAction(val index: Int, val current: ButtonAction?) : PickerState
+    /** 全屏画布里的按钮详情页（老样式，可更换 / 删除） */
+    data class FreeDetail(val index: Int) : PickerState
 }
 
 /** 极简三页结构：遥控器 / 设备 / 设置。 */
@@ -69,10 +81,6 @@ fun AppRoot(settings: SettingsStore) {
 
     val hidState by HidRemoteManager.state.collectAsState()
     val context = LocalContext.current
-    // 横屏三区按列表自动排列、不占竖屏画布坐标，添加时允许超出 5×9 画布空位，
-    // 避免「页面没有空位」导致横屏无法继续加按键。
-    val configuration = LocalConfiguration.current
-    val landscapeAdd = configuration.screenWidthDp > configuration.screenHeightDp * 1.12f
 
     fun exitEdit() {
         editMode = EditMode.OFF
@@ -90,11 +98,19 @@ fun AppRoot(settings: SettingsStore) {
         picker = null
     }
 
-    // 系统返回键：面板 → 详情/选择面板 → 编辑 → 页面
-    BackHandler(enabled = overlay != 0) { overlay = 0 }
-    BackHandler(enabled = picker != null) { picker = null }
-    BackHandler(enabled = editMode != EditMode.OFF) { exitEdit() }
-    BackHandler(enabled = page != Page.Remote) { page = Page.Remote }
+    // 系统返回键：面板 → 详情/选择面板 → 编辑 → 页面。
+    // 必须合成一个 BackHandler：多个 BackHandler 是后注册优先，
+    // 按旧写法「退出编辑」会抢在「关闭面板」前面，编辑态里按返回直接退编辑、面板还挂在那儿。
+    BackHandler(
+        enabled = overlay != 0 || picker != null || editMode != EditMode.OFF || page != Page.Remote
+    ) {
+        when {
+            overlay != 0 -> overlay = 0
+            picker != null -> picker = null
+            editMode != EditMode.OFF -> exitEdit()
+            else -> page = Page.Remote
+        }
+    }
 
     // 退到后台 / 页面销毁时释放所有按住状态，避免电脑端鼠标键盘"卡住"
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -138,6 +154,8 @@ fun AppRoot(settings: SettingsStore) {
             onDetail = { item ->
                 picker = PickerState.Detail(item.id)
             },
+            // 轻点特殊组件本体一律进详情页：摇杆在详情页里切模式
+            onSpecialTap = { item -> picker = PickerState.Detail(item.id) },
             onCommitMove = { item, cx, cy ->
                 // 空位直接落；压住别的元素时尝试互换，两边都放不下才弹回原位
                 when {
@@ -152,62 +170,131 @@ fun AppRoot(settings: SettingsStore) {
             onCommitResize = { item, cx, cy, w, h -> settings.setItemBox(item.id, cx, cy, w, h) },
             onCommitSplit = { item, split -> settings.setItemSplit(item.id, split) },
             onAdd = {
-                picker = PickerState.Action(null, null)
+                picker = if (currentPage.freeform) PickerState.FreeChild
+                else PickerState.Action(null, null)
+            },
+            onReplaceFree = { index, current ->
+                picker = PickerState.FreeAction(index, current)
+            },
+            onDetailFree = { index ->
+                picker = PickerState.FreeDetail(index)
             },
             onReorderKeys = { ids -> settings.reorderKeys(ids) }
         )
     } else null
 
     Box(Modifier.fillMaxSize().background(BgBase)) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-        ) {
-            AppHeader(
-                page = page,
-                pageName = currentPage.name,
+        // 顶栏是独立于网格的固定组件：编辑 / 设备 / 设置 / 状态+页面切换。
+        // 状态信息通过 CompositionLocal 提供给顶栏状态组件，避免层层透传。
+        CompositionLocalProvider(
+            LocalRemoteStatus provides RemoteStatusInfo(
                 connected = connected,
                 statusText = statusText,
                 needsRetry = needsRetry,
-                editMode = editMode,
                 onRetry = {
                     if (hidState is HidRemoteManager.HidState.Error) showHidHelp = true
                     else HidRemoteManager.retryRegister()
-                },
-                onBack = { page = Page.Remote },
-                onSwitch = { overlay = 3 },
-                onEdit = {
-                    if (editMode == EditMode.OFF) editMode = EditMode.EDIT else exitEdit()
-                },
-                onDevices = { page = Page.Devices },
-                onSettings = { page = Page.Settings },
-                // 编辑态在顶栏多一个「＋ 添加」，横屏不提供入口：
-                // 横屏按键区是自动重排的，新加的按键回到竖屏会挤成一堆。
-                onAdd = if (editMode != EditMode.OFF && !landscapeAdd) {
-                    { picker = PickerState.Action(null, null) }
-                } else null
+                }
             )
-
-            Box(Modifier.fillMaxSize().weight(1f)) {
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    // 状态栏已隐藏，只剩底部手势条需要避让。
+                    // 左右 / 顶部一律不吃 inset：横屏时挖孔落在屏幕左边，留着 left inset
+                    // 会把整条顶栏往右推一截，看起来「没贴到最左边」，画布也少一条。
+                    // 挖孔位置由顶栏「页面 / 设备」两段之间的留白避开。
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
+                    )
+            ) {
                 when (page) {
-                    Page.Remote -> RemoteScreen(
-                        modifier = Modifier.fillMaxSize(),
-                        settings = settings,
-                        onKeyboard = { overlay = 1 },
-                        onShortcuts = { overlay = 2 },
-                        airActive = airActive,
-                        onAirActiveChange = { airActive = it },
-                        edit = editSession
-                    )
-                    Page.Devices -> DevicesScreen(
-                        modifier = Modifier.fillMaxSize(),
-                        onMakeDiscoverable = {
-                            discoverLauncher.launch(HidRemoteManager.getDiscoverableIntent())
-                        },
-                        connected = connected
-                    )
-                    Page.Settings -> SettingsScreen(settings)
+                    Page.Remote -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                        // 横屏 = 同一套竖屏布局整体逆时针转 90°：顶栏变成左侧竖排一栏，
+                        // 画布仍是 5×10、坐标和编辑规则完全不变，只是整块转个方向并铺满屏幕。
+                        val rotated = maxWidth > maxHeight * 1.12f
+                        val angle = if (rotated) -90f else 0f
+                        val canvasW = if (rotated) maxHeight else maxWidth
+                        val canvasH = if (rotated) maxWidth else maxHeight
+                        CompositionLocalProvider(LocalCanvasRotation provides angle) {
+                            // 用 requiredSize 而不是 size：横屏时逻辑画布的「高」比屏幕高得多，
+                            // 普通 size 会被父约束裁掉，导致整块缩小躲在中间。
+                            Box(
+                                Modifier
+                                    .requiredSize(canvasW, canvasH)
+                                    .align(Alignment.Center)
+                                    .graphicsLayer { rotationZ = angle }
+                            ) {
+                                Column(Modifier.fillMaxSize()) {
+                                    AppHeader(
+                                        page = page,
+                                        pageName = currentPage.name,
+                                        connected = connected,
+                                        statusText = statusText,
+                                        needsRetry = needsRetry,
+                                        editMode = editMode,
+                                        onRetry = {
+                                            if (hidState is HidRemoteManager.HidState.Error) showHidHelp = true
+                                            else HidRemoteManager.retryRegister()
+                                        },
+                                        onBack = { page = Page.Remote },
+                                        onSwitch = { overlay = 3 },
+                                        onEdit = {
+                                            if (editMode == EditMode.OFF) editMode = EditMode.EDIT else exitEdit()
+                                        },
+                                        onDevices = { page = Page.Devices },
+                                        onSettings = { page = Page.Settings },
+                                        onAdd = if (editMode != EditMode.OFF) {
+                                            {
+                                                picker = if (currentPage.freeform) PickerState.FreeChild
+                                                else PickerState.Action(null, null)
+                                            }
+                                        } else null
+                                    )
+                                    RemoteScreen(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth(),
+                                        settings = settings,
+                                        onKeyboard = { overlay = 1 },
+                                        onShortcuts = { overlay = 2 },
+                                        onEdit = {
+                                            if (editMode == EditMode.OFF) editMode = EditMode.EDIT else exitEdit()
+                                        },
+                                        onSwitchPage = { overlay = 3 },
+                                        onDevices = { page = Page.Devices },
+                                        onSettings = { page = Page.Settings },
+                                        airActive = airActive,
+                                        onAirActiveChange = { airActive = it },
+                                        edit = editSession
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Page.Devices -> Column(Modifier.fillMaxSize()) {
+                        // 返回栏单独占一行，不再浮在内容上方遮挡列表
+                        SubPageHeader(title = "设备", onBack = { page = Page.Remote })
+                        DevicesScreen(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            onMakeDiscoverable = {
+                                discoverLauncher.launch(HidRemoteManager.getDiscoverableIntent())
+                            },
+                            connected = connected
+                        )
+                    }
+                    Page.Settings -> Column(Modifier.fillMaxSize()) {
+                        SubPageHeader(title = "设置", onBack = { page = Page.Remote })
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) {
+                            SettingsScreen(settings)
+                        }
+                    }
                 }
             }
         }
@@ -249,12 +336,92 @@ fun AppRoot(settings: SettingsStore) {
                     },
                     onPickWidget = { kind ->
                         if (!settings.addWidget(kind)) {
-                            Toast.makeText(context, "放不下：已存在同类组件或页面没有空位", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                "放不下：已存在同类组件或页面没有空位",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                         picker = null
                     },
                     onDismiss = { picker = null }
                 )
+            }
+
+            PickerState.FreeChild -> {
+                ActionPickerOverlay(
+                    title = "添加按钮",
+                    current = null,
+                    showWidgets = true,
+                    // 已经在全屏画布里，组件仍可添加
+                    onPickAction = { id ->
+                        if (!settings.addAction(id)) {
+                            Toast.makeText(context, "添加失败，请重试", Toast.LENGTH_SHORT).show()
+                        }
+                        picker = null
+                    },
+                    onPickWidget = { kind ->
+                        if (!settings.appendFreeChild(kind)) {
+                            Toast.makeText(context, "添加失败，请重试", Toast.LENGTH_SHORT).show()
+                        }
+                        picker = null
+                    },
+                    onDismiss = { picker = null }
+                )
+            }
+
+            is PickerState.FreeAction -> {
+                ActionPickerOverlay(
+                    title = "更换功能",
+                    current = ps.current,
+                    showWidgets = false,
+                    onPickAction = { id ->
+                        settings.setFreeChildAction(ps.index, id)
+                        picker = null
+                    },
+                    onPickWidget = {},
+                    onDismiss = { picker = null }
+                )
+            }
+
+            is PickerState.FreeDetail -> {
+                val child = currentPage.freeChildren.getOrNull(ps.index)
+                if (child == null) {
+                    LaunchedEffect(ps.index) { picker = null }
+                } else {
+                    // 画布里的按钮不在 page.items 里，构造一个临时 PageItem 给详情页用
+                    val temp = PageItem(
+                        id = "free_${ps.index}",
+                        kind = child.kind,
+                        action = child.action,
+                        cx = child.x,
+                        cy = child.y,
+                        w = child.w,
+                        h = child.h,
+                        mode = child.mode
+                    )
+                    ItemDetailOverlay(
+                        item = temp,
+                        onReplace = { picker = PickerState.FreeAction(ps.index, child.action) },
+                        onRemove = {
+                            settings.removeFreeChild(ps.index)
+                            picker = null
+                        },
+                        onDismiss = { picker = null },
+                        onToggleJoystickMode = if (child.kind == ItemKind.JOYSTICK) {
+                            {
+                                settings.cycleFreeChildMode(ps.index)
+                                Toast.makeText(
+                                    context,
+                                    if (child.mode == 0) "已切换为：游戏手柄（左摇杆）"
+                                    else "已切换为：方向键摇杆",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        } else null,
+                        freeLayout = true
+                    )
+                }
             }
 
             is PickerState.Detail -> {
@@ -269,7 +436,19 @@ fun AppRoot(settings: SettingsStore) {
                             settings.removeItem(item.id)
                             picker = null
                         },
-                        onDismiss = { picker = null }
+                        onDismiss = { picker = null },
+                        pinned = isPinnedItem(item),
+                        onToggleJoystickMode = if (item.kind == ItemKind.JOYSTICK) {
+                            {
+                                settings.cycleJoystickMode(item.id)
+                                Toast.makeText(
+                                    context,
+                                    if (item.mode == 0) "已切换为：游戏手柄（左摇杆）"
+                                    else "已切换为：方向键摇杆",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        } else null
                     )
                 }
             }
@@ -295,15 +474,13 @@ private fun AppHeader(
     onSettings: () -> Unit,
     onAdd: (() -> Unit)? = null
 ) {
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // 横屏时外层整块转了 -90°，顶栏按钮内容反向补偿，保持图标与文字正立
+    val rotation = -LocalCanvasRotation.current
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(
-                start = 18.dp, end = 10.dp,
-                top = if (landscape) 3.dp else 12.dp,
-                bottom = if (landscape) 3.dp else 6.dp
-            ),
+            // 顶部只留 4dp：状态栏已隐藏，之前那截留白纯粹浪费画布高度
+            .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (page != Page.Remote) {
@@ -313,129 +490,180 @@ private fun AppHeader(
             Spacer(Modifier.width(6.dp))
         }
 
-        if (landscape) {
-            Text(
-                if (page == Page.Remote) "掌控" else page.title,
-                color = TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
-            )
-            if (page == Page.Remote) {
-                Spacer(Modifier.width(7.dp))
-                HeaderPageBadge(pageName)
-            }
-            Spacer(Modifier.width(12.dp))
-            HeaderStatus(
-                connected, statusText, needsRetry, editMode, landscape, onRetry,
-                Modifier.weight(1f)
-            )
-        } else {
-            Column(Modifier.weight(1f)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (page == Page.Remote) "掌控" else page.title,
-                        color = TextPrimary,
-                        fontSize = if (page != Page.Remote) 18.sp else 22.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    // 当前页面名紧跟在「掌控」右边，切换后立即能确认在哪个布局
-                    if (page == Page.Remote) {
-                        Spacer(Modifier.width(8.dp))
-                        // weight(fill = false)：名字短就贴合内容，长则自动省略，不挤压右侧按钮
-                        Box(Modifier.weight(1f, fill = false)) {
-                            HeaderPageBadge(pageName)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
-                HeaderStatus(connected, statusText, needsRetry, editMode, landscape, onRetry)
-            }
-        }
-
-        // 遥控器页的固定入口：编辑态多一个「＋ 添加」，和四个按钮排在同一行
         if (page == Page.Remote) {
-            Spacer(Modifier.width(6.dp))
-            if (onAdd != null) {
-                HeaderAddButton(onAdd)
-                Spacer(Modifier.width(8.dp))
-            }
+            // 左半边：页面 / 编辑 / 添加（顺序按使用频率从外到内：先切页，再进编辑，最后才是添加）
+            HeaderPageTile(pageName = pageName, onSwitch = onSwitch, rotation = rotation)
+            Spacer(Modifier.width(8.dp))
             HeaderIconButton(
                 icon = if (editMode == EditMode.OFF) Icons.Default.Edit else AppIcons.Check,
                 desc = if (editMode == EditMode.OFF) "编辑布局" else "完成编辑",
                 active = editMode != EditMode.OFF,
                 tint = if (editMode != EditMode.OFF) OnlineGreen else null,
+                rotation = rotation,
                 onClick = onEdit
             )
+            if (onAdd != null) {
+                Spacer(Modifier.width(8.dp))
+                HeaderAddButton(onAdd, rotation = rotation)
+            }
+
+            // 中间留给前置摄像头（挖孔在屏幕水平正中），左边页面、右边设备分开放
+            Spacer(Modifier.weight(1f))
+
+            // 右半边：设备 / 设置
+            HeaderDeviceTile(
+                connected = connected,
+                statusText = statusText,
+                onClick = onDevices
+            )
             Spacer(Modifier.width(8.dp))
-            HeaderIconButton(AppIcons.GridView, "切换页面", onClick = onSwitch)
-            Spacer(Modifier.width(8.dp))
-            HeaderIconButton(AppIcons.Bluetooth, "设备", onClick = onDevices)
-            Spacer(Modifier.width(8.dp))
-            HeaderIconButton(Icons.Default.Settings, "设置", onClick = onSettings)
+            HeaderIconButton(Icons.Default.Settings, "设置", rotation = rotation, onClick = onSettings)
         }
     }
 }
 
-/** 顶栏里的当前页面名小徽章：跟随「掌控」标题，过长自动省略。 */
+/** 顶栏的页面名按钮：显示当前页面名，点击打开页面切换面板。 */
 @Composable
-private fun HeaderPageBadge(name: String) {
+private fun HeaderPageTile(pageName: String, onSwitch: () -> Unit, rotation: Float = 0f) {
+    val outerW = 64.dp
+    val outerH = 38.dp
     Row(
         Modifier
-            .widthIn(max = 104.dp)
-            .clip(RoundedCornerShape(7.dp))
-            .background(Accent.copy(alpha = 0.13f))
-            .border(1.dp, Accent.copy(alpha = 0.30f), RoundedCornerShape(7.dp))
-            .padding(horizontal = 7.dp, vertical = 2.dp),
+            .width(outerW)
+            .height(outerH)
+            // 用带形状的 background 代替 clip：横屏内容要超出按钮外框铺开，不能被裁掉
+            .background(BgSurface2, RoundedCornerShape(10.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(10.dp))
+            .clickable(onClick = onSwitch),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // 横屏：外框不变，内容按交换后的尺寸布局后旋转 90°，视觉上图标与文字变成竖排
         Box(
             Modifier
-                .size(5.dp)
-                .clip(CircleShape)
-                .background(Accent)
-        )
-        Spacer(Modifier.width(5.dp))
-        Text(
-            name,
-            color = Accent,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+                // requiredSize：横屏内容交换后高度超过按钮外框，用 size 会被父约束压小
+                .requiredSize(
+                    if (rotation == 0f) outerW else outerH,
+                    if (rotation == 0f) outerH else outerW
+                )
+                .graphicsLayer { rotationZ = rotation },
+            contentAlignment = Alignment.Center
+        ) {
+            if (rotation == 0f) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(AppIcons.GridView, "切换页面", tint = Accent, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        pageName, color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 36.dp)
+                    )
+                }
+            } else {
+                // 横屏：按钮外框位置不变，内容改成竖排——图标在上，页面名逐字往下排，不截断
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxHeight()
+                ) {
+                    Icon(AppIcons.GridView, "切换页面", tint = Accent, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        verticalLabel(pageName, 4),
+                        color = Accent, fontSize = 10.sp, lineHeight = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 5, overflow = TextOverflow.Clip
+                    )
+                }
+            }
+        }
     }
 }
 
-/** 连接状态 / 编辑提示：编辑态下把状态行换成操作说明，不额外占高度。 */
+/**
+ * 顶栏的设备按钮：蓝牙图标 + 连接圆点 + 当前设备名。
+ * 圆点绿色 = 已连接、灰色 = 未连接；点它进入设备页配对 / 重连。
+ *
+ * 横屏不做任何特殊处理：保持竖屏这套布局，跟着外层整块转 -90°，
+ * 竖屏的「从左往右」到横屏自然就是「从下往上」，按钮也不会撑出左栏。
+ */
 @Composable
-private fun HeaderStatus(
+private fun HeaderDeviceTile(
     connected: Boolean,
     statusText: String,
-    needsRetry: Boolean,
-    editMode: EditMode,
-    landscape: Boolean,
-    onRetry: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
-    if (editMode != EditMode.OFF) {
-        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(7.dp).background(OnlineGreen, CircleShape))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                if (landscape) "横屏为紧凑布局 · 请竖屏编辑"
-                else "拖动 · 单击 · 缩放",
-                color = OnlineGreen, fontSize = 11.sp, maxLines = 1
-            )
+    val dotColor = if (connected) OnlineGreen else TextTertiary
+    Row(
+        Modifier
+            .width(112.dp)
+            .height(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(BgSurface2)
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            AppIcons.Bluetooth, "设备",
+            tint = if (connected) Accent else TextSecondary,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+        Spacer(Modifier.width(5.dp))
+        Text(
+            statusText,
+            color = if (connected) TextPrimary else TextSecondary,
+            fontSize = 11.sp, fontWeight = FontWeight.Medium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 74.dp)
+        )
+    }
+}
+
+/**
+ * 横屏竖排文字：把字符串拆成逐字换行，配合内容已转正的按钮，视觉上就是汉字竖排。
+ * 超过 [maxChars] 个字符时截断，避免把窄按钮撑破。
+ */
+private fun verticalLabel(text: String, maxChars: Int): String {
+    val t = text.trim().replace("...", "…")
+    if (t.isEmpty()) return t
+    val cut = if (t.length > maxChars) t.take(maxChars - 1) + "…" else t
+    return cut.map { it.toString() }.joinToString("\n")
+}
+
+/** 设备 / 设置页的顶部返回栏：独立一行，把内容整体下移，避免遮挡第一项。 */
+@Composable
+private fun SubPageHeader(title: String, onBack: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+            Icon(AppIcons.ArrowBack, "返回", tint = TextPrimary, modifier = Modifier.size(22.dp))
         }
-    } else {
-        StatusLine(connected, statusText, needsRetry, onRetry, modifier)
+        Spacer(Modifier.width(4.dp))
+        Text(
+            title,
+            color = TextPrimary,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 
 @Composable
-private fun HeaderAddButton(onClick: () -> Unit) {
+private fun HeaderAddButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    rotation: Float = 0f
+) {
     Box(
-        Modifier
+        modifier
             .size(38.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(Accent.copy(alpha = 0.16f))
@@ -443,7 +671,13 @@ private fun HeaderAddButton(onClick: () -> Unit) {
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(Icons.Default.Add, "添加元素", tint = Accent, modifier = Modifier.size(20.dp))
+        Icon(
+            Icons.Default.Add, "添加元素",
+            tint = Accent,
+            modifier = Modifier
+                .size(19.dp)
+                .graphicsLayer { rotationZ = rotation }
+        )
     }
 }
 
@@ -453,6 +687,7 @@ private fun HeaderIconButton(
     desc: String,
     active: Boolean = false,
     tint: Color? = null,
+    rotation: Float = 0f,
     onClick: () -> Unit
 ) {
     Box(
@@ -471,44 +706,10 @@ private fun HeaderIconButton(
         Icon(
             icon, desc,
             tint = tint ?: if (active) Accent else TextSecondary,
-            modifier = Modifier.size(19.dp)
+            modifier = Modifier
+                .size(19.dp)
+                .graphicsLayer { rotationZ = rotation }
         )
-    }
-}
-
-/** 连接状态：小圆点 + 设备名/提示 + 重试入口。 */
-@Composable
-private fun StatusLine(
-    connected: Boolean,
-    statusText: String,
-    needsRetry: Boolean,
-    onRetry: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            Modifier
-                .size(7.dp)
-                .background(if (connected) OnlineGreen else TextTertiary, CircleShape)
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            statusText, color = if (connected) OnlineGreen else TextSecondary,
-            fontSize = 11.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-        )
-        if (needsRetry) {
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "重试", color = Accent, fontSize = 11.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { onRetry() }
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            )
-        }
     }
 }
 

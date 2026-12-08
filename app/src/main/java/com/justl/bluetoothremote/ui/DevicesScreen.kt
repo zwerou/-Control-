@@ -38,11 +38,14 @@ fun DevicesScreen(
         onDispose { lifecycle.lifecycle.removeObserver(observer) }
     }
 
-    // 副作用移出组合：进入页面 / 回到前台时才读取设备列表
+    // 配对成功 / 忘记设备时 HidRemoteManager 会自增版本号：
+    // 停在本页时也能立刻看到新设备，不用退出重进。
+    val listRevision by HidRemoteManager.deviceListRevision.collectAsState()
     var devices by remember { mutableStateOf<List<BluetoothDevice>>(emptyList()) }
-    LaunchedEffect(refreshTick) {
+    LaunchedEffect(refreshTick, listRevision) {
         // 固定按名称排序，避免每次进页顺序乱跳
-        devices = HidRemoteManager.pairedDevices.sortedBy { it.safeName().lowercase() }
+        devices = HidRemoteManager.pairedDevices
+            .sortedBy { it.safeName().lowercase(java.util.Locale.ROOT) }
     }
     // 连接状态可观察：状态变化时重新读取地址，避免标记停留在旧值
     val hidState by HidRemoteManager.state.collectAsState()

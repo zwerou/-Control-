@@ -179,8 +179,27 @@ class SettingsStore(context: Context) {
     /** 一次性迁移标记：电视模板重排只在升级后执行一次。 */
     private val TV_LAYOUT_KEY = "template_tv_layout_v1"
 
+    /** 一次性迁移标记：电脑模板重排只在升级后执行一次。 */
+    private val PC_LAYOUT_KEY = "template_pc_layout_v1"
+
+    /** 一次性迁移标记：演示模板改用独立音量键并重排。 */
+    private val PRESENTER_LAYOUT_KEY = "template_presenter_layout_v1"
+
+    /** 一次性迁移标记：游戏模板改成全屏画布页（手柄排布，脱离网格）。 */
+    private val GAME_FREEFORM_KEY = "template_game_freeform_v2"
+
     /** 一次性迁移标记：旧版音量条组件拆成三个独立按键。 */
     private val VOLUME_TO_KEYS_KEY = "volume_to_keys_v1"
+
+    /**
+     * 一次性迁移标记：把早期塞进网格的顶栏按钮（sys_ 前缀）从页面里清掉。
+     * 顶栏已改为独立于网格的固定组件，不再占用页面格子。
+     */
+    private val DETACH_TOPBAR_KEY = "detach_topbar_v1"
+
+    /** 一次性迁移标记：网格由 5×9 升到 5×10，把老存档的 1/9 基准坐标量化到 1/10。 */
+    private val GRID_TEN_ROWS_KEY = "grid_rows_10_v1"
+
 
     private fun loadPages(): List<ControlPage> {
         val raw = prefs.getString(PAGES_KEY, null)
@@ -246,12 +265,105 @@ class SettingsStore(context: Context) {
         ensureTemplateMouseKeys()
         // 电视模板重排（仅当这页还是旧模板原样时替换，不覆盖用户改过的布局）
         ensureTvLayout()
+        // 电脑模板重排（同上，只在玩家没动过原始模板时替换）
+        ensurePcLayout()
+        // 演示模板：把遗留的音量条拆成三个按键并重排
+        ensurePresenterLayout()
+        // 游戏模板：改成全屏画布页，按手柄排布
+        ensureGameFreeform()
         // 旧版音量条组件拆成三个独立按键（保留用户已有布局的位置）
         migrateVolumeToKeys()
+        // 移除早期塞进网格的顶栏按钮（不再做坐标缩放）
+        migrateDetachTopBar()
+        // 网格从 5×9 升到 5×10：老存档的坐标按 1/9 存的，这里量化到 1/10，重新落回格子里
+        migrateGridTenRows()
         // 旧版当前页可能指向已下线的飞鼠页，顺手纠正
         if (prefs.getString(ACTIVE_PAGE_KEY, null) != _activePageId.value) {
             save { putString(ACTIVE_PAGE_KEY, _activePageId.value) }
         }
+    }
+
+    /**
+     * 网格 5×9 → 5×10 的一次性迁移。
+     *
+     * 老存档里 `cy / h` 都是 1/9 的整数倍（0.111 / 0.222 / 0.333…），直接放到 10 行网格上
+     * 会落在半格位置、按钮跨格，看起来"没被格子限制住"。
+     *
+     * 这里把每个元素拆回「第几行 + 占几行」，再按 1/10 重新算中心点：
+     * - 行高按旧基准（9 或 10）四舍五入成整数格，保证高度仍是整数格；
+     * - 顶行、左列各自吸附到整数格；
+     * - 原来贴着底边的元素（top + rows == 旧行数）迁移后继续贴底，
+     *   免得底部触控板和按键悬空一行。
+     *
+     * 已经是 10 行基准（新装 / 新模板）的元素数值不变，不会二次位移。
+     */
+    private fun migrateGridTenRows() {
+        if (prefs.getBoolean(GRID_TEN_ROWS_KEY, false)) return
+        save { putBoolean(GRID_TEN_ROWS_KEY, true) }
+
+        val cw = PageGrid.CELL_W
+        val ch = PageGrid.CELL_H
+        var changed = false
+
+        val patched = _pages.value.map { page ->
+            if (page.freeform) return@map page
+            var pageChanged = false
+            val items = page.items.map { item ->
+                if (isPinnedItem(item)) return@map item
+                val quantized = quantizeToGrid(item, cw, ch)
+                if (quantized == null) item else {
+                    pageChanged = true
+                    quantized
+                }
+            }
+            if (pageChanged) {
+                changed = true
+                page.withItems(items)
+            } else page
+        }
+
+        if (changed) {
+            _pages.value = patched
+            persistPages()
+            _activePage.value = patched.firstOrNull { it.id == _activePageId.value }
+                ?: patched.first()
+        }
+    }
+
+    /**
+     * 把一个元素量化到 10 行网格；原本就对齐时返回 null（无需改动）。
+     *
+     * 旧版坐标是 1/9 基准，用 `h * 9` 判断：接近整数说明是老坐标，
+     * 否则按 1/10 基准处理。
+     */
+    private fun quantizeToGrid(item: PageItem, cw: Float, ch: Float): PageItem? {
+        val e9 = kotlin.math.abs(item.h * 9f - kotlin.math.round(item.h * 9f))
+        val e10 = kotlin.math.abs(item.h * 10f - kotlin.math.round(item.h * 10f))
+        val oldRows = if (e9 < 0.06f && e10 > 0.08f) 9 else PageGrid.ROWS
+
+        val rows = kotlin.math.round(item.h * oldRows)
+            .toInt().coerceIn(1, PageGrid.ROWS)
+        val cols = kotlin.math.round(item.w / cw)
+            .toInt().coerceIn(1, PageGrid.COLS)
+
+        var topRow = kotlin.math.round(item.cy * oldRows - rows / 2f).toInt()
+        // 原来贴底的保持贴底
+        if (topRow + rows >= oldRows) topRow = PageGrid.ROWS - rows
+        topRow = topRow.coerceIn(0, PageGrid.ROWS - rows)
+
+        val leftCol = kotlin.math.round((item.cx - item.w / 2f) / cw)
+            .toInt().coerceIn(0, PageGrid.COLS - cols)
+
+        val cx = (leftCol + cols / 2f) * cw
+        val cy = (topRow + rows / 2f) * ch
+        val w = cols * cw
+        val h = rows * ch
+
+        val same = kotlin.math.abs(cx - item.cx) < 1e-4f &&
+                kotlin.math.abs(cy - item.cy) < 1e-4f &&
+                kotlin.math.abs(w - item.w) < 1e-4f &&
+                kotlin.math.abs(h - item.h) < 1e-4f
+        return if (same) null else item.copy(cx = cx, cy = cy, w = w, h = h)
     }
 
     private fun persistPages() {
@@ -319,6 +431,98 @@ class SettingsStore(context: Context) {
             _activePage.value = patched.firstOrNull { it.id == _activePageId.value }
                 ?: patched.first()
         }
+    }
+
+    /**
+     * 电脑模板重排：左侧 音量+ / 静音 / 音量− / 开始，右侧 切换窗口 / 桌面 / 后退，
+     * 方向盘下面一行补 快捷键 / 键盘 / 左键 / 右键，触控板上移到第 5 行。
+     * 只在这页还是旧模板原样时替换，用户自己排过的布局不动。
+     */
+    /**
+     * 游戏模板改成「横屏手柄」的全屏画布页。
+     *
+     * v1 曾把游戏页换成竖屏比例的自由排布，横屏用起来是错的，这里用 v2 再覆盖一次：
+     * 只要是游戏模板页就整页换成新布局（保留页 id 与名称）。只跑一次。
+     */
+    private fun ensureGameFreeform() {
+        if (prefs.getBoolean(GAME_FREEFORM_KEY, false)) return
+        var changed = false
+        val patched = _pages.value.map { page ->
+            if (page.preset == ControlPage.Preset.GAME) {
+                changed = true
+                ControlPage.GAME.copy(id = page.id, name = page.name)
+            } else page
+        }
+        save { putBoolean(GAME_FREEFORM_KEY, true) }
+        if (changed) {
+            _pages.value = patched
+            persistPages()
+            _activePage.value = patched.firstOrNull { it.id == _activePageId.value }
+                ?: patched.first()
+        }
+    }
+
+    private fun ensurePcLayout() {
+        if (prefs.getBoolean(PC_LAYOUT_KEY, false)) return
+        var changed = false
+        val patched = _pages.value.map { page ->
+            if (page.preset == ControlPage.Preset.PC && looksLikeLegacyPc(page.items)) {
+                changed = true
+                page.withItems(ControlPage.PC.items)
+            } else page
+        }
+        save { putBoolean(PC_LAYOUT_KEY, true) }
+        if (changed) {
+            _pages.value = patched
+            persistPages()
+            _activePage.value = patched.firstOrNull { it.id == _activePageId.value }
+                ?: patched.first()
+        }
+    }
+
+    /**
+     * 演示模板重排：音量条早该在 [migrateVolumeToKeys] 里拆掉，但演示页是那次迁移之后
+     * 才补进存档的，所以一直是旧音量条。只要这页还带 VOLUME 组件，就整页换成新模板。
+     */
+    private fun ensurePresenterLayout() {
+        if (prefs.getBoolean(PRESENTER_LAYOUT_KEY, false)) return
+        var changed = false
+        val patched = _pages.value.map { page ->
+            if (page.preset == ControlPage.Preset.PRESENTER &&
+                page.items.any { it.kind == ItemKind.VOLUME }
+            ) {
+                changed = true
+                page.withItems(ControlPage.PRESENTER.items)
+            } else page
+        }
+        save { putBoolean(PRESENTER_LAYOUT_KEY, true) }
+        if (changed) {
+            _pages.value = patched
+            persistPages()
+            _activePage.value = patched.firstOrNull { it.id == _activePageId.value }
+                ?: patched.first()
+        }
+    }
+
+    /** 判断某页是不是旧版电脑模板：底栏 5 键 + 触控板贴第 4 行。 */
+    private fun looksLikeLegacyPc(items: List<PageItem>): Boolean {
+        if (items.size != 18) return false
+        fun near(a: Float, b: Float) = abs(a - b) < 0.002f
+        fun keyAt(action: ButtonAction, col: Int, row: Int) = items.any {
+            it.kind == ItemKind.KEY && it.action == action &&
+                near(it.cx, PageGrid.cx(col)) && near(it.cy, PageGrid.cy(row))
+        }
+        val bottomRow = listOf(
+            Triple(ButtonAction.LEFT_CLICK, 0, 8),
+            Triple(ButtonAction.START, 1, 8),
+            Triple(ButtonAction.SHORTCUTS, 2, 8),
+            Triple(ButtonAction.KEYBOARD, 3, 8),
+            Triple(ButtonAction.RIGHT_CLICK, 4, 8)
+        )
+        if (!bottomRow.all { (a, c, r) -> keyAt(a, c, r) }) return false
+        val pad = items.singleOrNull { it.kind == ItemKind.TOUCHPAD } ?: return false
+        val dpad = items.singleOrNull { it.kind == ItemKind.DPAD } ?: return false
+        return near(pad.cy, PageGrid.cy(4, 4)) && near(dpad.cy, PageGrid.cy(1, 3))
     }
 
     /** 判断某页是不是旧版电视模板：逐项比对格子坐标，浮点留一点容差。 */
@@ -405,6 +609,29 @@ class SettingsStore(context: Context) {
         }
     }
 
+    /**
+     * 移除所有被塞进网格的顶栏按钮（sys_ 前缀 / STATUS / NAV_* 动作）。
+     *
+     * 注意：这里**不再**做坐标缩放。网格已经从 5×9 升到 5×10，
+     * 早期的「1/10 放大值乘回 10/9」会直接把新网格的坐标改坏，所以整段删掉。
+     */
+    private fun migrateDetachTopBar() {
+        if (prefs.getBoolean(DETACH_TOPBAR_KEY, false)) return
+        var changed = false
+        val patched = _pages.value.map { page ->
+            val items = page.items.filterNot { isPinnedItem(it) }
+            if (items.size != page.items.size) changed = true
+            page.withItems(items)
+        }
+        save { putBoolean(DETACH_TOPBAR_KEY, true) }
+        if (changed) {
+            _pages.value = patched
+            persistPages()
+            _activePage.value = patched.firstOrNull { it.id == _activePageId.value }
+                ?: patched.first()
+        }
+    }
+
     private fun addBuiltInKey(
         items: List<PageItem>, action: ButtonAction, col: Int, row: Int
     ): List<PageItem> {
@@ -455,10 +682,14 @@ class SettingsStore(context: Context) {
     }
 
     /** 基于某页新建自定义页，返回新页 id。 */
-    /** 新建空白页并切过去：不复制当前布局，画布上没有任何元素。 */
-    fun addPage(name: String): String {
+    /**
+     * 新建空白页并切过去：不复制当前布局，画布上没有任何元素。
+     * [freeform] = true 时直接建成全屏画布页，整页脱离 5×10 网格。
+     */
+    fun addPage(name: String, freeform: Boolean = false): String {
         val id = "custom_" + System.currentTimeMillis()
         val page = ControlPage.blank(id, name.ifBlank { "自定义" })
+            .let { if (freeform) it.copy(freeform = true) else it }
         _pages.value = _pages.value + page
         persistPages()
         setActivePage(id)
@@ -527,7 +758,7 @@ class SettingsStore(context: Context) {
             var fh = h.coerceIn(0.04f, 1f)
             // 方向盘这类等比组件强制正方形。
             // 注意必须按「格数」比较：fw 是画布宽占比（1 格 = 0.2），fh 是画布高占比
-            // （1 格 ≈ 0.111），直接 minOf(fw, fh) 会把 3 格高当成比 3 格宽更小，
+            // （1 格高 ≈ 0.1），直接 minOf(fw, fh) 会把 3 格高当成比 3 格宽更小，
             // 宽度被压成 1.67 格，方向盘就永远是竖长条。
             if (cur.kind.uniform) {
                 val side = minOf(fw / PageGrid.CELL_W, fh / PageGrid.CELL_H).coerceAtLeast(1f)
@@ -594,9 +825,13 @@ class SettingsStore(context: Context) {
         }
     }
 
-    /** 移除元素。 */
+    /** 移除元素。旧版遗留的状态栏等必备组件不可删除。 */
     fun removeItem(itemId: String) {
-        mutateActive { page -> page.withItems(page.items.filterNot { it.id == itemId }) }
+        mutateActive { page ->
+            val target = page.items.firstOrNull { it.id == itemId }
+            if (target == null || isPinnedItem(target)) page
+            else page.withItems(page.items.filterNot { it.id == itemId })
+        }
     }
 
     /**
@@ -623,6 +858,8 @@ class SettingsStore(context: Context) {
     fun addAction(actionId: String, allowOverflow: Boolean = false): Boolean {
         val action = ButtonAction.fromId(actionId) ?: return false
         val page = _activePage.value
+        // 全屏画布页没有网格：按键直接作为画布里的自由按钮添加
+        if (page.freeform) return appendFreeChild(ItemKind.KEY, action)
         val spot = firstFreeCell(page) ?: if (allowOverflow) leastOccupiedCell(page) else return false
         val (cx, cy) = spot
         val item = PageItem(
@@ -635,6 +872,108 @@ class SettingsStore(context: Context) {
         )
         mutateActive { it.withItems(it.items + item) }
         return true
+    }
+
+    /** 摇杆在「方向键」与「游戏手柄」两种模式间切换。 */
+    fun cycleJoystickMode(itemId: String) {
+        mutateActive { page ->
+            page.withItems(
+                page.items.map {
+                    if (it.id == itemId && it.kind == ItemKind.JOYSTICK) {
+                        it.copy(mode = if (it.mode == 0) 1 else 0)
+                    } else it
+                }
+            )
+        }
+    }
+
+    /** 退出全屏画布，回到 5×9 网格页（画布里的按钮保留，下次切回时还在）。 */
+    fun exitFreeform() {
+        mutateActive { it.copy(freeform = false) }
+    }
+
+    /** 写回全屏画布的全部子项（拖动 / 缩放 / 增删后调用）。 */
+    fun setFreeChildren(children: List<CanvasChild>) {
+        mutateActive { it.withFreeChildren(children) }
+    }
+
+    /** 更换全屏画布里某个按钮的功能（按画布子项下标定位）。 */
+    fun setFreeChildAction(index: Int, actionId: String) {
+        val action = ButtonAction.fromId(actionId) ?: return
+        mutateActive { page ->
+            if (index !in page.freeChildren.indices) return@mutateActive page
+            page.withFreeChildren(
+                page.freeChildren.mapIndexed { i, c ->
+                    if (i == index && c.kind == ItemKind.KEY) c.copy(action = action) else c
+                }
+            )
+        }
+    }
+
+    /** 从全屏画布上删除一个按钮（按子项下标）。 */
+    fun removeFreeChild(index: Int) {
+        mutateActive { page ->
+            if (index !in page.freeChildren.indices) return@mutateActive page
+            page.withFreeChildren(page.freeChildren.filterIndexed { i, _ -> i != index })
+        }
+    }
+
+    /** 切换全屏画布里摇杆的模式（按子项下标）。 */
+    fun cycleFreeChildMode(index: Int) {
+        mutateActive { page ->
+            if (index !in page.freeChildren.indices) return@mutateActive page
+            page.withFreeChildren(
+                page.freeChildren.mapIndexed { i, c ->
+                    if (i == index && c.kind == ItemKind.JOYSTICK) c.copy(mode = if (c.mode == 0) 1 else 0)
+                    else c
+                }
+            )
+        }
+    }
+
+    /** 清空全屏画布里的所有按钮，页面仍然是全屏画布页。 */
+    fun clearFreeChildren() {
+        mutateActive { it.withFreeChildren(emptyList()) }
+    }
+
+    /** 往全屏画布里添加一个按键或组件，自动落在第一个不重叠的位置。 */
+    fun appendFreeChild(kind: ItemKind, action: ButtonAction? = null, mode: Int = 0): Boolean {
+        val page = _activePage.value
+        if (!page.freeform) return false
+        val (w, h) = CanvasChild.defaultSize(kind)
+        val (x, y) = findFreeSpot(page.freeChildren, w, h)
+        val child = CanvasChild(action, x, y, w, h, kind, mode)
+        mutateActive { it.withFreeChildren(it.freeChildren + child) }
+        return true
+    }
+
+    /**
+     * 找第一个放得下 [w]×[h] 的空位：从上往下、从左往右扫描，
+     * 和已有子项留一点缝。整页排满时退回中心（允许叠放，由用户自己拖开）。
+     */
+    private fun findFreeSpot(
+        children: List<CanvasChild>,
+        w: Float,
+        h: Float
+    ): Pair<Float, Float> {
+        val stepX = 0.02f
+        val stepY = 0.02f
+        val maxX = 1f - w / 2f
+        val maxY = 1f - h / 2f
+        var y = h / 2f
+        while (y <= maxY + 1e-4f) {
+            var x = w / 2f
+            while (x <= maxX + 1e-4f) {
+                val free = children.none { c ->
+                    abs(c.x - x) < (c.w + w) / 2f + 0.004f &&
+                        abs(c.y - y) < (c.h + h) / 2f + 0.004f
+                }
+                if (free) return x to y
+                x += stepX
+            }
+            y += stepY
+        }
+        return 0.5f to 0.5f
     }
 
     /** 调整触控板内部的分隔位置：左侧触控板占总宽度的比例。 */
@@ -656,6 +995,12 @@ class SettingsStore(context: Context) {
         if (kind == ItemKind.KEY) return false
         // 滚动条已并入触控板，不再单独添加
         if (kind == ItemKind.SCROLL) return false
+        // 全屏画布是整页形态，不是画布里的组件：清空网格元素，整页切成自由摆放。
+        // 之前在全屏画布里摆过的按钮保留，方便临时切回去再切回来。
+        if (kind == ItemKind.FULLCANVAS) {
+            mutateActive { it.copy(freeform = true, items = emptyList()) }
+            return true
+        }
         val page = _activePage.value
         if (page.items.any { it.kind == kind }) return false
         val cols = kind.defaultCols

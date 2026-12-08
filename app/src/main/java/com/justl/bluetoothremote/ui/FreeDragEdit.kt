@@ -46,7 +46,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.justl.bluetoothremote.ButtonAction
 import com.justl.bluetoothremote.PageGrid
+import com.justl.bluetoothremote.ItemKind
 import com.justl.bluetoothremote.PageItem
 import com.justl.bluetoothremote.ui.theme.Accent
 import com.justl.bluetoothremote.ui.theme.BgSurface
@@ -58,7 +60,7 @@ import kotlin.math.roundToInt
 enum class EditMode { OFF, EDIT }
 
 /** 长按判定时长：比系统默认的 500ms 短一点，编辑时更跟手。 */
-private const val LONG_PRESS_MS = 320L
+internal const val LONG_PRESS_MS = 320L
 
 /** 元素最小尺寸：一格。 */
 internal const val MIN_ITEM_W = PageGrid.CELL_W
@@ -200,6 +202,12 @@ class EditSession(
     val onRemove: (String) -> Unit,
     /** 打开详情说明（元素左上角的 ? 圆按钮） */
     val onDetail: (PageItem) -> Unit,
+    /** 轻点特殊组件本体：摇杆打开详情页；其他类型回落到 [onDetail]。 */
+    val onSpecialTap: (PageItem) -> Unit = onDetail,
+    /** 全屏画布里的按钮要换功能：index 是画布子项下标（这些按钮不在 page.items 里）。 */
+    val onReplaceFree: (Int, ButtonAction?) -> Unit = { _, _ -> },
+    /** 全屏画布里的按钮轻点：打开详情页，index 是画布子项下标。 */
+    val onDetailFree: (Int) -> Unit = {},
     /** 松手落位：回调新的归一化中心点（已做边界收敛与网格吸附）。目标格被占用时尝试互换。 */
     val onCommitMove: (PageItem, Float, Float) -> DropResult,
     /** 缩放结束：回调新的中心点与尺寸 */
@@ -309,19 +317,28 @@ internal fun Modifier.canvasEdit(
     // 位置会在拖动结束后更新，但 pointerInput 不会因此重建，
     // 这里用 rememberUpdatedState 保证每次都读到最新的坐标，第二次拖动不会跳回原位。
     val latestItem by rememberUpdatedState(item)
+    // 画布整体旋转角（横屏为 -90°）：根坐标得到的是物理屏幕方向，需逆旋转回画布逻辑方向，
+    // 否则横屏拖动会转向（右拖变上移、上拖变左移）。
+    val rotation = LocalCanvasRotation.current
 
     val coords = remember { CoordRef() }
     return this
         .onGloballyPositioned { coords.value = it }
-        .pointerInput(item.id) {
+        .pointerInput(item.id, rotation) {
         val slop = moveThreshold.toPx()
 
         // 位移统一换算到根坐标：元素跟着手指移动时，局部坐标会同步变化，
         // 直接相减会把"元素自己挪走的那一段"抵消掉，手感变粘。
         fun rootOf(pos: Offset): Offset = coords.toRoot(pos)
+        fun toLocal(p: Offset): Offset {
+            val (x, y) = rotateDelta(p.x, p.y, rotation)
+            return Offset(x, y)
+        }
 
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
+            // requireUnconsumed = true：按在组件内的按钮（如摇杆/画布的详情 ⋯、缩放手柄）时，
+            // 事件已被子节点消费，这里不再把它当成一次轻点，避免打开详情的同时又切换模式。
+            val down = awaitFirstDown(requireUnconsumed = true)
             down.consume()
             val downRoot = rootOf(down.position)
 
@@ -338,7 +355,7 @@ internal fun Modifier.canvasEdit(
                     val ev = awaitPointerEvent()
                     val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
                     if (!ch.pressed) return@withTimeoutOrNull false
-                    val moved = rootOf(ch.position) - downRoot
+                    val moved = toLocal(rootOf(ch.position) - downRoot)
                     if (moved.getDistance() > slop) {
                         delta = moved
                         ch.consume()
@@ -353,9 +370,13 @@ internal fun Modifier.canvasEdit(
             if (aborted) return@awaitEachGesture
 
             if (lifted == false) {
-                // 轻点组件本体：直接打开该元素的详情页（说明 / 移除 / 更换）。
-                // 不再用左上角 ? 圆按钮，改为点本体，交互更直接。
-                session.onDetail(latestItem)
+                // 轻点组件本体打开详情页（摇杆在详情页里切换模式）。
+                val it = latestItem
+                if (it.kind == ItemKind.JOYSTICK) {
+                    session.onSpecialTap(it)
+                } else {
+                    session.onDetail(it)
+                }
                 return@awaitEachGesture
             }
 
@@ -367,7 +388,7 @@ internal fun Modifier.canvasEdit(
                     val ev = awaitPointerEvent()
                     val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                     if (!ch.pressed) break
-                    delta = rootOf(ch.position) - downRoot
+                    delta = toLocal(rootOf(ch.position) - downRoot)
                     drag.update(delta.x, delta.y)
                     ch.consume()
                 }
@@ -376,7 +397,7 @@ internal fun Modifier.canvasEdit(
                 drag.end()
                 if (canvasW > 0f && canvasH > 0f && moved.getDistance() > 1f) {
                     val cur = latestItem
-                    // 拖动只挪位置：左 / 上边缘吸附到 5×9 网格线，尺寸保持不变
+                    // 拖动只挪位置：左 / 上边缘吸附到 5×10 网格线，尺寸保持不变
                     val left = snapToCellX(cur.cx - cur.w / 2f + moved.x / canvasW)
                         .coerceIn(0f, 1f - cur.w)
                     val top = snapToCellY(cur.cy - cur.h / 2f + moved.y / canvasH)
@@ -416,14 +437,17 @@ internal fun Modifier.editFrame(
 /**
  * 编辑态底纹：轻微压暗 + 正方形网格线，吃掉空白区的触摸。
  *
- * 网格是 5 列 × 9 行的**正方形**格子，由调用方给出格子边长与左上角，
+ * 网格是 5 列 × 10 行的**正方形**格子，由调用方给出格子边长与左上角，
  * 直接按像素画，保证和按键实际占位完全一致。
  */
 @Composable
 internal fun EditBackdrop(
     originX: Float,
     originY: Float,
-    cell: Float,
+    cellW: Float,
+    cellH: Float,
+    cols: Int = PageGrid.COLS,
+    rows: Int = PageGrid.ROWS,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -440,14 +464,14 @@ internal fun EditBackdrop(
                 val line = Color.White.copy(alpha = 0.07f)
                 val left = originX
                 val top = originY
-                val right = originX + cell * PageGrid.COLS
-                val bottom = originY + cell * PageGrid.ROWS
-                for (i in 1 until PageGrid.COLS) {
-                    val x = left + cell * i
+                val right = originX + cellW * cols
+                val bottom = originY + cellH * rows
+                for (i in 1 until cols) {
+                    val x = left + cellW * i
                     drawLine(line, Offset(x, top), Offset(x, bottom), 1f)
                 }
-                for (j in 1 until PageGrid.ROWS) {
-                    val y = top + cell * j
+                for (j in 1 until rows) {
+                    val y = top + cellH * j
                     drawLine(line, Offset(left, y), Offset(right, y), 1f)
                 }
             }

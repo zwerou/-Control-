@@ -23,8 +23,8 @@ android {
         applicationId = "com.justl.bluetoothremote"
         minSdk = 28
         targetSdk = 35
-        versionCode = 138
-        versionName = "1.5.2"
+        versionCode = 179
+        versionName = "1.11.1"
     }
 
     signingConfigs {
@@ -44,10 +44,10 @@ android {
     }
     buildTypes {
         release {
-            // 关闭 R8：Compose 大量使用编译期生成类与反射，混淆会裁剪导致 UI 组件不显示。
-            // 体积已从移除 44MB 图标库得到根本优化，无需再用混淆换取几 MB。
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // 开启 R8 + 资源裁剪。Compose 自带的 consumer rules 会保留运行期需要的类，
+            // 本 App 包名在 proguard-rules.pro 里整体 keep，避免 UI 组件被裁。
+            isMinifyEnabled = true
+            isShrinkResources = true
             // 本地有 keystore 用正式签名；他人 clone 无密钥时降级 debug 签名，仍能构建
             signingConfig = signingConfigs.getByName(
                 if (hasReleaseKeystore) "release" else "debug"
@@ -80,8 +80,12 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     // 精简图标库 + 自绘所需图标，避免 extended 版带来的 ~44MB dex
     implementation("androidx.compose.material:material-icons-core")
+    // 完整图标库：R8 只保留 actionIcon 里真正引用到的几十个，未用图标会被裁掉
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
     implementation("androidx.core:core-ktx:1.13.1")
+    // 安装时按 baseline profile 预编译热点代码，改善冷启动
+    implementation("androidx.profileinstaller:profileinstaller:1.3.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

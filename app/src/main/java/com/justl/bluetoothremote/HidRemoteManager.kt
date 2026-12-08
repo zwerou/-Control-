@@ -96,11 +96,19 @@ object HidRemoteManager {
                 intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
             else @Suppress("DEPRECATION") intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
             val state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
-            if (device != null && state == BluetoothDevice.BOND_BONDED &&
-                System.currentTimeMillis() < discoverableUntilMs
-            ) {
-                rememberRemoteDevice(device)
-                _lastMessage.value = "已添加遥控设备：${device.name ?: device.address}"
+            if (device == null) return
+            if (state == BluetoothDevice.BOND_BONDED) {
+                // 只有「让手机可被发现」窗口期内配对的设备才自动进白名单，
+                // 避免把耳机等无关设备也加进遥控列表。
+                if (System.currentTimeMillis() < discoverableUntilMs) {
+                    rememberRemoteDevice(device)
+                    _lastMessage.value = "已添加遥控设备：${safeDeviceName(device)}"
+                }
+                // 无论是否入白名单都通知设备页重读：系统配对状态变了，列表可能新增/还原
+                bumpDeviceList()
+            } else if (state == BluetoothDevice.BOND_NONE) {
+                // 在系统里取消配对：白名单里的地址会被 pairedDevices 顺手剔除，这里通知页面重读
+                bumpDeviceList()
             }
         }
     }
@@ -134,6 +142,18 @@ object HidRemoteManager {
 
     private val _lastMessage = MutableStateFlow("")
     val lastMessage: StateFlow<String> = _lastMessage.asStateFlow()
+
+    /**
+     * 设备列表版本号：白名单变化（配对成功 / 忘记设备 / 连接成功）时自增。
+     * 设备页把它当刷新信号——配对成功那一刻列表就能出现新设备，
+     * 不用退出页面重进。
+     */
+    private val _deviceListRevision = MutableStateFlow(0)
+    val deviceListRevision: StateFlow<Int> = _deviceListRevision.asStateFlow()
+
+    private fun bumpDeviceList() {
+        _deviceListRevision.value += 1
+    }
 
     private lateinit var prefs: SharedPreferences
     private val PREF_LAST_DEVICE = "last_device_address"
@@ -180,8 +200,15 @@ object HidRemoteManager {
     fun rememberRemoteDevice(device: BluetoothDevice) {
         if (!::prefs.isInitialized) return
         val set = (prefs.getStringSet(PREF_REMOTE_DEVICES, emptySet()) ?: emptySet()).toMutableSet()
-        if (set.add(device.address)) prefs.edit().putStringSet(PREF_REMOTE_DEVICES, set).apply()
+        if (set.add(device.address)) {
+            prefs.edit().putStringSet(PREF_REMOTE_DEVICES, set).apply()
+            bumpDeviceList()
+        }
     }
+
+    /** 读设备名：未授权 / 设备已消失时退回地址，绝不抛异常。 */
+    private fun safeDeviceName(device: BluetoothDevice): String =
+        try { device.name ?: device.address } catch (_: SecurityException) { device.address }
 
     /** 仅从本 App 白名单移除，绝不调用系统 removeBond，避免删掉手机的蓝牙配对 */
     fun forgetRemoteDevice(address: String) {
@@ -189,6 +216,7 @@ object HidRemoteManager {
         val set = (prefs.getStringSet(PREF_REMOTE_DEVICES, emptySet()) ?: emptySet()).toMutableSet()
         set.remove(address)
         prefs.edit().putStringSet(PREF_REMOTE_DEVICES, set).apply()
+        bumpDeviceList()
         if (connectedAddress == address) disconnect()
     }
 
@@ -444,7 +472,8 @@ object HidRemoteManager {
                         prefs.edit().putString(PREF_LAST_DEVICE, device.address).apply()
                     }
                     rememberRemoteDevice(device)
-                    _state.value = HidState.Connected(device.name ?: "已连接设备")
+                    _state.value = HidState.Connected(safeDeviceName(device))
+                    bumpDeviceList()
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     connectedDevice = null
@@ -782,6 +811,15 @@ object HidRemoteManager {
         }
     }
 
+    /** 摇杆对角方向：同时按住多个方向键（keyboardReport 支持 6 key slot）。 */
+    fun sendKeyDownMulti(vararg keyCodes: Int) {
+        if (keyCodes.isEmpty()) return
+        keyHandler.post {
+            wakeIfIdle()
+            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardReport(0, *keyCodes))
+        }
+    }
+
     fun sendKeyUp() {
         keyHandler.post { rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease()) }
     }
@@ -800,15 +838,66 @@ object HidRemoteManager {
      * 兜底释放全部按键与鼠标按钮。
      * 用于拖动锁定中退到后台 / 切页 / 断开连接的场景，避免电脑端一直处于"按住"状态。
      */
+    // ---- 游戏手柄状态：多组件（摇杆 / 画布按钮）共享同一份 ----
+    private var gpButtons = 0
+    private var gpX = 128
+    private var gpY = 128
+    private var gpZ = 0
+    private var gpRz = 0
+
+    /** 手柄按钮按下 / 松开。索引 0..15，8 = LT，9 = RT（同时联动扳机轴）。 */
+    fun gamepadButton(index: Int, pressed: Boolean) {
+        if (index !in 0..15) return
+        keyHandler.post {
+            val bit = 1 shl index
+            val next = if (pressed) gpButtons or bit else gpButtons and bit.inv()
+            if (next == gpButtons) return@post
+            gpButtons = next
+            if (index == 8) gpZ = if (pressed) 255 else 0
+            if (index == 9) gpRz = if (pressed) 255 else 0
+            pushGamepad()
+        }
+    }
+
+    /** 左摇杆位置，0..255，中心 128。 */
+    fun gamepadStick(x: Int, y: Int) {
+        keyHandler.post {
+            val nx = x.coerceIn(0, 255)
+            val ny = y.coerceIn(0, 255)
+            if (nx == gpX && ny == gpY) return@post
+            gpX = nx
+            gpY = ny
+            pushGamepad()
+        }
+    }
+
+    /** 扳机轴单独设置（0..255）。 */
+    fun gamepadTrigger(index: Int, value: Int) {
+        keyHandler.post {
+            if (index == 0) gpZ = value.coerceIn(0, 255) else gpRz = value.coerceIn(0, 255)
+            pushGamepad()
+        }
+    }
+
+    private fun pushGamepad() {
+        wakeIfIdle()
+        rawSend(
+            HidConstants.REPORT_ID_GAMEPAD,
+            HidReportBuilder.gamepadReport(gpButtons, gpX, gpY, gpZ, gpRz)
+        )
+    }
+
     fun releaseAll() {
         currentButtons = 0
         sendHandler.post {
             rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(0, 0, 0, 0))
         }
-        // 键盘 / 媒体的“抬起”走同一条线程，保证与尚未完成的按下保持先后顺序
+        // 键盘 / 媒体 / 手柄的“抬起”走同一条线程，保证与尚未完成的按下保持先后顺序
         keyHandler.post {
             rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
             rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(0))
+            gpButtons = 0; gpX = 128; gpY = 128; gpZ = 0; gpRz = 0
+            pushGamepad()
         }
     }
 }

@@ -5,6 +5,7 @@ package com.justl.bluetoothremote
  *  - Report ID 1 : 键盘 (8 bytes)
  *  - Report ID 2 : 鼠标 (5 bytes: buttons, X, Y, wheel, pan-horizontal)
  *  - Report ID 3 : 消费者控制/媒体键 (2 bytes)
+ *  - Report ID 4 : 游戏手柄 (6 bytes: 16 个按钮 + X/Y/Z/Rz)
  *
  * 键盘与鼠标的布局与 Android 开源 HID 实现一致，Windows / Mac / Linux / Android TV 兼容性最好。
  */
@@ -12,6 +13,7 @@ object HidConstants {
     const val REPORT_ID_KEYBOARD = 1
     const val REPORT_ID_MOUSE = 2
     const val REPORT_ID_CONSUMER = 3
+    const val REPORT_ID_GAMEPAD = 4
 
     val HID_DESCRIPTOR: ByteArray = intArrayOf(
         // ---------- Keyboard (Report ID 1) ----------
@@ -94,6 +96,33 @@ object HidConstants {
         0x19, 0x00,                 //   Usage Minimum (0)
         0x2A, 0xFF, 0x03,           //   Usage Maximum (1023)
         0x81, 0x00,                 //   Input (Data,Array)
+        0xC0,                       // End Collection
+
+        // ---------- Game Pad (Report ID 4) ----------
+        // 16 个按钮 + 4 个 8 位绝对轴（X/Y 左摇杆，Z/Rz 左右扳机）。
+        // 轴用 0..255 无符号：中心 128，扳机 0..255，安卓 / Windows 都会识别为标准手柄。
+        0x05, 0x01,                 // Usage Page (Generic Desktop)
+        0x09, 0x05,                 // Usage (Game Pad)
+        0xA1, 0x01,                 // Collection (Application)
+        0x85, 0x04,                 //   Report ID (4)
+        0x05, 0x09,                 //   Usage Page (Button)
+        0x19, 0x01,                 //   Usage Minimum (Button 1)
+        0x29, 0x10,                 //   Usage Maximum (Button 16)
+        0x15, 0x00,                 //   Logical Minimum (0)
+        0x25, 0x01,                 //   Logical Maximum (1)
+        0x75, 0x01,                 //   Report Size (1)
+        0x95, 0x10,                 //   Report Count (16)
+        0x81, 0x02,                 //   Input (Data,Var,Abs)
+        0x05, 0x01,                 //   Usage Page (Generic Desktop)
+        0x09, 0x30,                 //   Usage (X)
+        0x09, 0x31,                 //   Usage (Y)
+        0x09, 0x32,                 //   Usage (Z)
+        0x09, 0x35,                 //   Usage (Rz)
+        0x15, 0x00,                 //   Logical Minimum (0)
+        0x26, 0xFF, 0x00,           //   Logical Maximum (255)
+        0x75, 0x08,                 //   Report Size (8)
+        0x95, 0x04,                 //   Report Count (4)
+        0x81, 0x02,                 //   Input (Data,Var,Abs)
         0xC0                        // End Collection
     ).map { it.toByte() }.toByteArray()
 
@@ -111,4 +140,16 @@ object HidConstants {
     const val CONSUMER_TASKS = 0x225
     const val CONSUMER_FORWARD = 0x225
     const val CONSUMER_SNAPSHOT = 0xE12
+    // ---- 扩充的 Consumer Control Usage IDs ----
+    const val CONSUMER_FAST_FORWARD = 0xB3
+    const val CONSUMER_REWIND = 0xB4
+    const val CONSUMER_EJECT = 0xB8
+    const val CONSUMER_REFRESH = 0x197
+    const val CONSUMER_SEARCH = 0x221
+    const val CONSUMER_SLEEP = 0xCF
+    const val CONSUMER_BRIGHTNESS_UP = 0x6F
+    const val CONSUMER_BRIGHTNESS_DOWN = 0x70
+    const val CONSUMER_EMAIL = 0x18A
+    const val CONSUMER_CALCULATOR = 0x192
+    const val CONSUMER_BROWSER = 0x194
 }

@@ -112,17 +112,20 @@ fun PageMenuOverlay(
                             maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                         Text(
-                            "${page.items.count { it.kind == ItemKind.KEY }} 个按键 · " +
-                                "${page.items.count { it.kind != ItemKind.KEY }} 个组件",
+                            pageSummary(page),
                             color = TextTertiary, fontSize = 11.sp
                         )
                     }
                     Text(
-                        "恢复默认", color = TextSecondary, fontSize = 11.sp,
+                        if (page.freeform) "清空画布" else "恢复默认",
+                        color = TextSecondary, fontSize = 11.sp,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(BgSurface2)
-                            .clickable { settings.resetPage(page.id) }
+                            .clickable {
+                                if (page.freeform) settings.clearFreeChildren()
+                                else settings.resetPage(page.id)
+                            }
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                     if (page.preset == ControlPage.Preset.CUSTOM) {
@@ -140,7 +143,8 @@ fun PageMenuOverlay(
 
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "点卡片直接切换页面；新建页面是一张空白画布，用顶栏「＋」添加按键和组件。",
+                    "点卡片直接切换页面。新建时可选「网格页」或「全屏画布页」：" +
+                        "后者整页不受 5×10 网格限制，进编辑后点顶栏「＋」自由添加按键和组件，位置、大小随意调。",
                     color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp
                 )
             }
@@ -148,8 +152,8 @@ fun PageMenuOverlay(
 
         if (showNewDialog) {
             NewPageDialog(
-                onConfirm = { name ->
-                    settings.addPage(name)
+                onConfirm = { name, fullCanvas ->
+                    settings.addPage(name, fullCanvas)
                     showNewDialog = false
                     onDismiss()
                 },
@@ -196,8 +200,7 @@ private fun PageCard(
             }
         }
         Text(
-            "${page.items.count { it.kind == ItemKind.KEY }} 键 · " +
-                "${page.items.count { it.kind != ItemKind.KEY }} 组件",
+            pageSummary(page),
             color = TextTertiary,
             fontSize = 10.sp
         )
@@ -583,26 +586,39 @@ private fun ActionGrid(
     }
 }
 
-/** 组件分类：方向盘 / 触控板两个卡片（音量已改为独立按键，从功能键库添加）。 */
+/** 组件分类：方向盘 / 摇杆 / 触控板（音量已改为独立按键，从功能键库添加）。 */
 @Composable
-private fun WidgetGrid(onPick: (ItemKind) -> Unit, onHelp: (ItemKind) -> Unit) {
+private fun WidgetGrid(
+    onPick: (ItemKind) -> Unit,
+    onHelp: (ItemKind) -> Unit
+) {
     Text("组件", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(8.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            ItemKind.DPAD to "方向盘",
-            ItemKind.TOUCHPAD to "触控板"
-        ).forEach { (kind, label) ->
-            WidgetChip(
-                label, kind, Modifier.weight(1f),
-                onClick = onPick,
-                onLongClick = { onHelp(kind) }
-            )
+    // 全屏画布是页面类型，不在这里
+    val widgets = buildList {
+        add(ItemKind.DPAD to "方向盘")
+        add(ItemKind.JOYSTICK to "摇杆")
+        add(ItemKind.TOUCHPAD to "触控板")
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        widgets.chunked(4).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { (kind, label) ->
+                    WidgetChip(
+                        label, kind, Modifier.weight(1f),
+                        onClick = onPick,
+                        onLongClick = { onHelp(kind) }
+                    )
+                }
+                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
     Spacer(Modifier.height(12.dp))
     Text(
-        "同类组件每页只放一个，会自动找空位落座；长按卡片查看用法。",
+        "同类组件每页只放一个，会自动找空位落座；长按卡片查看用法。" +
+            "想做整页自由布局，新建页面时选「全屏画布页」。",
         color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp
     )
 }
@@ -834,28 +850,65 @@ private fun Label(title: String) {
     Text(title, color = TextTertiary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
 }
 
+/** 页面摘要：全屏画布页统计画布里的按钮，网格页统计按键与组件。 */
+private fun pageSummary(page: ControlPage): String = if (page.freeform) {
+    "全屏画布 · ${page.freeChildren.size} 个按钮"
+} else {
+    "${page.items.count { it.kind == ItemKind.KEY }} 键 · " +
+        "${page.items.count { it.kind != ItemKind.KEY }} 组件"
+}
+
 @Composable
-private fun NewPageDialog(onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+private fun NewPageDialog(
+    onConfirm: (String, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
     var name by remember { mutableStateOf("") }
+    // false = 5×10 网格页；true = 全屏画布页（整页自由摆放，不受网格限制）
+    var fullCanvas by remember { mutableStateOf(false) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = BgSurface,
         title = { Text("新建页面", color = TextPrimary) },
         text = {
             Column {
-                Text("新建一张空白画布，不复制当前页面；创建后点顶栏「＋」添加按键和组件。", color = TextSecondary, fontSize = 12.sp)
+                Text("新建一张空白页，不复制当前页面。", color = TextSecondary, fontSize = 12.sp)
                 Spacer(Modifier.height(10.dp))
                 androidx.compose.material3.OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
-                    label = { Text("页面名称", fontSize = 12.sp) },
+                    // 页面名在顶栏只有一个按钮宽，超过 4 个字会被省略号截断
+                    onValueChange = { name = it.take(4) },
+                    label = { Text("页面名称（最多 4 个字）", fontSize = 12.sp) },
                     singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = TextPrimary)
+                )
+                Spacer(Modifier.height(12.dp))
+                Text("页面类型", color = TextTertiary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PageTypeCard(
+                        title = "网格页",
+                        desc = "5×10 网格\n自动对齐",
+                        selected = !fullCanvas,
+                        modifier = Modifier.weight(1f)
+                    ) { fullCanvas = false }
+                    PageTypeCard(
+                        title = "全屏画布页",
+                        desc = "整页自由摆放\n不受网格限制",
+                        selected = fullCanvas,
+                        modifier = Modifier.weight(1f)
+                    ) { fullCanvas = true }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    if (fullCanvas) "创建后进编辑，点顶栏「＋」添加按钮，可自由拖到任意位置、随意改大小。"
+                    else "创建后进编辑，点顶栏「＋」添加按键和组件，自动吸附网格。",
+                    color = TextTertiary, fontSize = 11.sp, lineHeight = 15.sp
                 )
             }
         },
         confirmButton = {
-            androidx.compose.material3.TextButton(onClick = { onConfirm(name.trim()) }) {
+            androidx.compose.material3.TextButton(onClick = { onConfirm(name.trim(), fullCanvas) }) {
                 Text("创建", color = Accent)
             }
         },
@@ -863,6 +916,38 @@ private fun NewPageDialog(onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
             androidx.compose.material3.TextButton(onClick = onDismiss) { Text("取消", color = TextSecondary) }
         }
     )
+}
+
+/** 新建页面的类型卡片：选中描边高亮。 */
+@Composable
+private fun PageTypeCard(
+    title: String,
+    desc: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Accent.copy(alpha = 0.13f) else BgSurface2)
+            .border(
+                1.dp,
+                if (selected) Accent.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.06f),
+                RoundedCornerShape(10.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp)
+    ) {
+        Text(
+            title,
+            color = if (selected) Accent else TextPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(desc, color = TextTertiary, fontSize = 10.sp, lineHeight = 14.sp)
+    }
 }
 
 // ==================== 详情说明 ====================
@@ -876,7 +961,13 @@ internal fun ItemDetailOverlay(
     onDismiss: () -> Unit,
     /** 底部主按钮文案：编辑详情=「移除」，添加页=「添加」。 */
     primaryLabel: String = "移除",
-    primaryIsAdd: Boolean = false
+    primaryIsAdd: Boolean = false,
+    /** 必备组件：不显示更换/移除，只提示不可删除。 */
+    pinned: Boolean = false,
+    /** 摇杆：在「方向键 / 游戏手柄」之间切换（null = 不显示该按钮）。 */
+    onToggleJoystickMode: (() -> Unit)? = null,
+    /** 全屏画布页：页面不受网格约束，底部提示换一种说法。 */
+    freeLayout: Boolean = false
 ) {
     val action = item.action
     OverlayScaffold(onDismiss) {
@@ -936,26 +1027,49 @@ internal fun ItemDetailOverlay(
                     )
                     InfoChip(
                         if (action != null) actionChannel(action)
+                        else if (freeLayout) "${(item.w * 100).roundToInt()}% × ${(item.h * 100).roundToInt()}%"
                         else "${colsOf(item.w)}×${rowsOf(item.h)} 格"
                     )
+                    if (item.kind == ItemKind.JOYSTICK) {
+                        InfoChip(if (item.mode == 1) "游戏手柄模式" else "方向键模式")
+                    }
                 }
 
                 Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (primaryIsAdd) {
-                        // 添加页：单一「添加」按钮，点了就添加该按键并关闭
-                        DetailButton("＋ 添加", Accent, Modifier.fillMaxWidth(), onRemove)
-                    } else {
-                        if (action != null) {
-                            DetailButton("更换功能", Accent, Modifier.weight(1f), onReplace)
+                if (pinned) {
+                    Text(
+                        "必备组件 · 不可删除或替换（编辑 / 页面 / 设备 / 设置 / 状态）",
+                        color = TextTertiary, fontSize = 12.sp
+                    )
+                } else {
+                    if (onToggleJoystickMode != null) {
+                        DetailButton(
+                            if (item.mode == 1) "切换为：方向键摇杆" else "切换为：游戏手柄（左摇杆）",
+                            Accent,
+                            Modifier.fillMaxWidth(),
+                            onToggleJoystickMode
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (primaryIsAdd) {
+                            // 添加页：单一「添加」按钮，点了就添加该按键并关闭
+                            DetailButton("＋ 添加", Accent, Modifier.fillMaxWidth(), onRemove)
+                        } else {
+                            if (action != null) {
+                                DetailButton("更换功能", Accent, Modifier.weight(1f), onReplace)
+                            }
+                            DetailButton(primaryLabel, DangerRed, Modifier.weight(1f), onRemove)
                         }
-                        DetailButton(primaryLabel, DangerRed, Modifier.weight(1f), onRemove)
                     }
                 }
 
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "提示：编辑态长按按钮可拖动换位置，拖动右下角标记可改大小（按键和方向盘按格子等比缩放），移动和缩放都会自动对齐网格；点元素左上角的「?」可再次打开本说明。",
+                    when {
+                        freeLayout -> "提示：编辑态直接拖动按钮即可换位置，按住右下角小方块可改大小；触控板、方向盘、摇杆会保留最小尺寸。点顶栏「＋」继续添加。"
+                        else -> "提示：编辑态长按按钮可拖动换位置，拖动右下角标记可改大小（按键和方向盘按格子等比缩放），移动和缩放都会自动对齐网格；点元素左上角的「?」可再次打开本说明。"
+                    },
                     color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp
                 )
             }
@@ -1007,18 +1121,21 @@ private fun actionPressText(a: ButtonAction): String = when {
 }
 
 /** 发送通道，帮助用户判断会不会被目标设备识别。 */
-private fun actionChannel(a: ButtonAction): String = when (a) {
-    ButtonAction.ANDROID_BACK, ButtonAction.ANDROID_HOME, ButtonAction.ANDROID_TASKS,
-    ButtonAction.VOL_UP, ButtonAction.MUTE, ButtonAction.VOL_DOWN,
-    ButtonAction.PLAY_PAUSE, ButtonAction.PREV_TRACK, ButtonAction.NEXT_TRACK,
-    ButtonAction.STOP ->
-        "消费者控制通道"
+private fun actionChannel(a: ButtonAction): String {
+    if (a.padBit >= 0) return "手柄通道"
+    return when (a) {
+        ButtonAction.ANDROID_BACK, ButtonAction.ANDROID_HOME, ButtonAction.ANDROID_TASKS,
+        ButtonAction.VOL_UP, ButtonAction.MUTE, ButtonAction.VOL_DOWN,
+        ButtonAction.PLAY_PAUSE, ButtonAction.PREV_TRACK, ButtonAction.NEXT_TRACK,
+        ButtonAction.STOP ->
+            "消费者控制通道"
 
-    ButtonAction.SHORTCUTS, ButtonAction.KEYBOARD -> "仅本机操作"
-    ButtonAction.SWITCH_WIN, ButtonAction.DESKTOP, ButtonAction.BACK,
-    ButtonAction.FORWARD, ButtonAction.START ->
-        "键盘组合键"
-    else -> if (a.mod != 0) "键盘组合键" else "键盘通道"
+        ButtonAction.SHORTCUTS, ButtonAction.KEYBOARD -> "仅本机操作"
+        ButtonAction.SWITCH_WIN, ButtonAction.DESKTOP, ButtonAction.BACK,
+        ButtonAction.FORWARD, ButtonAction.START ->
+            "键盘组合键"
+        else -> if (a.mod != 0) "键盘组合键" else "键盘通道"
+    }
 }
 
 /** 每个功能的实际作用，写清楚"按下去会发生什么"。 */
@@ -1047,6 +1164,10 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
     ButtonAction.ANDROID_BACK -> "发送安卓返回键（AC Back）：返回上一级，适合遥控电视、盒子。"
     ButtonAction.ANDROID_HOME -> "发送安卓主页键（AC Home）：直接回到主屏幕。"
     ButtonAction.ANDROID_TASKS -> "发送安卓最近任务键：打开多任务 / 最近应用列表。"
+    ButtonAction.ANDROID_POWER ->
+        "发送电源键（HID 0x66）：Windows 上为睡眠 / 唤醒；安卓映射为电源键（锁屏），" +
+            "部分系统出于安全会忽略外接设备的电源键。"
+    ButtonAction.ANDROID_MENU -> "发送菜单键（HID 0x65）：安卓为 KEYCODE_MENU，Windows 上弹出右键菜单。"
     ButtonAction.LEFT_CLICK -> "发送鼠标左键：轻点一次即单击，用于选中、打开、点击。在触控板或飞鼠上长按到振动后滑动，即为按住左键拖动，可拖放文件、框选内容，松手即取消。"
     ButtonAction.MIDDLE_CLICK -> "发送鼠标中键单击，常用于关闭标签页、打开新窗口。"
     ButtonAction.RIGHT_CLICK -> "发送鼠标右键单击，弹出上下文菜单。在触控板或飞鼠上长按到振动后不动松手，即为右键单击。"
@@ -1067,6 +1188,8 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
     ButtonAction.PRINT_SCREEN -> "发送 PrtSc：截取整个屏幕（部分系统需配合 Win 键）。"
     // 字母 / 数字 / 符号 / F 键 / 组合键共用一条说明，避免给 60 多个键逐个写分支
     else -> when {
+        a.padBit >= 0 ->
+            "发送手柄按钮 ${a.keyFace}（HID Report 4 第 ${a.padBit + 1} 号），按住保持、松手释放。"
         a.hidKey != 0 && a.mod != 0 -> "发送组合键 ${a.hint}：${a.label}。"
         a.hidKey != 0 -> "发送 ${a.keyFace.ifBlank { a.label }} 键。"
         else -> a.label
@@ -1075,6 +1198,11 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
 
 private fun widgetDescription(kind: ItemKind): String = when (kind) {
     ItemKind.DPAD -> "四向方向盘加中心确认键：滑动方向键移动焦点或光标，中心键相当于回车。长按方向键会连续触发。"
+    ItemKind.JOYSTICK -> "八向摇杆：推动摇杆头到对应方向即持续按住方向键，松手或回到中心松开。左上/右上/左下/右下对角会同时按两个方向键，适合方向控制与游戏。编辑模式轻点摇杆打开详情页，可在「方向键 / 游戏手柄」间切换；手柄模式发标准手柄报告（左摇杆 X/Y 轴）。"
+    ItemKind.FULLCANVAS ->
+        "全屏画布：整页铺满、完全脱离 5×10 网格，画布本身不能拖动和缩放。" +
+            "编辑模式下点顶栏「＋」添加按键或组件，添加后拖动摆放、按右下角小方块缩放，" +
+            "轻点可更换或删除。触控板、方向盘等组件保留最小尺寸限制。"
     ItemKind.TOUCHPAD ->
         "触控板：单指滑动移动光标。轻点 = 左键单击（连续点两下即系统识别的双击）；" +
             "单击后按住不放会振动进入待拖状态，此时不动松手 = 右键单击（松手再振动一次），滑动 = 按住左键拖动（可拖放文件、框选内容，松手取消）；" +
@@ -1084,6 +1212,7 @@ private fun widgetDescription(kind: ItemKind): String = when (kind) {
             "鼠标左/中/右键是独立按键，可从「＋ → 鼠标」添加，默认模板已摆在触控板下方。"
     ItemKind.SCROLL -> "独立滚动条（旧版组件）：上下滑动发送滚轮信号。新版已并入触控板，一般无需单独添加。"
     ItemKind.VOLUME -> "旧版音量条组件（已停用，升级后自动拆成三个独立按键）。音量加、静音、音量减可从「＋ → 音量」单独添加。"
+    ItemKind.STATUS -> "旧版系统状态组件：绿色圆点表示已连接，下方显示当前页面名。新版已并入顶部固定导航栏（点击可切页），无需单独添加。"
     ItemKind.KEY -> "功能按键。"
 }
 
