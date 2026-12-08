@@ -52,10 +52,17 @@ object HidRemoteManager {
         private set
     private var profileProxyConnected = false
     private var pendingDevice: BluetoothDevice? = null
-    // “让手机可被发现”后的窗口期内，电脑侧发起的配对视为遥控目标设备
+    /** 可被发现剩余秒数（0 = 未开启）；设备页按钮直接订阅它显示倒计时。 */
+    private val _discoverRemainingSec = MutableStateFlow(0)
+    val discoverRemainingSec: StateFlow<Int> = _discoverRemainingSec.asStateFlow()
+    // “让手机可被发现”窗口期内，电脑侧发起的配对视为遥控目标设备
     @Volatile
     private var discoverableUntilMs = 0L
-    private val discoverWindowMs = 15 * 60 * 1000L
+    /** 可被发现的实际截止时间：到点由本进程主动收回，避免个别 ROM 忽略时长参数 */
+    @Volatile
+    private var discoverEndMs = 0L
+    /** 可发现结束后的配对宽限：用户可能还在电脑上确认配对，留一点时间把结果入白名单 */
+    private val pairGraceMs = 2 * 60 * 1000L
     private var bondReceiverRegistered = false
     private var bluetoothStateReceiverRegistered = false
     @Volatile private var recoveryInProgress = false
@@ -86,6 +93,9 @@ object HidRemoteManager {
                 hidDevice = null; connectedDevice = null
                 appRegistered = false; profileProxyConnected = false
                 appContext?.let { init(it) }
+            } else if (state == BluetoothAdapter.STATE_TURNING_OFF || state == BluetoothAdapter.STATE_OFF) {
+                // 蓝牙关了就不存在“可被发现”，直接清倒计时，避免按钮停在旧秒数
+                clearDiscoverState()
             }
         }
     }
@@ -289,6 +299,8 @@ object HidRemoteManager {
             _state.value = HidState.Error("缺少蓝牙连接权限，请授权")
             return false
         }
+        // 没点“让手机可被发现”时不应被动暴露：部分系统在 HID 服务就绪后会自动置为可被发现
+        enforceNotDiscoverable()
         if (profileProxyConnected && hidDevice != null) {
             if (!appRegistered) {
                 // 代理已就绪但注册未完成（或失败过）：补一次注册，不要重复请求 profile
@@ -432,6 +444,9 @@ object HidRemoteManager {
         }
         if (clearFailures) connectFailedAt.clear()
         if (_state.value !is HidState.Connected) _state.value = HidState.Registered
+        // HID 注册完成后系统可能顺手把本机设为可被发现：稍等片刻收回，
+        // 用户此刻若正在用倒计时则不打扰（enforceNotDiscoverable 内部有判断）
+        mainHandler.postDelayed({ enforceNotDiscoverable() }, 1500L)
         mainHandler.post {
             val pending = pendingDevice
             if (pending != null) {
@@ -513,11 +528,88 @@ object HidRemoteManager {
         override fun onInterruptData(device: BluetoothDevice?, reportId: Byte, data: ByteArray?) {}
     }
 
+    /** 可被发现时长（秒）：固定 60 秒，到点自动收回 */
+    val discoverableSeconds: Int = 60
+
     /** 让手机可被发现（主机侧添加设备是推荐的配对方式） */
-    fun getDiscoverableIntent(durationSeconds: Int = 300): Intent {
-        discoverableUntilMs = System.currentTimeMillis() + durationSeconds * 1000L + discoverWindowMs
-        return Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+    fun getDiscoverableIntent(durationSeconds: Int = discoverableSeconds): Intent =
+        Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
             .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, durationSeconds)
+
+    /**
+     * 系统确认开启可被发现后调用：按实际授予的秒数启动倒计时。
+     * 注意不能在这里调 setScanMode，系统对话框已经替我们开好了。
+     */
+    fun onDiscoverableGranted(grantedSeconds: Int) {
+        val seconds = grantedSeconds.coerceIn(1, 300)
+        val end = System.currentTimeMillis() + seconds * 1000L
+        discoverEndMs = end
+        // 只有可发现窗口（+ 配对宽限）内配对的设备才自动进白名单
+        discoverableUntilMs = end + pairGraceMs
+        _discoverRemainingSec.value = seconds
+        mainHandler.removeCallbacks(discoverCountdown)
+        mainHandler.post(discoverCountdown)
+    }
+
+    /** 用户点了“不允许”或系统拒绝：清掉残留状态，按钮回到初始文案 */
+    fun onDiscoverableDenied() {
+        clearDiscoverState()
+    }
+
+    /**
+     * 立即关闭可被发现并清空倒计时。
+     * App 退出时调用——关掉应用就不再让本机被搜到。
+     */
+    fun stopDiscoverable() {
+        clearDiscoverState()
+        setScanModeCompat(BluetoothAdapter.SCAN_MODE_CONNECTABLE)
+    }
+
+    private fun clearDiscoverState() {
+        discoverEndMs = 0L
+        discoverableUntilMs = 0L
+        _discoverRemainingSec.value = 0
+        mainHandler.removeCallbacks(discoverCountdown)
+    }
+
+    /**
+     * 把本机收回「仅可连接」。HID 注册后部分系统会自动把本机置为可被发现，
+     * 这里在启动与注册完成时收回来，保证「没点按钮就不会被发现」。
+     */
+    fun enforceNotDiscoverable() {
+        if (_discoverRemainingSec.value > 0) return
+        setScanModeCompat(BluetoothAdapter.SCAN_MODE_CONNECTABLE)
+    }
+
+    /**
+     * 设置扫描模式。Android 没有公开关闭可被发现的 API（setScanMode 是 @SystemApi），
+     * 这里反射尝试；系统拦截时静默放弃，由 60 秒超时兜底。
+     */
+    private fun setScanModeCompat(mode: Int) {
+        val ctx = appContext ?: return
+        try {
+            val adapter = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter ?: return
+            if (!adapter.isEnabled) return
+            BluetoothAdapter::class.java
+                .getMethod("setScanMode", Int::class.javaPrimitiveType)
+                .invoke(adapter, mode)
+        } catch (e: Throwable) {
+            android.util.Log.d("HidRemote", "无法直接设置扫描模式（依赖系统超时）: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** 每秒刷新按钮倒计时，归零即主动收回可发现（不依赖系统是否遵守时长参数）。 */
+    private val discoverCountdown = object : Runnable {
+        override fun run() {
+            val leftMs = discoverEndMs - System.currentTimeMillis()
+            if (leftMs <= 0L) {
+                stopDiscoverable()
+                return
+            }
+            // 向上取整：59.2s 显示 60，避免刚开始就跳到 59
+            _discoverRemainingSec.value = ((leftMs + 999) / 1000L).toInt()
+            mainHandler.postDelayed(this, 500L)
+        }
     }
 
     fun connectToDevice(device: BluetoothDevice) {

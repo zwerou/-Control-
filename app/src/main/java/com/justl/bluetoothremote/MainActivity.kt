@@ -80,6 +80,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (::volumeKeyMapper.isInitialized) volumeKeyMapper.releaseAll()
+        // 关闭应用即收回“可被发现”，别让手机在后台继续被别人搜到
+        if (isFinishing) HidRemoteManager.stopDiscoverable()
         super.onDestroy()
     }
 

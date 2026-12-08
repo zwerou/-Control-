@@ -138,7 +138,18 @@ fun AppRoot(settings: SettingsStore) {
 
     val discoverLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { }
+    ) { result ->
+        // ACTION_REQUEST_DISCOVERABLE 正常返回时 resultCode 是授予的秒数；
+        // 个别机型返回 RESULT_OK(-1)，此时按默认 60 秒处理。取消为 RESULT_CANCELED(0)。
+        val granted = result.resultCode
+        if (granted == android.app.Activity.RESULT_CANCELED) {
+            HidRemoteManager.onDiscoverableDenied()
+        } else {
+            HidRemoteManager.onDiscoverableGranted(
+                if (granted in 1..300) granted else HidRemoteManager.discoverableSeconds
+            )
+        }
+    }
 
     val editSession = if (editMode != EditMode.OFF) {
         EditSession(

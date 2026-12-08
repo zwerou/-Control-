@@ -123,17 +123,38 @@ fun DevicesScreen(
         }
         Spacer(Modifier.height(14.dp))
 
-        // 让手机可被发现（主操作）
+        // 让手机可被发现（主操作）：开启后按钮本身显示剩余秒数
+        val discoverLeft by HidRemoteManager.discoverRemainingSec.collectAsState()
+        val discovering = discoverLeft > 0
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(50.dp)
                 .clip(RoundedCornerShape(15.dp))
-                .background(Accent)
+                .background(if (discovering) Accent.copy(alpha = 0.75f) else Accent)
                 .clickable { onMakeDiscoverable() },
             contentAlignment = Alignment.Center
         ) {
-            Text("让手机可被发现", color = Color(0xFF0B0E14), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    AppIcons.Bluetooth, null,
+                    tint = Color(0xFF0B0E14),
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    if (discovering) "可被发现中 · ${discoverLeft}s" else "让手机可被发现",
+                    color = Color(0xFF0B0E14), fontSize = 15.sp, fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        if (discovering) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "电脑端现在可以搜索到本机，${discoverLeft} 秒后自动关闭。",
+                color = TextTertiary, fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
         }
 
         if (message.isNotBlank()) {
