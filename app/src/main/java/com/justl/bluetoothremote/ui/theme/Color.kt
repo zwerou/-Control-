@@ -30,7 +30,7 @@ private data class Palette(
 
 // ===== 深空配色：低饱和深底 + 电光蓝强调，层次分明 =====
 private val NormalPalette = Palette(
-    bgBase = Color(0xFF07090D),
+    bgBase = Color(0xFF000000),
     bgSurface = Color(0xFF10141C),
     bgSurface2 = Color(0xFF171C27),
     bgElevated = Color(0xFF222938),
@@ -53,7 +53,7 @@ private val NormalPalette = Palette(
  * 只把真正的高亮元素——近白文字、电光蓝/紫强调、亮绿亮红——换成低亮度色。
  */
 private val BurnSafePalette = Palette(
-    bgBase = Color(0xFF07090D),
+    bgBase = Color(0xFF000000),
     bgSurface = Color(0xFF10141C),
     bgSurface2 = Color(0xFF171C27),
     bgElevated = Color(0xFF222938),
