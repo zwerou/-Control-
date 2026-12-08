@@ -760,7 +760,9 @@ data class ControlPage(
             key(ButtonAction.TAB, 3, 0)
             key(ButtonAction.BACKSPACE, 4, 0)
 
-            volume(0, 1, 3)
+            key(ButtonAction.VOL_UP, 0, 1)
+            key(ButtonAction.MUTE, 0, 2)
+            key(ButtonAction.VOL_DOWN, 0, 3)
             dpad(1, 1, 3)
             key(ButtonAction.SWITCH_WIN, 4, 1)
             key(ButtonAction.DESKTOP, 4, 2)
@@ -782,7 +784,9 @@ data class ControlPage(
             key(ButtonAction.NEXT_TRACK, 3, 1)
             key(ButtonAction.KEYBOARD, 4, 1)
 
-            volume(0, 2, 3)
+            key(ButtonAction.VOL_UP, 0, 2)
+            key(ButtonAction.MUTE, 0, 3)
+            key(ButtonAction.VOL_DOWN, 0, 4)
             dpad(1, 2, 3)
             key(ButtonAction.ANDROID_TASKS, 4, 2)
             key(ButtonAction.ANDROID_HOME, 4, 3)

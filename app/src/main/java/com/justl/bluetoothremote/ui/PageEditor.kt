@@ -583,7 +583,7 @@ private fun ActionGrid(
     }
 }
 
-/** 组件分类：方向盘 / 触控板 / 音量条三个卡片。 */
+/** 组件分类：方向盘 / 触控板两个卡片（音量已改为独立按键，从功能键库添加）。 */
 @Composable
 private fun WidgetGrid(onPick: (ItemKind) -> Unit, onHelp: (ItemKind) -> Unit) {
     Text("组件", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -591,8 +591,7 @@ private fun WidgetGrid(onPick: (ItemKind) -> Unit, onHelp: (ItemKind) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             ItemKind.DPAD to "方向盘",
-            ItemKind.TOUCHPAD to "触控板",
-            ItemKind.VOLUME to "音量条"
+            ItemKind.TOUCHPAD to "触控板"
         ).forEach { (kind, label) ->
             WidgetChip(
                 label, kind, Modifier.weight(1f),
@@ -1084,7 +1083,7 @@ private fun widgetDescription(kind: ItemKind): String = when (kind) {
             "右侧自带一条滚动条，编辑态拖动中间分隔线可调整两者宽度（触控板至少 2 格、滚动条至少半格）。" +
             "鼠标左/中/右键是独立按键，可从「＋ → 鼠标」添加，默认模板已摆在触控板下方。"
     ItemKind.SCROLL -> "独立滚动条（旧版组件）：上下滑动发送滚轮信号。新版已并入触控板，一般无需单独添加。"
-    ItemKind.VOLUME -> "音量条：音量加、静音、音量减三个按键，按住音量键连续调整。"
+    ItemKind.VOLUME -> "旧版音量条组件（已停用，升级后自动拆成三个独立按键）。音量加、静音、音量减可从「＋ → 音量」单独添加。"
     ItemKind.KEY -> "功能按键。"
 }
 

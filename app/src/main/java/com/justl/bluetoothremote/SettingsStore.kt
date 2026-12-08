@@ -179,6 +179,9 @@ class SettingsStore(context: Context) {
     /** 一次性迁移标记：电视模板重排只在升级后执行一次。 */
     private val TV_LAYOUT_KEY = "template_tv_layout_v1"
 
+    /** 一次性迁移标记：旧版音量条组件拆成三个独立按键。 */
+    private val VOLUME_TO_KEYS_KEY = "volume_to_keys_v1"
+
     private fun loadPages(): List<ControlPage> {
         val raw = prefs.getString(PAGES_KEY, null)
         if (raw != null) {
@@ -243,6 +246,8 @@ class SettingsStore(context: Context) {
         ensureTemplateMouseKeys()
         // 电视模板重排（仅当这页还是旧模板原样时替换，不覆盖用户改过的布局）
         ensureTvLayout()
+        // 旧版音量条组件拆成三个独立按键（保留用户已有布局的位置）
+        migrateVolumeToKeys()
         // 旧版当前页可能指向已下线的飞鼠页，顺手纠正
         if (prefs.getString(ACTIVE_PAGE_KEY, null) != _activePageId.value) {
             save { putString(ACTIVE_PAGE_KEY, _activePageId.value) }
@@ -344,6 +349,60 @@ class SettingsStore(context: Context) {
         return near(volume.cx, PageGrid.cx(0)) && near(volume.cy, PageGrid.cy(1, 3)) &&
             near(dpad.cx, PageGrid.cx(1, 3)) && near(dpad.cy, PageGrid.cy(1, 3)) &&
             near(pad.cy, PageGrid.cy(4, 4))
+    }
+
+    /**
+     * 旧版音量条（一个组件里含 音量+/静音/音量−）拆成三个独立按键。
+     * 竖条(1×3)：从上到下 音量+/静音/音量−；横条(3×1)：从左到右 音量−/静音/音量+。
+     * 位置落在原组件占据的格子里，不挪动其它元素；一次性执行并落盘。
+     */
+    private fun migrateVolumeToKeys() {
+        if (prefs.getBoolean(VOLUME_TO_KEYS_KEY, false)) return
+        var changed = false
+        val patched = _pages.value.map { page ->
+            val volumes = page.items.filter { it.kind == ItemKind.VOLUME }
+            if (volumes.isEmpty()) return@map page
+            changed = true
+            var items = page.items.filterNot { it.kind == ItemKind.VOLUME }
+            volumes.forEach { vol ->
+                val cols = (vol.w / PageGrid.CELL_W).roundToInt().coerceAtLeast(1)
+                val rows = (vol.h / PageGrid.CELL_H).roundToInt().coerceAtLeast(1)
+                val vertical = rows >= cols
+                val left = vol.cx - vol.w / 2f
+                val top = vol.cy - vol.h / 2f
+                // 竖条顺序：上=音量+ / 中=静音 / 下=音量−；横条顺序：左=音量− / 中=静音 / 右=音量+
+                val actions = if (vertical) listOf(
+                    ButtonAction.VOL_UP, ButtonAction.MUTE, ButtonAction.VOL_DOWN
+                ) else listOf(
+                    ButtonAction.VOL_DOWN, ButtonAction.MUTE, ButtonAction.VOL_UP
+                )
+                actions.forEachIndexed { i, action ->
+                    val cx = if (vertical)
+                        vol.cx
+                    else
+                        left + (i + 0.5f) * PageGrid.CELL_W
+                    val cy = if (vertical)
+                        top + (i + 0.5f) * PageGrid.CELL_H
+                    else
+                        vol.cy
+                    items = items + PageItem(
+                        id = "volkey_${action.id}_${page.id}",
+                        kind = ItemKind.KEY,
+                        action = action,
+                        cx = cx, cy = cy,
+                        w = PageGrid.CELL_W, h = PageGrid.CELL_H
+                    )
+                }
+            }
+            page.withItems(items)
+        }
+        save { putBoolean(VOLUME_TO_KEYS_KEY, true) }
+        if (changed) {
+            _pages.value = patched
+            persistPages()
+            _activePage.value = patched.firstOrNull { it.id == _activePageId.value }
+                ?: patched.first()
+        }
     }
 
     private fun addBuiltInKey(
