@@ -77,20 +77,28 @@ object HidReportBuilder {
     const val MOUSE_MIDDLE = 0x04
 
     /**
-     * 手柄报告：16 位按钮 + 4 个绝对轴（X/Y 左摇杆中心 128，Z/Rz 扳机 0..255）。
-     * 字节序与描述符一致：buttons 低 8 位 / 高 8 位 / X / Y / Z / Rz。
+     * 手柄报告（9 字节）：按钮位 + Hat 十字键 + 双摇杆 + 双扳机。
+     * 布局与描述符严格一致：
+     * [0..1] buttons（只用低 11 位）、[2] hat（1..8，0 = 居中）、
+     * [3..6] X/Y 左摇杆、Rx/Ry 右摇杆（0..255，中心 128）、[7..8] Z/Rz 扳机（0..255）。
      */
     fun gamepadReport(
         buttons: Int,
+        hat: Int = 0,
         x: Int = 128,
         y: Int = 128,
+        rx: Int = 128,
+        ry: Int = 128,
         z: Int = 0,
         rz: Int = 0
     ): ByteArray = byteArrayOf(
         (buttons and 0xFF).toByte(),
-        ((buttons shr 8) and 0xFF).toByte(),
+        ((buttons shr 8) and 0x07).toByte(),
+        (hat and 0x0F).toByte(),
         x.coerceIn(0, 255).toByte(),
         y.coerceIn(0, 255).toByte(),
+        rx.coerceIn(0, 255).toByte(),
+        ry.coerceIn(0, 255).toByte(),
         z.coerceIn(0, 255).toByte(),
         rz.coerceIn(0, 255).toByte()
     )

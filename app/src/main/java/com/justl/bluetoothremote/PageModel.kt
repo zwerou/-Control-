@@ -58,8 +58,10 @@ enum class ButtonAction(
     val hidKey: Int = 0,
     /** 组合键的修饰键位（Ctrl / Shift / Alt / Win），与 hidKey 一起发送。 */
     val mod: Int = 0,
-    /** 手柄按钮索引 0..15（-1 = 非手柄键）：按下发 Report 4 的对应 bit。 */
-    val padBit: Int = -1
+    /** 手柄按钮索引 0..10（-1 = 非手柄键）：按下发 Report 4 的对应 bit。 */
+    val padBit: Int = -1,
+    /** 手柄扳机索引：0 = LT（Z 轴），1 = RT（Rz 轴），-1 = 非扳机。 */
+    val triggerIndex: Int = -1
 ) {
     // ---- 功能键 F1–F12 ----
     F1("f1", "F1", "", "", PressMode.CLICK, hidKey = HidReportBuilder.KEY_F1),
@@ -112,18 +114,21 @@ enum class ButtonAction(
     ANDROID_MENU("android_menu", "菜单", "选项菜单", "menu", PressMode.CLICK),
 
     // ---- 游戏手柄按钮（HID Report 4，按住保持、松手释放）----
+    // 位序与描述符 / 主机识别顺序一致：A B X Y LB RB View Menu L3 R3 Guide
     PAD_A("pad_a", "手柄 A", "", "", PressMode.HOLD, keyFace = "A", padBit = 0),
     PAD_B("pad_b", "手柄 B", "", "", PressMode.HOLD, keyFace = "B", padBit = 1),
-    PAD_X("pad_x", "手柄 X", "", "", PressMode.HOLD, keyFace = "X", padBit = 3),
-    PAD_Y("pad_y", "手柄 Y", "", "", PressMode.HOLD, keyFace = "Y", padBit = 4),
-    PAD_LB("pad_lb", "手柄 LB", "", "", PressMode.HOLD, keyFace = "LB", padBit = 6),
-    PAD_RB("pad_rb", "手柄 RB", "", "", PressMode.HOLD, keyFace = "RB", padBit = 7),
-    PAD_LT("pad_lt", "手柄 LT", "", "", PressMode.HOLD, keyFace = "LT", padBit = 8),
-    PAD_RT("pad_rt", "手柄 RT", "", "", PressMode.HOLD, keyFace = "RT", padBit = 9),
-    PAD_LS("pad_ls", "手柄 L3", "", "", PressMode.HOLD, keyFace = "L3", padBit = 10),
-    PAD_RS("pad_rs", "手柄 R3", "", "", PressMode.HOLD, keyFace = "R3", padBit = 11),
-    PAD_START("pad_start", "手柄 Start", "", "", PressMode.HOLD, keyFace = "START", padBit = 12),
-    PAD_SELECT("pad_select", "手柄 Select", "", "", PressMode.HOLD, keyFace = "SEL", padBit = 13),
+    PAD_X("pad_x", "手柄 X", "", "", PressMode.HOLD, keyFace = "X", padBit = 2),
+    PAD_Y("pad_y", "手柄 Y", "", "", PressMode.HOLD, keyFace = "Y", padBit = 3),
+    PAD_LB("pad_lb", "手柄 LB", "", "", PressMode.HOLD, keyFace = "LB", padBit = 4),
+    PAD_RB("pad_rb", "手柄 RB", "", "", PressMode.HOLD, keyFace = "RB", padBit = 5),
+    PAD_SELECT("pad_select", "手柄 视图键", "View / Back", "", PressMode.HOLD, keyFace = "VIEW", padBit = 6),
+    PAD_START("pad_start", "手柄 菜单键", "Menu / Start", "", PressMode.HOLD, keyFace = "MENU", padBit = 7),
+    PAD_LS("pad_ls", "手柄 L3", "左摇杆按下", "", PressMode.HOLD, keyFace = "L3", padBit = 8),
+    PAD_RS("pad_rs", "手柄 R3", "右摇杆按下", "", PressMode.HOLD, keyFace = "R3", padBit = 9),
+    PAD_GUIDE("pad_guide", "手柄 Guide", "Xbox / 主页键", "", PressMode.HOLD, keyFace = "GUIDE", padBit = 10),
+    // 扳机只发 Z / Rz 轴，不占按钮位
+    PAD_LT("pad_lt", "手柄 LT", "左扳机", "", PressMode.HOLD, keyFace = "LT", triggerIndex = 0),
+    PAD_RT("pad_rt", "手柄 RT", "右扳机", "", PressMode.HOLD, keyFace = "RT", triggerIndex = 1),
 
     // ---- 鼠标：同一套鼠标外形，左 / 中 / 右键各自高亮对应位置 ----
     LEFT_CLICK("left_click", "左键", "", "mouse_left", PressMode.CLICK),
@@ -411,7 +416,8 @@ enum class ButtonAction(
                 listOf(
                     PAD_A, PAD_B, PAD_X, PAD_Y,
                     PAD_LB, PAD_RB, PAD_LT, PAD_RT,
-                    PAD_LS, PAD_RS, PAD_START, PAD_SELECT
+                    PAD_LS, PAD_RS, PAD_SELECT, PAD_START,
+                    PAD_GUIDE
                 ),
                 cols = 4
             ),
@@ -424,7 +430,14 @@ enum class ButtonAction(
 enum class ItemKind(val key: String, val label: String) {
     KEY("key", "按键"),
     DPAD("dpad", "方向盘"),
-    JOYSTICK("joystick", "摇杆"),
+    /** 手柄左摇杆：发 HID Report 4 的 X/Y 轴，组件中心标 L。 */
+    JOYSTICK("joystick", "左摇杆"),
+    /** 手柄右摇杆：发 HID Report 4 的 Rx/Ry 轴，组件中心标 R。 */
+    JOYSTICK_R("joystick_r", "右摇杆"),
+    /** 方向键摇杆：八向，发键盘方向键（与手柄轴无关）。 */
+    STICK_DIR("stick_dir", "方向键摇杆"),
+    /** WASD 摇杆：八向，发 W/A/S/D，键面直接标字母。 */
+    STICK_WASD("stick_wasd", "WASD 摇杆"),
     TOUCHPAD("touchpad", "触控板"),
     SCROLL("scroll", "滚动条"),
     VOLUME("volume", "音量条"),
@@ -438,8 +451,13 @@ enum class ItemKind(val key: String, val label: String) {
      */
     FULLCANVAS("fullcanvas", "全屏画布");
 
-    /** 方向盘与摇杆强制等比（2×2、3×3…）；按键可以自由宽高，如 2×1、1×2、3×2。 */
-    val uniform: Boolean get() = this == DPAD || this == JOYSTICK
+    /** 摇杆类组件（左右手柄摇杆 + 方向键摇杆 + WASD 摇杆）。 */
+    val isStick: Boolean
+        get() = this == JOYSTICK || this == JOYSTICK_R ||
+                this == STICK_DIR || this == STICK_WASD
+
+    /** 方向盘与所有摇杆强制等比（2×2、3×3…）；按键可以自由宽高，如 2×1、1×2、3×2。 */
+    val uniform: Boolean get() = this == DPAD || isStick
 
     /**
      * 新建时的宽度格数：一律用最小形态落地，添加后再拖右下角放大。
@@ -450,7 +468,7 @@ enum class ItemKind(val key: String, val label: String) {
             KEY -> 1
             FULLCANVAS -> 5
             DPAD -> 2
-            JOYSTICK -> 2
+            JOYSTICK, JOYSTICK_R, STICK_DIR, STICK_WASD -> 2
             TOUCHPAD -> 3
             SCROLL -> 1
             VOLUME -> 1
@@ -463,7 +481,7 @@ enum class ItemKind(val key: String, val label: String) {
             KEY -> 1
             FULLCANVAS -> 9
             DPAD -> 2
-            JOYSTICK -> 2
+            JOYSTICK, JOYSTICK_R, STICK_DIR, STICK_WASD -> 2
             TOUCHPAD -> 2
             SCROLL -> 3
             VOLUME -> 3
@@ -530,7 +548,9 @@ data class CanvasChild(
         /** 新建时的尺寸（占画布宽 / 高的比例），接近竖屏网格里的一格。 */
         fun defaultSize(kind: ItemKind): Pair<Float, Float> = when (kind) {
             ItemKind.KEY -> 0.17f to 0.09f
-            ItemKind.DPAD, ItemKind.JOYSTICK -> PageGrid.CELL_W * 2f to PageGrid.CELL_H * 2f
+            ItemKind.DPAD, ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
+            ItemKind.STICK_DIR, ItemKind.STICK_WASD ->
+                PageGrid.CELL_W * 2f to PageGrid.CELL_H * 2f
             ItemKind.TOUCHPAD -> 0.64f to 0.42f
             ItemKind.SCROLL -> 0.10f to 0.40f
             ItemKind.VOLUME -> 0.18f to 0.30f
@@ -545,7 +565,9 @@ data class CanvasChild(
         fun minSize(kind: ItemKind): Pair<Float, Float> = when (kind) {
             ItemKind.KEY -> 0.085f to 0.05f
             // 方向盘 / 摇杆：与网格页一致的最小 2×2 格（共 4 格），内部箭头和中心圆才排得开
-            ItemKind.DPAD, ItemKind.JOYSTICK -> PageGrid.CELL_W * 2f to PageGrid.CELL_H * 2f
+            ItemKind.DPAD, ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
+            ItemKind.STICK_DIR, ItemKind.STICK_WASD ->
+                PageGrid.CELL_W * 2f to PageGrid.CELL_H * 2f
             ItemKind.TOUCHPAD -> 0.42f to 0.26f
             ItemKind.SCROLL -> 0.07f to 0.24f
             ItemKind.VOLUME -> 0.11f to 0.20f
@@ -593,7 +615,7 @@ data class PageItem(
         put("w", w.toDouble())
         put("h", h.toDouble())
         if (kind == ItemKind.TOUCHPAD) put("s", split.toDouble())
-        if (kind == ItemKind.JOYSTICK && mode != 0) put("m", mode)
+        if ((kind == ItemKind.DPAD || kind.isStick) && mode != 0) put("m", mode)
     }
 
     companion object {
@@ -608,8 +630,8 @@ data class PageItem(
             // 旧版本没有给正方形元素存高度，按类型补一个默认格数
             val hRaw = if (rawH > 0.02f) rawH else when (kind) {
                 ItemKind.KEY -> PageGrid.CELL_H
-                ItemKind.DPAD -> PageGrid.CELL_H * 3
-                ItemKind.JOYSTICK -> PageGrid.CELL_H * 3
+                ItemKind.DPAD, ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
+                ItemKind.STICK_DIR, ItemKind.STICK_WASD -> PageGrid.CELL_H * 3
                 ItemKind.SCROLL -> PageGrid.CELL_H * 3
                 ItemKind.VOLUME -> PageGrid.CELL_H * 4
                 ItemKind.TOUCHPAD -> PageGrid.CELL_H * 4
@@ -1183,32 +1205,35 @@ data class ControlPage(
             items = pinnedItems(),
             freeform = true,
             freeChildren = listOf(
-                // 顶部肩键：左 LT / LB，右 RB / RT
-                landKey(ButtonAction.PAD_LT, 0.075f, 0.115f, 0.075f, 0.13f),
-                landKey(ButtonAction.PAD_LB, 0.165f, 0.115f, 0.075f, 0.13f),
+                // 顶部肩键：左 LT / LB，右 RB / RT；正中间是手柄主页键（Guide）
+                landKey(ButtonAction.PAD_LT, 0.05f, 0.115f, 0.075f, 0.13f),
+                landKey(ButtonAction.PAD_LB, 0.14f, 0.115f, 0.075f, 0.13f),
+                landKey(ButtonAction.PAD_GUIDE, 0.5f, 0.115f, 0.05f, 0.10f),
                 landKey(ButtonAction.PAD_RB, 0.835f, 0.115f, 0.075f, 0.13f),
                 landKey(ButtonAction.PAD_RT, 0.925f, 0.115f, 0.075f, 0.13f),
-                // 中间 Select / Start
-                landKey(ButtonAction.PAD_SELECT, 0.46f, 0.115f, 0.06f, 0.115f),
-                landKey(ButtonAction.PAD_START, 0.54f, 0.115f, 0.06f, 0.115f),
+                // 视图 / 菜单键在主页键两侧，和真实手柄一致
+                landKey(ButtonAction.PAD_SELECT, 0.44f, 0.115f, 0.05f, 0.10f),
+                landKey(ButtonAction.PAD_START, 0.56f, 0.115f, 0.05f, 0.10f),
                 // 主区：左摇杆 → 十字键 → 右摇杆 → ABXY
-                landWidget(ItemKind.JOYSTICK, 0.125f, 0.60f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f, mode = 1),
-                landWidget(ItemKind.DPAD, 0.375f, 0.60f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f),
-                landWidget(ItemKind.JOYSTICK, 0.625f, 0.44f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f, mode = 1),
+                landWidget(ItemKind.JOYSTICK, 0.115f, 0.60f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f),
+                landWidget(ItemKind.DPAD, 0.355f, 0.60f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f, mode = 1),
+                landWidget(ItemKind.JOYSTICK_R, 0.625f, 0.44f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f),
                 // ABXY 菱形
                 landKey(ButtonAction.PAD_Y, 0.863f, 0.41f, 0.058f, 0.125f),
                 landKey(ButtonAction.PAD_X, 0.785f, 0.545f, 0.058f, 0.125f),
                 landKey(ButtonAction.PAD_B, 0.941f, 0.545f, 0.058f, 0.125f),
                 landKey(ButtonAction.PAD_A, 0.863f, 0.68f, 0.058f, 0.125f),
-                // 底部一行辅助键
-                landKey(ButtonAction.ESC, 0.075f, 0.875f, 0.082f, 0.115f),
-                landKey(ButtonAction.TAB, 0.195f, 0.875f, 0.082f, 0.115f),
-                landKey(ButtonAction.SPACE, 0.325f, 0.875f, 0.10f, 0.115f),
-                landKey(ButtonAction.ENTER, 0.45f, 0.875f, 0.082f, 0.115f),
-                landKey(ButtonAction.VOL_UP, 0.57f, 0.875f, 0.082f, 0.115f),
-                landKey(ButtonAction.VOL_DOWN, 0.69f, 0.875f, 0.082f, 0.115f),
-                landKey(ButtonAction.MUTE, 0.81f, 0.875f, 0.082f, 0.115f),
-                landKey(ButtonAction.KEYBOARD, 0.93f, 0.875f, 0.082f, 0.115f)
+                // 底部一行辅助键（含 L3 / R3：左右摇杆按下）
+                landKey(ButtonAction.ESC, 0.045f, 0.875f, 0.072f, 0.105f),
+                landKey(ButtonAction.TAB, 0.135f, 0.875f, 0.072f, 0.105f),
+                landKey(ButtonAction.SPACE, 0.225f, 0.875f, 0.072f, 0.105f),
+                landKey(ButtonAction.ENTER, 0.315f, 0.875f, 0.072f, 0.105f),
+                landKey(ButtonAction.PAD_LS, 0.405f, 0.875f, 0.072f, 0.105f),
+                landKey(ButtonAction.PAD_RS, 0.495f, 0.875f, 0.072f, 0.105f),
+                landKey(ButtonAction.VOL_UP, 0.585f, 0.875f, 0.072f, 0.105f),
+                landKey(ButtonAction.VOL_DOWN, 0.675f, 0.875f, 0.072f, 0.105f),
+                landKey(ButtonAction.MUTE, 0.765f, 0.875f, 0.072f, 0.105f),
+                landKey(ButtonAction.KEYBOARD, 0.855f, 0.875f, 0.072f, 0.105f)
             )
         )
 

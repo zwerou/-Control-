@@ -579,6 +579,14 @@ internal fun Modifier.actionPress(
     onTap: () -> Unit,
     nav: NavActions
 ): Modifier = when {
+    // 手柄扳机：按住把 Z / Rz 推到底，松手归零（0..255 绝对轴）
+    action.triggerIndex >= 0 -> this.holdPress(
+        onDown = {
+            onTap()
+            HidRemoteManager.gamepadTrigger(action.triggerIndex, 255)
+        },
+        onUp = { HidRemoteManager.gamepadTrigger(action.triggerIndex, 0) }
+    )
     // 手柄按钮：按下保持 bit，松手释放；轴值由摇杆组件单独发送
     action.padBit >= 0 -> this.holdPress(
         onDown = {
@@ -692,7 +700,13 @@ internal fun Modifier.holdPress(onDown: () -> Unit, onUp: () -> Unit): Modifier 
 // ==================== 方向盘（中心确认） ====================
 
 @Composable
-internal fun DpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
+internal fun DpadSection(
+    size: Dp,
+    interactive: Boolean,
+    onTap: () -> Unit,
+    /** true = 手柄十字键（发 Hat），false = 键盘方向键。 */
+    hatMode: Boolean = false
+) {
     val px = with(LocalDensity.current) { size.toPx() }
     // 当前按下方位：0 无 / 1 上 / 2 下 / 3 左 / 4 右 / 5 中心
     var pressed by remember { mutableIntStateOf(0) }
@@ -733,6 +747,23 @@ internal fun DpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
                             // 播放器的"长按方向键倍速播放"必须依赖按键持续按下。
                             var held = 0
                             fun hold(dir: Int) {
+                                if (hatMode) {
+                                    // 手柄十字键：按下发 Hat 方向，松手回 0；中心圈不触发任何键
+                                    if (dir == held) return
+                                    held = dir
+                                    pressed = dir
+                                    if (dir != 0 && dir != 5) onTap()
+                                    HidRemoteManager.gamepadHat(
+                                        when (dir) {
+                                            1 -> 1   // 上
+                                            2 -> 5   // 下
+                                            3 -> 7   // 左
+                                            4 -> 3   // 右
+                                            else -> 0
+                                        }
+                                    )
+                                    return
+                                }
                                 if (dir == 5) {
                                     // 中心 OK 保持单击语义，避免长按连续触发确认
                                     if (held != 0) { HidRemoteManager.sendKeyUp(); held = 0 }
@@ -761,7 +792,8 @@ internal fun DpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
                                     hold(hitTest(ch.position))
                                 }
                             } finally {
-                                if (held != 0) HidRemoteManager.sendKeyUp()
+                                if (hatMode) HidRemoteManager.gamepadHat(0)
+                                else if (held != 0) HidRemoteManager.sendKeyUp()
                                 pressed = 0
                             }
                         }
@@ -816,14 +848,17 @@ internal fun DpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
                 .clip(CircleShape)
                 .background(AccentGradient)
                 .then(
-                    if (!interactive) Modifier else Modifier.clickable {
+                    if (!interactive || hatMode) Modifier else Modifier.clickable {
                         onTap()
                         HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_ENTER)
                     }
                 ),
             contentAlignment = Alignment.Center
         ) {
-            Text("OK", color = Color(0xFF0B0E14), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(
+                if (hatMode) "" else "OK",
+                color = Color(0xFF0B0E14), fontSize = 18.sp, fontWeight = FontWeight.Bold
+            )
         }
     }
 }
@@ -837,22 +872,33 @@ internal fun DpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
  * 键盘报告有 6 个 key slot，足以容纳双键，无需改 HID 描述符。
  */
 /**
- * 摇杆组件入口。
- * [mode] 0 = 方向键摇杆（八向，对角双键）；1 = 游戏手柄（只有左摇杆轴）。
+ * 摇杆组件入口，按组件类型分发：
+ * - JOYSTICK / JOYSTICK_R：手柄左 / 右摇杆，发 Report 4 的 X/Y 或 Rx/Ry；
+ * - STICK_DIR：八向方向键摇杆（键盘方向键）；
+ * - STICK_WASD：八向 WASD 摇杆，键面标 W/S/A/D。
  */
 @Composable
 internal fun JoystickSection(
     size: Dp,
     interactive: Boolean,
     onTap: () -> Unit,
-    mode: Int = 0
+    kind: ItemKind = ItemKind.JOYSTICK
 ) {
-    if (mode == 1) GamepadStickSection(size, interactive, onTap)
-    else DirectionStickSection(size, interactive, onTap)
+    when (kind) {
+        ItemKind.JOYSTICK -> GamepadStickSection(size, interactive, onTap, right = false)
+        ItemKind.JOYSTICK_R -> GamepadStickSection(size, interactive, onTap, right = true)
+        ItemKind.STICK_WASD -> DirectionStickSection(size, interactive, onTap, wasd = true)
+        else -> DirectionStickSection(size, interactive, onTap, wasd = false)
+    }
 }
 
 @Composable
-private fun DirectionStickSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
+private fun DirectionStickSection(
+    size: Dp,
+    interactive: Boolean,
+    onTap: () -> Unit,
+    wasd: Boolean = false
+) {
     val px = with(LocalDensity.current) { size.toPx() }
     // 摇杆头相对中心的偏移（像素），用于视觉跟手
     var knob by remember { mutableStateOf(Offset.Zero) }
@@ -862,6 +908,12 @@ private fun DirectionStickSection(size: Dp, interactive: Boolean, onTap: () -> U
     val maxTravel = px * 0.30f          // 摇杆头最大推程
     val deadZone = px * 0.14f           // 中心死区：推程小于它就松开
 
+    /** 四向对应的键码：方向键摇杆发方向键，WASD 摇杆发 W/A/S/D。 */
+    val keyUp = if (wasd) HidReportBuilder.KEY_W else HidReportBuilder.KEY_UP_ARROW
+    val keyDown = if (wasd) HidReportBuilder.KEY_S else HidReportBuilder.KEY_DOWN_ARROW
+    val keyLeft = if (wasd) HidReportBuilder.KEY_A else HidReportBuilder.KEY_LEFT_ARROW
+    val keyRight = if (wasd) HidReportBuilder.KEY_D else HidReportBuilder.KEY_RIGHT_ARROW
+
     /** 把偏移映射成方向键集合：八向，对角两键。 */
     fun keysFor(d: Offset): List<Int> {
         val r = d.getDistance()
@@ -870,14 +922,14 @@ private fun DirectionStickSection(size: Dp, interactive: Boolean, onTap: () -> U
         // 每 45° 一档，以 22.5° 为边界；用 +360 %360 处理负角
         val sector = ((Math.round(deg / 45.0) * 45 + 360) % 360).toInt()
         return when (sector) {
-            0 -> listOf(HidReportBuilder.KEY_RIGHT_ARROW)
-            45 -> listOf(HidReportBuilder.KEY_RIGHT_ARROW, HidReportBuilder.KEY_DOWN_ARROW)
-            90 -> listOf(HidReportBuilder.KEY_DOWN_ARROW)
-            135 -> listOf(HidReportBuilder.KEY_LEFT_ARROW, HidReportBuilder.KEY_DOWN_ARROW)
-            180 -> listOf(HidReportBuilder.KEY_LEFT_ARROW)
-            225 -> listOf(HidReportBuilder.KEY_LEFT_ARROW, HidReportBuilder.KEY_UP_ARROW)
-            270 -> listOf(HidReportBuilder.KEY_UP_ARROW)
-            315 -> listOf(HidReportBuilder.KEY_RIGHT_ARROW, HidReportBuilder.KEY_UP_ARROW)
+            0 -> listOf(keyRight)
+            45 -> listOf(keyRight, keyDown)
+            90 -> listOf(keyDown)
+            135 -> listOf(keyLeft, keyDown)
+            180 -> listOf(keyLeft)
+            225 -> listOf(keyLeft, keyUp)
+            270 -> listOf(keyUp)
+            315 -> listOf(keyRight, keyUp)
             else -> emptyList()
         }
     }
@@ -953,6 +1005,21 @@ private fun DirectionStickSection(size: Dp, interactive: Boolean, onTap: () -> U
             }
         }
 
+        // WASD 摇杆：在四个方向直接标出字母，一眼看出发的是什么键
+        if (wasd) {
+            val labelSize = (size.value * 0.17f).sp
+            val off = size * 0.33f
+            val tint = Accent.copy(alpha = 0.95f)
+            Text("W", color = tint, fontSize = labelSize, fontWeight = FontWeight.Bold,
+                modifier = Modifier.offset(y = -off))
+            Text("S", color = tint, fontSize = labelSize, fontWeight = FontWeight.Bold,
+                modifier = Modifier.offset(y = off))
+            Text("A", color = tint, fontSize = labelSize, fontWeight = FontWeight.Bold,
+                modifier = Modifier.offset(x = -off))
+            Text("D", color = tint, fontSize = labelSize, fontWeight = FontWeight.Bold,
+                modifier = Modifier.offset(x = off))
+        }
+
         // 摇杆头：跟随手指偏移，带高亮
         Box(
             Modifier
@@ -976,18 +1043,18 @@ private fun DirectionStickSection(size: Dp, interactive: Boolean, onTap: () -> U
 // ==================== 游戏手柄摇杆 ====================
 
 /**
- * 游戏手柄摇杆：只有一个左摇杆，发 HID Report 4 的 X/Y 轴（0..255，中心 128）。
- * 扳机不再画在组件里——要 LT / RT 就从按键库「手柄键」分组单独添加。
+ * 游戏手柄摇杆：左右两个，分别发 HID Report 4 的 X/Y 与 Rx/Ry 轴（0..255，中心 128）。
+ * 组件中心用 L / R 区分，松手回中。扳机不画在组件里——要 LT / RT 从按键库单独添加。
  * 触摸范围按正方形绘制，组件被拉宽时仍居中，不会被压成椭圆。
  */
 @Composable
-private fun GamepadStickSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
-    GamepadStickPad(size, interactive, onTap)
+private fun GamepadStickSection(size: Dp, interactive: Boolean, onTap: () -> Unit, right: Boolean) {
+    GamepadStickPad(size, interactive, onTap, right)
 }
 
-/** 手柄左摇杆：推动时持续发轴值，松手回中（128,128）。 */
+/** 手柄摇杆：推动时持续发轴值，松手回中（128,128）。[right] = true 发右摇杆 Rx/Ry。 */
 @Composable
-private fun GamepadStickPad(size: Dp, interactive: Boolean, onTap: () -> Unit) {
+private fun GamepadStickPad(size: Dp, interactive: Boolean, onTap: () -> Unit, right: Boolean) {
     val px = with(LocalDensity.current) { size.toPx() }
     var knob by remember { mutableStateOf(Offset.Zero) }
     val maxTravel = px * 0.30f
@@ -995,15 +1062,16 @@ private fun GamepadStickPad(size: Dp, interactive: Boolean, onTap: () -> Unit) {
 
     fun emit(d: Offset) {
         if (d.getDistance() < deadZone) {
-            HidRemoteManager.gamepadStick(128, 128)
+            HidRemoteManager.gamepadStick(!right, 128, 128)
             return
         }
         val nx = (d.x / maxTravel).coerceIn(-1f, 1f)
         val ny = (d.y / maxTravel).coerceIn(-1f, 1f)
         HidRemoteManager.gamepadStick(
+            !right,
             (128 + nx * 127).roundToInt().coerceIn(0, 255),
-            // 屏幕 y 向下为正，手柄 Y 轴向上为正
-            (128 - ny * 127).roundToInt().coerceIn(0, 255)
+            // HID 的 Y 轴向下为正：屏幕往上推（d.y < 0）要发更小的值
+            (128 + ny * 127).roundToInt().coerceIn(0, 255)
         )
     }
 
@@ -1039,7 +1107,7 @@ private fun GamepadStickPad(size: Dp, interactive: Boolean, onTap: () -> Unit) {
                                 }
                             } finally {
                                 knob = Offset.Zero
-                                HidRemoteManager.gamepadStick(128, 128)
+                                HidRemoteManager.gamepadStick(!right, 128, 128)
                             }
                         }
                     }
@@ -1071,11 +1139,12 @@ private fun GamepadStickPad(size: Dp, interactive: Boolean, onTap: () -> Unit) {
                 .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                Modifier
-                    .size(size * 0.12f)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.35f))
+            // 中心用 L / R 区分左右摇杆，避免两个组件长得一模一样
+            Text(
+                if (right) "R" else "L",
+                color = Color(0xFF0B0E14),
+                fontSize = (size.value * 0.16f).sp,
+                fontWeight = FontWeight.Bold
             )
         }
     }

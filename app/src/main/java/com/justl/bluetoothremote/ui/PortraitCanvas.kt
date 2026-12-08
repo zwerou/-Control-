@@ -381,14 +381,16 @@ internal fun ItemHost(
             ItemKind.DPAD -> DpadSection(
                 size = minOf(contentW, contentH),
                 interactive = !editing,
-                onTap = onTap
+                onTap = onTap,
+                hatMode = item.mode == 1
             )
 
-            ItemKind.JOYSTICK -> JoystickSection(
+            ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
+            ItemKind.STICK_DIR, ItemKind.STICK_WASD -> JoystickSection(
                 size = minOf(contentW, contentH),
                 interactive = !editing,
                 onTap = onTap,
-                mode = item.mode
+                kind = item.kind
             )
 
             // 全屏画布是页面形态，不会作为网格元素出现
@@ -552,9 +554,8 @@ internal fun ItemHost(
             )
         }
 
-        // 摇杆轻点本体是「切换模式」，详情（更换、删除）仍由左上角这个小按钮打开。
-        // 摇杆本体轻点是切模式，删除 / 更换改由这个小按钮打开详情页。
-        if (editing && item.kind == ItemKind.JOYSTICK) {
+        // 方向盘轻点本体是「切换键盘 / 手柄十字键」，详情（更换、删除）由这个小按钮打开。
+        if (editing && item.kind == ItemKind.DPAD) {
             Box(
                 Modifier
                     .align(Alignment.TopStart)

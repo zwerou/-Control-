@@ -121,8 +121,10 @@ internal fun LandscapeRemote(
     val editing = edit != null
     val keyItems = page.items.filter { it.kind == ItemKind.KEY }
     val keys = keyItems.mapNotNull { it.action }
-    val hasDpad = page.items.any { it.kind == ItemKind.DPAD }
-    val hasJoystick = page.items.any { it.kind == ItemKind.JOYSTICK }
+    val dpadItem = page.items.firstOrNull { it.kind == ItemKind.DPAD }
+    val stickItem = page.items.firstOrNull { it.kind.isStick }
+    val hasDpad = dpadItem != null
+    val hasJoystick = stickItem != null
     val hasTouchpad = page.items.any { it.kind == ItemKind.TOUCHPAD }
     val hasVolume = page.items.any { it.kind == ItemKind.VOLUME }
     val hasScroll = page.items.any { it.kind == ItemKind.SCROLL }
@@ -205,6 +207,8 @@ internal fun LandscapeRemote(
                         keyItems = keyItems,
                         hasDpad = hasDpad,
                         hasJoystick = hasJoystick,
+                        dpadMode = dpadItem?.mode ?: 0,
+                        stickKind = stickItem?.kind ?: ItemKind.JOYSTICK,
                         hasVolume = hasVolume,
                         hasTouchpad = hasTouchpad,
                         hasScroll = hasScroll,
@@ -305,6 +309,8 @@ internal fun LandscapeZoneBox(
     keyItems: List<PageItem>,
     hasDpad: Boolean,
     hasJoystick: Boolean,
+    dpadMode: Int,
+    stickKind: ItemKind,
     hasVolume: Boolean,
     hasTouchpad: Boolean,
     hasScroll: Boolean,
@@ -316,7 +322,7 @@ internal fun LandscapeZoneBox(
     Box(Modifier.fillMaxSize()) {
         when (zone) {
             SettingsStore.LandscapeZone.CTRL -> LandscapeCtrlZone(
-                hasVolume, hasDpad, hasJoystick, dpadSize, editing, onTap, edit
+                hasVolume, hasDpad, hasJoystick, dpadMode, stickKind, dpadSize, editing, onTap, edit
             )
             SettingsStore.LandscapeZone.KEYS -> LandscapeKeyGrid(
                 keys = keys,
@@ -339,7 +345,8 @@ internal fun LandscapeZoneBox(
 /** 控制区：音量条 + 方向盘 + 摇杆。 */
 @Composable
 internal fun LandscapeCtrlZone(
-    hasVolume: Boolean, hasDpad: Boolean, hasJoystick: Boolean, dpadSize: Dp,
+    hasVolume: Boolean, hasDpad: Boolean, hasJoystick: Boolean,
+    dpadMode: Int, stickKind: ItemKind, dpadSize: Dp,
     editing: Boolean, onTap: () -> Unit, edit: EditSession? = null
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -373,13 +380,23 @@ internal fun LandscapeCtrlZone(
             if (hasVolume && controlCount > 0) Spacer(Modifier.height(8.dp))
             if (hasDpad) {
                 Box(Modifier.editFrame(edit, safeSize / 2f)) {
-                    DpadSection(size = safeSize, interactive = !editing, onTap = onTap)
+                    DpadSection(
+                        size = safeSize,
+                        interactive = !editing,
+                        onTap = onTap,
+                        hatMode = dpadMode == 1
+                    )
                 }
             }
             if (hasDpad && hasJoystick) Spacer(Modifier.height(8.dp))
             if (hasJoystick) {
                 Box(Modifier.editFrame(edit, safeSize / 2f)) {
-                    JoystickSection(size = safeSize, interactive = !editing, onTap = onTap)
+                    JoystickSection(
+                        size = safeSize,
+                        interactive = !editing,
+                        onTap = onTap,
+                        kind = stickKind
+                    )
                 }
             }
         }

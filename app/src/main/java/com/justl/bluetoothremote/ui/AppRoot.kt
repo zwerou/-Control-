@@ -419,13 +419,13 @@ fun AppRoot(settings: SettingsStore) {
                             picker = null
                         },
                         onDismiss = { picker = null },
-                        onToggleJoystickMode = if (child.kind == ItemKind.JOYSTICK) {
+                        onToggleDpadMode = if (child.kind == ItemKind.DPAD) {
                             {
                                 settings.cycleFreeChildMode(ps.index)
                                 Toast.makeText(
                                     context,
-                                    if (child.mode == 0) "已切换为：游戏手柄（左摇杆）"
-                                    else "已切换为：方向键摇杆",
+                                    if (child.mode == 0) "已切换为：手柄十字键"
+                                    else "已切换为：键盘方向键",
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
@@ -449,13 +449,13 @@ fun AppRoot(settings: SettingsStore) {
                         },
                         onDismiss = { picker = null },
                         pinned = isPinnedItem(item),
-                        onToggleJoystickMode = if (item.kind == ItemKind.JOYSTICK) {
+                        onToggleDpadMode = if (item.kind == ItemKind.DPAD) {
                             {
-                                settings.cycleJoystickMode(item.id)
+                                settings.cycleDpadMode(item.id)
                                 Toast.makeText(
                                     context,
-                                    if (item.mode == 0) "已切换为：游戏手柄（左摇杆）"
-                                    else "已切换为：方向键摇杆",
+                                    if (item.mode == 0) "已切换为：手柄十字键"
+                                    else "已切换为：键盘方向键",
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }

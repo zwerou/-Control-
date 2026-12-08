@@ -5,7 +5,7 @@ package com.justl.bluetoothremote
  *  - Report ID 1 : 键盘 (8 bytes)
  *  - Report ID 2 : 鼠标 (5 bytes: buttons, X, Y, wheel, pan-horizontal)
  *  - Report ID 3 : 消费者控制/媒体键 (2 bytes)
- *  - Report ID 4 : 游戏手柄 (6 bytes: 16 个按钮 + X/Y/Z/Rz)
+ *  - Report ID 4 : 游戏手柄 (9 bytes: 11 按钮 + Hat 十字键 + 双摇杆 + 双扳机)
  *
  * 键盘与鼠标的布局与 Android 开源 HID 实现一致，Windows / Mac / Linux / Android TV 兼容性最好。
  */
@@ -99,29 +99,55 @@ object HidConstants {
         0xC0,                       // End Collection
 
         // ---------- Game Pad (Report ID 4) ----------
-        // 16 个按钮 + 4 个 8 位绝对轴（X/Y 左摇杆，Z/Rz 左右扳机）。
-        // 轴用 0..255 无符号：中心 128，扳机 0..255，安卓 / Windows 都会识别为标准手柄。
+        // 通用手柄标准布局，主机（Windows / Android / SDL）按顺序识别：
+        //   按钮 1..11：A / B / X / Y / LB / RB / View / Menu / L3 / R3 / Guide
+        //   十字键 Hat（1..8，0 = 居中）
+        //   X/Y 左摇杆、Rx/Ry 右摇杆、Z/Rz 左右扳机（都是 0..255，摇杆中心 128）
+        // 报告 9 字节：[0..1] 按钮位、[2] Hat、[3..8] 轴。
         0x05, 0x01,                 // Usage Page (Generic Desktop)
         0x09, 0x05,                 // Usage (Game Pad)
         0xA1, 0x01,                 // Collection (Application)
         0x85, 0x04,                 //   Report ID (4)
         0x05, 0x09,                 //   Usage Page (Button)
         0x19, 0x01,                 //   Usage Minimum (Button 1)
-        0x29, 0x10,                 //   Usage Maximum (Button 16)
+        0x29, 0x0B,                 //   Usage Maximum (Button 11)
         0x15, 0x00,                 //   Logical Minimum (0)
         0x25, 0x01,                 //   Logical Maximum (1)
         0x75, 0x01,                 //   Report Size (1)
-        0x95, 0x10,                 //   Report Count (16)
-        0x81, 0x02,                 //   Input (Data,Var,Abs)
+        0x95, 0x0B,                 //   Report Count (11)
+        0x81, 0x02,                 //   Input (Data,Var,Abs) - 11 buttons
+        0x75, 0x01,                 //   Report Size (1)
+        0x95, 0x05,                 //   Report Count (5)
+        0x81, 0x03,                 //   Input (Const) - padding 5 bit
         0x05, 0x01,                 //   Usage Page (Generic Desktop)
-        0x09, 0x30,                 //   Usage (X)
-        0x09, 0x31,                 //   Usage (Y)
-        0x09, 0x32,                 //   Usage (Z)
-        0x09, 0x35,                 //   Usage (Rz)
+        0x09, 0x39,                 //   Usage (Hat switch)
+        0x15, 0x01,                 //   Logical Minimum (1)
+        0x25, 0x08,                 //   Logical Maximum (8)
+        0x35, 0x00,                 //   Physical Minimum (0)
+        0x46, 0x3B, 0x01,           //   Physical Maximum (315)
+        0x65, 0x14,                 //   Unit (Eng Rot: Degree)
+        0x75, 0x04,                 //   Report Size (4)
+        0x95, 0x01,                 //   Report Count (1)
+        0x81, 0x42,                 //   Input (Data,Var,Abs,Null State)
+        0x65, 0x00,                 //   Unit (None)
+        0x75, 0x04,                 //   Report Size (4)
+        0x95, 0x01,                 //   Report Count (1)
+        0x81, 0x03,                 //   Input (Const) - Hat padding
+        0x09, 0x30,                 //   Usage (X)  - 左摇杆 X
+        0x09, 0x31,                 //   Usage (Y)  - 左摇杆 Y
+        0x09, 0x33,                 //   Usage (Rx) - 右摇杆 X
+        0x09, 0x34,                 //   Usage (Ry) - 右摇杆 Y
         0x15, 0x00,                 //   Logical Minimum (0)
         0x26, 0xFF, 0x00,           //   Logical Maximum (255)
         0x75, 0x08,                 //   Report Size (8)
         0x95, 0x04,                 //   Report Count (4)
+        0x81, 0x02,                 //   Input (Data,Var,Abs)
+        0x09, 0x32,                 //   Usage (Z)  - 左扳机
+        0x09, 0x35,                 //   Usage (Rz) - 右扳机
+        0x15, 0x00,                 //   Logical Minimum (0)
+        0x26, 0xFF, 0x00,           //   Logical Maximum (255)
+        0x75, 0x08,                 //   Report Size (8)
+        0x95, 0x02,                 //   Report Count (2)
         0x81, 0x02,                 //   Input (Data,Var,Abs)
         0xC0                        // End Collection
     ).map { it.toByte() }.toByteArray()

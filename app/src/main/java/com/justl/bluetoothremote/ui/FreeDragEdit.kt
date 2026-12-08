@@ -370,9 +370,9 @@ internal fun Modifier.canvasEdit(
             if (aborted) return@awaitEachGesture
 
             if (lifted == false) {
-                // 轻点组件本体打开详情页（摇杆在详情页里切换模式）。
+                // 轻点组件本体打开详情页（方向盘在详情页里切换键盘 / 手柄十字键）。
                 val it = latestItem
-                if (it.kind == ItemKind.JOYSTICK) {
+                if (it.kind == ItemKind.DPAD) {
                     session.onSpecialTap(it)
                 } else {
                     session.onDetail(it)

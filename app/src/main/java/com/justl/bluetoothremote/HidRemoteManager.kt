@@ -931,14 +931,22 @@ object HidRemoteManager {
      * 兜底释放全部按键与鼠标按钮。
      * 用于拖动锁定中退到后台 / 切页 / 断开连接的场景，避免电脑端一直处于"按住"状态。
      */
-    // ---- 游戏手柄状态：多组件（摇杆 / 画布按钮）共享同一份 ----
+    // ---- 游戏手柄状态：多组件（左右摇杆 / 十字键 / 按钮）共享同一份 ----
     private var gpButtons = 0
-    private var gpX = 128
-    private var gpY = 128
+    /** 十字键 Hat：0 = 居中，1..8 顺时针（1 上、3 右、5 下、7 左）。 */
+    private var gpHat = 0
+    private var gpLX = 128
+    private var gpLY = 128
+    private var gpRX = 128
+    private var gpRY = 128
     private var gpZ = 0
     private var gpRz = 0
 
-    /** 手柄按钮按下 / 松开。索引 0..15，8 = LT，9 = RT（同时联动扳机轴）。 */
+    /**
+     * 手柄按钮按下 / 松开。索引与描述符一致：
+     * 0 A、1 B、2 X、3 Y、4 LB、5 RB、6 View、7 Menu、8 L3、9 R3、10 Guide。
+     * 扳机不走按钮位，由 [gamepadTrigger] 单独发轴值。
+     */
     fun gamepadButton(index: Int, pressed: Boolean) {
         if (index !in 0..15) return
         keyHandler.post {
@@ -946,28 +954,47 @@ object HidRemoteManager {
             val next = if (pressed) gpButtons or bit else gpButtons and bit.inv()
             if (next == gpButtons) return@post
             gpButtons = next
-            if (index == 8) gpZ = if (pressed) 255 else 0
-            if (index == 9) gpRz = if (pressed) 255 else 0
             pushGamepad()
         }
     }
 
-    /** 左摇杆位置，0..255，中心 128。 */
-    fun gamepadStick(x: Int, y: Int) {
+    /** 十字键方向：0 松开，1 上、2 右上、3 右、4 右下、5 下、6 左下、7 左、8 左上。 */
+    fun gamepadHat(direction: Int) {
+        keyHandler.post {
+            val next = direction.coerceIn(0, 8)
+            if (next == gpHat) return@post
+            gpHat = next
+            pushGamepad()
+        }
+    }
+
+    /** 摇杆位置，0..255，中心 128。[left] = true 左摇杆（X/Y），false 右摇杆（Rx/Ry）。 */
+    fun gamepadStick(left: Boolean, x: Int, y: Int) {
         keyHandler.post {
             val nx = x.coerceIn(0, 255)
             val ny = y.coerceIn(0, 255)
-            if (nx == gpX && ny == gpY) return@post
-            gpX = nx
-            gpY = ny
+            if (left) {
+                if (nx == gpLX && ny == gpLY) return@post
+                gpLX = nx; gpLY = ny
+            } else {
+                if (nx == gpRX && ny == gpRY) return@post
+                gpRX = nx; gpRY = ny
+            }
             pushGamepad()
         }
     }
 
-    /** 扳机轴单独设置（0..255）。 */
+    /** 扳机轴（0 = LT，1 = RT）。0..255，0 = 松开。 */
     fun gamepadTrigger(index: Int, value: Int) {
         keyHandler.post {
-            if (index == 0) gpZ = value.coerceIn(0, 255) else gpRz = value.coerceIn(0, 255)
+            val v = value.coerceIn(0, 255)
+            if (index == 0) {
+                if (v == gpZ) return@post
+                gpZ = v
+            } else {
+                if (v == gpRz) return@post
+                gpRz = v
+            }
             pushGamepad()
         }
     }
@@ -976,7 +1003,7 @@ object HidRemoteManager {
         wakeIfIdle()
         rawSend(
             HidConstants.REPORT_ID_GAMEPAD,
-            HidReportBuilder.gamepadReport(gpButtons, gpX, gpY, gpZ, gpRz)
+            HidReportBuilder.gamepadReport(gpButtons, gpHat, gpLX, gpLY, gpRX, gpRY, gpZ, gpRz)
         )
     }
 
@@ -989,7 +1016,8 @@ object HidRemoteManager {
         keyHandler.post {
             rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
             rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(0))
-            gpButtons = 0; gpX = 128; gpY = 128; gpZ = 0; gpRz = 0
+            gpButtons = 0; gpHat = 0
+            gpLX = 128; gpLY = 128; gpRX = 128; gpRY = 128; gpZ = 0; gpRz = 0
             pushGamepad()
         }
     }

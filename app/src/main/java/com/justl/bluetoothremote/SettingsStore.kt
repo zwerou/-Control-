@@ -186,7 +186,10 @@ class SettingsStore(context: Context) {
     private val PRESENTER_LAYOUT_KEY = "template_presenter_layout_v1"
 
     /** 一次性迁移标记：游戏模板改成全屏画布页（手柄排布，脱离网格）。 */
-    private val GAME_FREEFORM_KEY = "template_game_freeform_v2"
+    private val GAME_FREEFORM_KEY = "template_game_freeform_v3"
+
+    /** 一次性迁移标记：摇杆拆成「左摇杆 / 右摇杆 / 方向键摇杆 / WASD 摇杆」独立组件。 */
+    private val STICK_KINDS_KEY = "stick_kinds_split_v1"
 
     /** 一次性迁移标记：旧版音量条组件拆成三个独立按键。 */
     private val VOLUME_TO_KEYS_KEY = "volume_to_keys_v1"
@@ -259,8 +262,14 @@ class SettingsStore(context: Context) {
     val activePage: StateFlow<ControlPage> = _activePage.asStateFlow()
 
     init {
-        // 首次升级到自由画布格式时，把迁移结果立刻落盘，避免每次启动重复迁移
-        if (!prefs.contains(PAGES_KEY)) persistPages()
+        // 首装没有存档：直接落盘新模板。下面的一次性迁移只针对老存档，
+        // 否则会把新模板里的「左摇杆」误当成旧版方向键摇杆。
+        val hadSavedPages = prefs.contains(PAGES_KEY)
+        if (!hadSavedPages) {
+            persistPages()
+            // 新装模板已经用新组件，标记迁移已完成，避免下次升级把「左摇杆」误迁成方向键摇杆
+            save { putBoolean(STICK_KINDS_KEY, true) }
+        }
         // 默认模板补上独立的鼠标左右键（老用户升级后也能看到）
         ensureTemplateMouseKeys()
         // 电视模板重排（仅当这页还是旧模板原样时替换，不覆盖用户改过的布局）
@@ -269,6 +278,9 @@ class SettingsStore(context: Context) {
         ensurePcLayout()
         // 演示模板：把遗留的音量条拆成三个按键并重排
         ensurePresenterLayout()
+        // 摇杆拆分迁移要在游戏模板重建之前跑：老存档里的 JOYSTICK 按旧 mode 还原成
+        // 「方向键摇杆 / 左摇杆」，之后再整页替换成新的游戏模板
+        if (hadSavedPages) migrateStickKinds()
         // 游戏模板：改成全屏画布页，按手柄排布
         ensureGameFreeform()
         // 旧版音量条组件拆成三个独立按键（保留用户已有布局的位置）
@@ -434,14 +446,51 @@ class SettingsStore(context: Context) {
     }
 
     /**
-     * 电脑模板重排：左侧 音量+ / 静音 / 音量− / 开始，右侧 切换窗口 / 桌面 / 后退，
-     * 方向盘下面一行补 快捷键 / 键盘 / 左键 / 右键，触控板上移到第 5 行。
-     * 只在这页还是旧模板原样时替换，用户自己排过的布局不动。
+     * 摇杆组件拆分的一次性迁移。
+     *
+     * 旧版只有一个「摇杆」组件，靠 mode 区分：0 = 方向键摇杆，1 = 手柄左摇杆。
+     * 新版拆成四个独立组件（左摇杆 / 右摇杆 / 方向键摇杆 / WASD 摇杆），
+     * 这里按旧 mode 还原用户原本的行为：mode 0 → 方向键摇杆，mode 1 → 左摇杆。
+     * 右摇杆是新增能力，由用户自己添加。
      */
+    private fun migrateStickKinds() {
+        if (prefs.getBoolean(STICK_KINDS_KEY, false)) return
+        save { putBoolean(STICK_KINDS_KEY, true) }
+
+        val patched = _pages.value.map { page ->
+            var pageChanged = false
+            val items = page.items.map { item ->
+                if (item.kind != ItemKind.JOYSTICK) return@map item
+                pageChanged = true
+                item.copy(
+                    kind = if (item.mode == 0) ItemKind.STICK_DIR else ItemKind.JOYSTICK,
+                    mode = 0
+                )
+            }
+            val children = page.freeChildren.map { c ->
+                if (c.kind != ItemKind.JOYSTICK) return@map c
+                pageChanged = true
+                c.copy(
+                    kind = if (c.mode == 0) ItemKind.STICK_DIR else ItemKind.JOYSTICK,
+                    mode = 0
+                )
+            }
+            if (!pageChanged) page else page.withItems(items).withFreeChildren(children)
+        }
+        val anyChanged = patched.indices.any { patched[it] !== _pages.value[it] }
+        if (anyChanged) {
+            _pages.value = patched
+            persistPages()
+            _activePage.value = patched.firstOrNull { it.id == _activePageId.value }
+                ?: patched.first()
+        }
+    }
+
     /**
      * 游戏模板改成「横屏手柄」的全屏画布页。
      *
-     * v1 曾把游戏页换成竖屏比例的自由排布，横屏用起来是错的，这里用 v2 再覆盖一次：
+     * v1 曾把游戏页换成竖屏比例的自由排布，横屏用起来是错的；v3 换成
+     * 「左右摇杆 + 手柄十字键 + 视图/菜单/主页键」的完整布局。
      * 只要是游戏模板页就整页换成新布局（保留页 id 与名称）。只跑一次。
      */
     private fun ensureGameFreeform() {
@@ -462,6 +511,11 @@ class SettingsStore(context: Context) {
         }
     }
 
+    /**
+     * 电脑模板重排：左侧 音量+ / 静音 / 音量− / 开始，右侧 切换窗口 / 桌面 / 后退，
+     * 方向盘下面一行补 快捷键 / 键盘 / 左键 / 右键，触控板上移到第 5 行。
+     * 只在这页还是旧模板原样时替换，用户自己排过的布局不动。
+     */
     private fun ensurePcLayout() {
         if (prefs.getBoolean(PC_LAYOUT_KEY, false)) return
         var changed = false
@@ -874,12 +928,12 @@ class SettingsStore(context: Context) {
         return true
     }
 
-    /** 摇杆在「方向键」与「游戏手柄」两种模式间切换。 */
-    fun cycleJoystickMode(itemId: String) {
+    /** 方向盘在「键盘方向键」与「手柄十字键」两种模式间切换。 */
+    fun cycleDpadMode(itemId: String) {
         mutateActive { page ->
             page.withItems(
                 page.items.map {
-                    if (it.id == itemId && it.kind == ItemKind.JOYSTICK) {
+                    if (it.id == itemId && it.kind == ItemKind.DPAD) {
                         it.copy(mode = if (it.mode == 0) 1 else 0)
                     } else it
                 }
@@ -918,13 +972,13 @@ class SettingsStore(context: Context) {
         }
     }
 
-    /** 切换全屏画布里摇杆的模式（按子项下标）。 */
+    /** 切换全屏画布里方向盘的模式（按子项下标）。 */
     fun cycleFreeChildMode(index: Int) {
         mutateActive { page ->
             if (index !in page.freeChildren.indices) return@mutateActive page
             page.withFreeChildren(
                 page.freeChildren.mapIndexed { i, c ->
-                    if (i == index && c.kind == ItemKind.JOYSTICK) c.copy(mode = if (c.mode == 0) 1 else 0)
+                    if (i == index && c.kind == ItemKind.DPAD) c.copy(mode = if (c.mode == 0) 1 else 0)
                     else c
                 }
             )

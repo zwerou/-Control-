@@ -596,8 +596,11 @@ private fun WidgetGrid(
     Spacer(Modifier.height(8.dp))
     // 全屏画布是页面类型，不在这里
     val widgets = buildList {
+        add(ItemKind.JOYSTICK to "左摇杆")
+        add(ItemKind.JOYSTICK_R to "右摇杆")
+        add(ItemKind.STICK_DIR to "方向键摇杆")
+        add(ItemKind.STICK_WASD to "WASD 摇杆")
         add(ItemKind.DPAD to "方向盘")
-        add(ItemKind.JOYSTICK to "摇杆")
         add(ItemKind.TOUCHPAD to "触控板")
     }
 
@@ -964,8 +967,8 @@ internal fun ItemDetailOverlay(
     primaryIsAdd: Boolean = false,
     /** 必备组件：不显示更换/移除，只提示不可删除。 */
     pinned: Boolean = false,
-    /** 摇杆：在「方向键 / 游戏手柄」之间切换（null = 不显示该按钮）。 */
-    onToggleJoystickMode: (() -> Unit)? = null,
+    /** 方向盘：在「键盘方向键 / 手柄十字键」之间切换（null = 不显示该按钮）。 */
+    onToggleDpadMode: (() -> Unit)? = null,
     /** 全屏画布页：页面不受网格约束，底部提示换一种说法。 */
     freeLayout: Boolean = false
 ) {
@@ -1030,8 +1033,8 @@ internal fun ItemDetailOverlay(
                         else if (freeLayout) "${(item.w * 100).roundToInt()}% × ${(item.h * 100).roundToInt()}%"
                         else "${colsOf(item.w)}×${rowsOf(item.h)} 格"
                     )
-                    if (item.kind == ItemKind.JOYSTICK) {
-                        InfoChip(if (item.mode == 1) "游戏手柄模式" else "方向键模式")
+                    if (item.kind == ItemKind.DPAD) {
+                        InfoChip(if (item.mode == 1) "手柄十字键" else "键盘方向键")
                     }
                 }
 
@@ -1042,12 +1045,12 @@ internal fun ItemDetailOverlay(
                         color = TextTertiary, fontSize = 12.sp
                     )
                 } else {
-                    if (onToggleJoystickMode != null) {
+                    if (onToggleDpadMode != null) {
                         DetailButton(
-                            if (item.mode == 1) "切换为：方向键摇杆" else "切换为：游戏手柄（左摇杆）",
+                            if (item.mode == 1) "切换为：键盘方向键" else "切换为：手柄十字键（Hat）",
                             Accent,
                             Modifier.fillMaxWidth(),
-                            onToggleJoystickMode
+                            onToggleDpadMode
                         )
                         Spacer(Modifier.height(10.dp))
                     }
@@ -1122,7 +1125,7 @@ private fun actionPressText(a: ButtonAction): String = when {
 
 /** 发送通道，帮助用户判断会不会被目标设备识别。 */
 private fun actionChannel(a: ButtonAction): String {
-    if (a.padBit >= 0) return "手柄通道"
+    if (a.triggerIndex >= 0 || a.padBit >= 0) return "手柄通道"
     return when (a) {
         ButtonAction.ANDROID_BACK, ButtonAction.ANDROID_HOME, ButtonAction.ANDROID_TASKS,
         ButtonAction.VOL_UP, ButtonAction.MUTE, ButtonAction.VOL_DOWN,
@@ -1188,8 +1191,10 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
     ButtonAction.PRINT_SCREEN -> "发送 PrtSc：截取整个屏幕（部分系统需配合 Win 键）。"
     // 字母 / 数字 / 符号 / F 键 / 组合键共用一条说明，避免给 60 多个键逐个写分支
     else -> when {
+        a.triggerIndex >= 0 ->
+            "发送手柄${if (a.triggerIndex == 0) "左" else "右"}扳机（HID Report 4 的 ${if (a.triggerIndex == 0) "Z" else "Rz"} 轴，0..255），按住推到底、松手归零。"
         a.padBit >= 0 ->
-            "发送手柄按钮 ${a.keyFace}（HID Report 4 第 ${a.padBit + 1} 号），按住保持、松手释放。"
+            "发送手柄按钮 ${a.keyFace}（HID Report 4 按钮 ${a.padBit + 1}），按住保持、松手释放。"
         a.hidKey != 0 && a.mod != 0 -> "发送组合键 ${a.hint}：${a.label}。"
         a.hidKey != 0 -> "发送 ${a.keyFace.ifBlank { a.label }} 键。"
         else -> a.label
@@ -1197,8 +1202,20 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
 }
 
 private fun widgetDescription(kind: ItemKind): String = when (kind) {
-    ItemKind.DPAD -> "四向方向盘加中心确认键：滑动方向键移动焦点或光标，中心键相当于回车。长按方向键会连续触发。"
-    ItemKind.JOYSTICK -> "八向摇杆：推动摇杆头到对应方向即持续按住方向键，松手或回到中心松开。左上/右上/左下/右下对角会同时按两个方向键，适合方向控制与游戏。编辑模式轻点摇杆打开详情页，可在「方向键 / 游戏手柄」间切换；手柄模式发标准手柄报告（左摇杆 X/Y 轴）。"
+    ItemKind.DPAD -> "四向方向盘加中心确认键：默认发键盘方向键，中心键相当于回车。" +
+        "编辑模式点详情页可切换为「手柄十字键」，此时发 HID 手柄的 Hat 方向，游戏里才能识别为十字键。"
+    ItemKind.JOYSTICK ->
+        "左摇杆：推动时发标准手柄报告的 X/Y 轴（0..255，中心 128），松手回中。" +
+            "组件中心标 L；适合移动、视角等需要模拟量的操作。"
+    ItemKind.JOYSTICK_R ->
+        "右摇杆：推动时发标准手柄报告的 Rx/Ry 轴（0..255，中心 128），松手回中。" +
+            "组件中心标 R；和左摇杆互不影响，可同时放在一页里。"
+    ItemKind.STICK_DIR ->
+        "方向键摇杆：八向，推动摇杆头即持续按住对应方向键，松手或回到中心松开。" +
+            "左上/右上/左下/右下对角会同时按两个方向键，适合方向控制与菜单操作。"
+    ItemKind.STICK_WASD ->
+        "WASD 摇杆：八向，推动时发 W / A / S / D 字母键，屏幕上直接标出四个字母；" +
+            "对角会同时按两个键，适合需要 WASD 移动的游戏。"
     ItemKind.FULLCANVAS ->
         "全屏画布：整页铺满、完全脱离 5×10 网格，画布本身不能拖动和缩放。" +
             "编辑模式下点顶栏「＋」添加按键或组件，添加后拖动摆放、按右下角小方块缩放，" +

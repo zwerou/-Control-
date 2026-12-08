@@ -153,14 +153,14 @@ internal fun resizeBox(
     // 音量条只要求「容积 ≥ 3 格」而不按当前形态锁方向：横条(3×1)与竖条(1×3)可以
     // 直接沿对角线拖动互相切换，中途允许 2×1 这类临时小尺寸，松手时再补足到 3 格。
     val minCols = when (item.kind) {
-        ItemKind.DPAD, ItemKind.JOYSTICK -> 2
+        ItemKind.DPAD -> 2
         ItemKind.TOUCHPAD -> 3
-        else -> 1
+        else -> if (item.kind.isStick) 2 else 1
     }
     val minRows = when (item.kind) {
-        ItemKind.DPAD, ItemKind.JOYSTICK -> 2
+        ItemKind.DPAD -> 2
         ItemKind.TOUCHPAD -> 2
-        else -> 1
+        else -> if (item.kind.isStick) 2 else 1
     }
 
     // 手指位移换算成格数变化
