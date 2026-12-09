@@ -60,7 +60,7 @@ enum class ButtonAction(
     val mod: Int = 0,
     /** 手柄按钮索引 0..10（-1 = 非手柄键）：按下发 Report 4 的对应 bit。 */
     val padBit: Int = -1,
-    /** 手柄扳机索引：0 = LT（Z 轴），1 = RT（Rz 轴），-1 = 非扳机。 */
+    /** 手柄扳机索引：0 = LT（按钮位 6），1 = RT（按钮位 7），-1 = 非扳机。 */
     val triggerIndex: Int = -1
 ) {
     // ---- 功能键 F1–F12 ----
@@ -131,7 +131,7 @@ enum class ButtonAction(
     PAD_LS("pad_ls", "手柄 L3", "左摇杆按下", "", PressMode.HOLD, keyFace = "L3", padBit = 10),
     PAD_RS("pad_rs", "手柄 R3", "右摇杆按下", "", PressMode.HOLD, keyFace = "R3", padBit = 11),
     PAD_GUIDE("pad_guide", "手柄 Guide", "Xbox / 主页键", "", PressMode.HOLD, keyFace = "G", padBit = 16),
-    // 扳机：按钮位 + Z / Rz 轴双发 —— 有的主机读按钮，有的游戏读模拟量
+    // 扳机：只走按钮位（描述符 Z / Rz 轴已分配给右摇杆，扳机写轴会被当成右摇杆垂直移动）
     PAD_LT("pad_lt", "手柄 LT", "左扳机", "", PressMode.HOLD, keyFace = "LT", padBit = 6, triggerIndex = 0),
     PAD_RT("pad_rt", "手柄 RT", "右扳机", "", PressMode.HOLD, keyFace = "RT", padBit = 7, triggerIndex = 1),
 
@@ -570,7 +570,11 @@ data class CanvasChild(
     /** 摇杆模式：0 = 方向键，1 = 游戏手柄。其他类型忽略。 */
     val mode: Int = 0,
     /** 按键摇杆的四向键（上/左/下/右，HID usage）。其他类型忽略。 */
-    val stickKeys: List<Int> = DEFAULT_STICK_KEYS
+    val stickKeys: List<Int> = DEFAULT_STICK_KEYS,
+    /** 触控板内部：左侧触控板占总宽度的比例，右侧为滚动条。其他类型忽略。 */
+    val split: Float = 0.8f,
+    /** 触控板是否显示右侧滚动条。关闭后整块都是触控板。其他类型忽略。 */
+    val showScroll: Boolean = true
 ) {
     /** 子项在页面上的显示名。 */
     val label: String get() = action?.label ?: kind.label
@@ -584,6 +588,10 @@ data class CanvasChild(
         if (kind != ItemKind.KEY) put("k", kind.key)
         if (mode != 0) put("m", mode)
         if (kind == ItemKind.STICK_DIR) put("sk", stickKeys.joinToString(","))
+        if (kind == ItemKind.TOUCHPAD) {
+            put("s", split.toDouble())
+            put("ss", showScroll)
+        }
     }
 
     companion object {
@@ -635,7 +643,9 @@ data class CanvasChild(
             val h = o.optDouble("h", 0.3).toFloat().coerceIn(minH, 1f)
             val x = o.optDouble("x", 0.5).toFloat().coerceIn(w / 2f, 1f - w / 2f)
             val y = o.optDouble("y", 0.5).toFloat().coerceIn(h / 2f, 1f - h / 2f)
-            return CanvasChild(action, x, y, w, h, kind, mode, stickKeys)
+            val split = o.optDouble("s", 0.8).toFloat().coerceIn(0.2f, 0.92f)
+            val showScroll = o.optBoolean("ss", true)
+            return CanvasChild(action, x, y, w, h, kind, mode, stickKeys, split, showScroll)
         }
     }
 }
@@ -653,7 +663,9 @@ data class PageItem(
     /** 摇杆模式：0 = 方向键摇杆，1 = 游戏手柄（左摇杆轴）。其他类型忽略。 */
     val mode: Int = 0,
     /** 按键摇杆的四向键（上/左/下/右，HID usage）。其他类型忽略。 */
-    val stickKeys: List<Int> = DEFAULT_STICK_KEYS
+    val stickKeys: List<Int> = DEFAULT_STICK_KEYS,
+    /** 触控板是否显示右侧滚动条。关闭后整块都是触控板。其他类型忽略。 */
+    val showScroll: Boolean = true
 ) {
     fun moved(nx: Float, ny: Float) = copy(cx = nx, cy = ny)
     fun resized(nw: Float, nh: Float) = copy(w = nw, h = nh)
@@ -667,7 +679,10 @@ data class PageItem(
         put("y", cy.toDouble())
         put("w", w.toDouble())
         put("h", h.toDouble())
-        if (kind == ItemKind.TOUCHPAD) put("s", split.toDouble())
+        if (kind == ItemKind.TOUCHPAD) {
+            put("s", split.toDouble())
+            put("ss", showScroll)
+        }
         if (kind.isStick && mode != 0) put("m", mode)
         if (kind == ItemKind.STICK_DIR) put("sk", stickKeys.joinToString(","))
     }
@@ -737,6 +752,7 @@ data class PageItem(
                 w = w,
                 h = h,
                 split = o.optDouble("s", 0.8).toFloat().coerceIn(0.2f, 0.92f),
+                showScroll = o.optBoolean("ss", true),
                 mode = mode,
                 stickKeys = stickKeys
             )
