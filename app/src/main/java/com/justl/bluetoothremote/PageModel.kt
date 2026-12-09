@@ -1284,17 +1284,19 @@ data class ControlPage(
                 landKey(ButtonAction.PAD_X, 0.785f, 0.545f, 0.058f, 0.125f),
                 landKey(ButtonAction.PAD_B, 0.941f, 0.545f, 0.058f, 0.125f),
                 landKey(ButtonAction.PAD_A, 0.863f, 0.68f, 0.058f, 0.125f),
-                // 底部一行辅助键（含 L3 / R3：左右摇杆按下）
-                landKey(ButtonAction.ESC, 0.045f, 0.875f, 0.072f, 0.105f),
-                landKey(ButtonAction.TAB, 0.135f, 0.875f, 0.072f, 0.105f),
-                landKey(ButtonAction.SPACE, 0.225f, 0.875f, 0.072f, 0.105f),
-                landKey(ButtonAction.ENTER, 0.315f, 0.875f, 0.072f, 0.105f),
-                landKey(ButtonAction.PAD_LS, 0.405f, 0.875f, 0.072f, 0.105f),
-                landKey(ButtonAction.PAD_RS, 0.495f, 0.875f, 0.072f, 0.105f),
-                landKey(ButtonAction.VOL_UP, 0.585f, 0.875f, 0.072f, 0.105f),
-                landKey(ButtonAction.VOL_DOWN, 0.675f, 0.875f, 0.072f, 0.105f),
-                landKey(ButtonAction.MUTE, 0.765f, 0.875f, 0.072f, 0.105f),
-                landKey(ButtonAction.KEYBOARD, 0.855f, 0.875f, 0.072f, 0.105f)
+                // 左侧一竖列辅助键（竖屏视角）：贴紧左边缘、10 个键等宽等高、
+                // 步长完全一致。坐标是横屏视角，反推：竖屏 x=0.01 / w=0.105 /
+                // 高 0.075 / 从 y=0.035 起每格 0.0905。
+                landKey(ButtonAction.ESC, 0.0350f, 0.885f, 0.075f, 0.105f),
+                landKey(ButtonAction.TAB, 0.1255f, 0.885f, 0.075f, 0.105f),
+                landKey(ButtonAction.SPACE, 0.2160f, 0.885f, 0.075f, 0.105f),
+                landKey(ButtonAction.ENTER, 0.3065f, 0.885f, 0.075f, 0.105f),
+                landKey(ButtonAction.PAD_LS, 0.3970f, 0.885f, 0.075f, 0.105f),
+                landKey(ButtonAction.PAD_RS, 0.4875f, 0.885f, 0.075f, 0.105f),
+                landKey(ButtonAction.VOL_UP, 0.5780f, 0.885f, 0.075f, 0.105f),
+                landKey(ButtonAction.VOL_DOWN, 0.6685f, 0.885f, 0.075f, 0.105f),
+                landKey(ButtonAction.MUTE, 0.7590f, 0.885f, 0.075f, 0.105f),
+                landKey(ButtonAction.KEYBOARD, 0.8495f, 0.885f, 0.075f, 0.105f)
             )
         )
 
