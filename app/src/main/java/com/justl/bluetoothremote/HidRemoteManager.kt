@@ -556,8 +556,8 @@ object HidRemoteManager {
                 // 主机在这中间查询时应该看到最新摇杆/按钮，而不是上一帧。
                 HidConstants.REPORT_ID_GAMEPAD -> HidReportBuilder.gamepadReport(
                     buttons = gpButtons.get(), hat = gpHat,
-                    x = gpLX, y = gpLY, z = gpZ, rz = gpRz,
-                    rx = gpRX, ry = gpRY
+                    lx = gpLX, ly = gpLY, rx = gpRX, ry = gpRY,
+                    lt = gpZ, rt = gpRz
                 )
                 else -> null
             }
@@ -1112,16 +1112,16 @@ object HidRemoteManager {
      * 操作上完全无感。
      */
     private val GP_FRAME_MS = 16L
-    /** Hat 居中值：描述符 Logical Max = 7，超出范围即 Null。 */
-    private const val HAT_CENTER = 15
+    /**
+     * Hat 居中值：描述符 Logical Min 1 / Max 8，0 落在范围外 = Null。
+     * 方向用 1 上、3 右、5 下、7 左 —— 这是 Xbox / DS4 实机手柄的通用编码，
+     * 主机与游戏对这种写法有硬编码预期，换成 0..7 反而会把「上」当成居中。
+     */
+    private const val HAT_CENTER = 0
     private val padPushScheduled = AtomicBoolean(false)
     private val padDirty = AtomicBoolean(false)
     private val gpButtons = AtomicInteger(0)
-    /**
-     * 十字键 Hat：0..7 顺时针（0 上、2 右、4 下、6 左），15 = 居中（Null）。
-     * 不能用 1..8 + 0 居中：浏览器 / Android 的解析器会把 0 当成「上」，
-     * 于是十字键常态就是按住上，看起来完全失效。
-     */
+    /** 十字键 Hat：1 上、3 右、5 下、7 左，0 = 居中（Null）。 */
     @Volatile private var gpHat = HAT_CENTER
     @Volatile private var gpLX = 128
     @Volatile private var gpLY = 128
@@ -1143,8 +1143,8 @@ object HidRemoteManager {
 
     /**
      * 手柄按钮按下 / 松开。索引与描述符一致：
-     * 0 A、1 B、2 X、3 Y、4 LB、5 RB、6 View、7 Menu、8 L3、9 R3、10 Guide。
-     * 扳机不走按钮位，由 [gamepadTrigger] 单独发轴值。
+     * 0 A、1 B、2 X、3 Y、4 LB、5 RB、6 LT、7 RT、8 View、9 Menu、10 L3、11 R3、12 Guide。
+     * 扳机除按钮位外，还会由 [gamepadTrigger] 同步发 Rx / Ry 轴值。
      */
     fun gamepadButton(index: Int, pressed: Boolean) {
         if (index !in 0..15) return
@@ -1153,9 +1153,9 @@ object HidRemoteManager {
         sendGamepadNow()
     }
 
-    /** 十字键方向：0 上、1 右上、2 右、3 右下、4 下、5 左下、6 左、7 左上；15 = 居中。 */
+    /** 十字键方向：1 上、2 右上、3 右、4 右下、5 下、6 左下、7 左、8 左上；0 = 居中。 */
     fun gamepadHat(direction: Int) {
-        val next = if (direction >= HAT_CENTER) HAT_CENTER else direction.coerceIn(0, 7)
+        val next = direction.coerceIn(0, 8)
         if (next == gpHat) return
         gpHat = next
         sendGamepadNow()
@@ -1227,8 +1227,8 @@ object HidRemoteManager {
             HidConstants.REPORT_ID_GAMEPAD,
             HidReportBuilder.gamepadReport(
                 buttons = b, hat = h,
-                x = lx, y = ly, z = z, rz = rz,
-                rx = rx, ry = ry
+                lx = lx, ly = ly, rx = rx, ry = ry,
+                lt = z, rt = rz
             )
         )
         if (ok) {

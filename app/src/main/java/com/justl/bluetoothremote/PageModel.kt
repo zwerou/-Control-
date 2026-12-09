@@ -1266,37 +1266,37 @@ data class ControlPage(
             items = pinnedItems(),
             freeform = true,
             freeChildren = listOf(
-                // 顶部肩键：左 LT / LB，右 RB / RT；正中间是手柄主页键（Guide）
-                landKey(ButtonAction.PAD_LT, 0.05f, 0.115f, 0.075f, 0.13f),
-                landKey(ButtonAction.PAD_LB, 0.14f, 0.115f, 0.075f, 0.13f),
-                landKey(ButtonAction.PAD_GUIDE, 0.5f, 0.115f, 0.06f, 0.10f),
-                landKey(ButtonAction.PAD_RB, 0.835f, 0.115f, 0.075f, 0.13f),
-                landKey(ButtonAction.PAD_RT, 0.925f, 0.115f, 0.075f, 0.13f),
-                // 视图 / 菜单键在主页键两侧，和真实手柄一致
-                landKey(ButtonAction.PAD_SELECT, 0.43f, 0.115f, 0.05f, 0.10f),
-                landKey(ButtonAction.PAD_START, 0.57f, 0.115f, 0.05f, 0.10f),
-                // 主区：左摇杆 → 十字键 → 右摇杆 → ABXY
-                landWidget(ItemKind.JOYSTICK, 0.115f, 0.60f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f),
-                landWidget(ItemKind.DPAD_HAT, 0.355f, 0.60f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f),
-                landWidget(ItemKind.JOYSTICK_R, 0.625f, 0.44f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f),
-                // ABXY 菱形
-                landKey(ButtonAction.PAD_Y, 0.863f, 0.41f, 0.058f, 0.125f),
-                landKey(ButtonAction.PAD_X, 0.785f, 0.545f, 0.058f, 0.125f),
-                landKey(ButtonAction.PAD_B, 0.941f, 0.545f, 0.058f, 0.125f),
-                landKey(ButtonAction.PAD_A, 0.863f, 0.68f, 0.058f, 0.125f),
-                // 左侧一竖列辅助键（竖屏视角）：贴紧左边缘、10 个键等宽等高、
-                // 步长完全一致。坐标是横屏视角，反推：竖屏 x=0.01 / w=0.105 /
-                // 高 0.075 / 从 y=0.035 起每格 0.0905。
-                landKey(ButtonAction.ESC, 0.0350f, 0.885f, 0.075f, 0.105f),
-                landKey(ButtonAction.TAB, 0.1255f, 0.885f, 0.075f, 0.105f),
-                landKey(ButtonAction.SPACE, 0.2160f, 0.885f, 0.075f, 0.105f),
-                landKey(ButtonAction.ENTER, 0.3065f, 0.885f, 0.075f, 0.105f),
-                landKey(ButtonAction.PAD_LS, 0.3970f, 0.885f, 0.075f, 0.105f),
-                landKey(ButtonAction.PAD_RS, 0.4875f, 0.885f, 0.075f, 0.105f),
-                landKey(ButtonAction.VOL_UP, 0.5780f, 0.885f, 0.075f, 0.105f),
-                landKey(ButtonAction.VOL_DOWN, 0.6685f, 0.885f, 0.075f, 0.105f),
-                landKey(ButtonAction.MUTE, 0.7590f, 0.885f, 0.075f, 0.105f),
-                landKey(ButtonAction.KEYBOARD, 0.8495f, 0.885f, 0.075f, 0.105f)
+                // 右侧肩键（竖屏视角）：LT / LB 在上，RB / RT 在下
+                landKey(ButtonAction.PAD_LT, 0.075f, 0.165f, 0.062f, 0.13f),
+                landKey(ButtonAction.PAD_LB, 0.152f, 0.165f, 0.062f, 0.13f),
+                landKey(ButtonAction.PAD_RB, 0.775f, 0.165f, 0.062f, 0.13f),
+                landKey(ButtonAction.PAD_RT, 0.850f, 0.165f, 0.062f, 0.13f),
+                // 右中：视图 / Guide / 菜单，竖着等距排
+                landKey(ButtonAction.PAD_SELECT, 0.490f, 0.140f, 0.042f, 0.09f),
+                landKey(ButtonAction.PAD_GUIDE, 0.545f, 0.140f, 0.042f, 0.09f),
+                landKey(ButtonAction.PAD_START, 0.600f, 0.140f, 0.042f, 0.09f),
+                // 中间：左摇杆 → 十字键盘 → 右摇杆，三段等距、左边缘对齐
+                landWidget(ItemKind.JOYSTICK, 0.075f, 0.800f, 0.190f, 0.400f),
+                landWidget(ItemKind.DPAD_HAT, 0.315f, 0.800f, 0.190f, 0.440f),
+                landWidget(ItemKind.JOYSTICK_R, 0.575f, 0.800f, 0.190f, 0.400f),
+                // ABXY 菱形（竖屏视角：X 上、A 左、Y 右、B 下）
+                landKey(ButtonAction.PAD_X, 0.790f, 0.575f, 0.048f, 0.13f),
+                landKey(ButtonAction.PAD_A, 0.862f, 0.700f, 0.048f, 0.13f),
+                landKey(ButtonAction.PAD_Y, 0.862f, 0.450f, 0.048f, 0.13f),
+                landKey(ButtonAction.PAD_B, 0.934f, 0.575f, 0.048f, 0.13f),
+                // 左列 10 个辅助键（竖屏视角）：贴左边缘、等宽等高、步长完全一致。
+                // 坐标是横屏视角，反推：竖屏 x=0.022 / w=0.13 / 高 0.078 /
+                // 从 y=0.125 起每格 0.0855，最下面一个底边落在 0.972。
+                landKey(ButtonAction.PAD_LS, 0.1250f, 0.978f, 0.078f, 0.13f),
+                landKey(ButtonAction.SPACE, 0.2105f, 0.978f, 0.078f, 0.13f),
+                landKey(ButtonAction.TAB, 0.2960f, 0.978f, 0.078f, 0.13f),
+                landKey(ButtonAction.ENTER, 0.3815f, 0.978f, 0.078f, 0.13f),
+                landKey(ButtonAction.ESC, 0.4670f, 0.978f, 0.078f, 0.13f),
+                landKey(ButtonAction.VOL_UP, 0.5525f, 0.978f, 0.078f, 0.13f),
+                landKey(ButtonAction.VOL_DOWN, 0.6380f, 0.978f, 0.078f, 0.13f),
+                landKey(ButtonAction.MUTE, 0.7235f, 0.978f, 0.078f, 0.13f),
+                landKey(ButtonAction.KEYBOARD, 0.8090f, 0.978f, 0.078f, 0.13f),
+                landKey(ButtonAction.PAD_RS, 0.8945f, 0.978f, 0.078f, 0.13f)
             )
         )
 

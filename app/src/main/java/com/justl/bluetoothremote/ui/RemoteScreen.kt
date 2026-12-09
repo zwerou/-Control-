@@ -881,13 +881,13 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
         }
     }
 
-    /** 方位 → Hat 值：0 上、2 右、4 下、6 左；15 = 居中（Null）。 */
+    /** 方位 → Hat 值：1 上、3 右、5 下、7 左；0 = 居中（Null）。 */
     fun hatOf(dir: Int): Int = when (dir) {
-        1 -> 0   // 上
-        2 -> 4   // 下
-        3 -> 6   // 左
-        4 -> 2   // 右
-        else -> 15
+        1 -> 1   // 上
+        2 -> 5   // 下
+        3 -> 7   // 左
+        4 -> 3   // 右
+        else -> 0
     }
 
     // 键帽外形：竖臂 ∪ 横臂 = 一块完整的十字，四臂在中心自然连通。
@@ -921,7 +921,7 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
                                 hold(hitTest(ch.position))
                             }
                         } finally {
-                            HidRemoteManager.gamepadHat(15)
+                            HidRemoteManager.gamepadHat(0)
                             pressed = 0
                         }
                     }
