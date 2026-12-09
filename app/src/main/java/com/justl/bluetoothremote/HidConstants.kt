@@ -109,13 +109,13 @@ object HidConstants {
         //   [7] 右摇杆 Y 副本
         //   [8] 低 4 位 = 按钮 9-12（View / Menu / L3 / R3）
         //       高 4 位 = **Hat（主机真正读十字键的位置）**
-        //   [9] 低 4 位 = 按钮 13-16（**Guide = bit0**）
-        //       高 4 位 = **Hat（主机把十字键读在最后一字节的高 4 位）**
+        //   [9] 低 4 位 = **Hat（主机把十字键读在最后一字节的低 4 位）**
+        //       高 4 位 = 按钮 13-16（**Guide = bit4，值 0x10**）
         //
-        // 主机的实际读法：把**报告最后一字节**拆成「低 4 位按钮 + 高 4 位 Hat」。
-        //   报告 9 字节时最后是 [8]，Guide 在它的 bit4 → 一按 Guide 就等于 Hat=1（上）
-        //   报告 10 字节时最后是 [9]，所以 [9] 也按同一结构写：Guide 只占 bit0（按钮 13），
-        //   高 4 位留给 Hat。这样十字键的四个方向能真正发出去，Guide 也不会串方向。
+        // 主机的实际读法：把**报告最后一字节 [9]** 拆成「低 4 位 Hat + 高 4 位按钮」。
+        //   实测对比：v1.11.10 把 Guide 写成 0x11 → bit0 落在低 4 位被读成 Hat=上、
+        //   bit4 落在高 4 位 Guide 生效；v1.11.11 只写 0x01 → 只剩上、Guide 失效。
+        //   据此确认低 4 位是 Hat、高 4 位是按钮。本版把二者对调，四键恢复、Guide 不串。
         //
         // Hat 编码用实机手柄通用的 1..8：1 上、3 右、5 下、7 左（2/4/6/8 为四个斜向），
         // 0 超出 Logical 范围 = Null 居中。
@@ -196,15 +196,10 @@ object HidConstants {
         0x95, 0x01,                 //   Report Count (1)
         0x81, 0x42,                 //   Input (Data,Var,Abs,Null State) - [8] 高 4 位
         0x65, 0x00,                 //   Unit (None)
-        // ---- [9] 低 4 位按钮 13-16 + 高 4 位 Hat（主机把 Hat 读在最后一字节高 4 位）----
-        0x05, 0x09,                 //   Usage Page (Button)
-        0x19, 0x0D,                 //   Usage Minimum (Button 13)
-        0x29, 0x10,                 //   Usage Maximum (Button 16)
-        0x15, 0x00,                 //   Logical Minimum (0)
-        0x25, 0x01,                 //   Logical Maximum (1)
-        0x75, 0x01,                 //   Report Size (1)
-        0x95, 0x04,                 //   Report Count (4)
-        0x81, 0x02,                 //   Input - [9] 低 4 位（Guide = 按钮 13）
+        // ---- [9] 低 4 位 Hat + 高 4 位按钮 13-16 ----
+        // 实测主机把最后一字节 [9] 的低 4 位读成 Hat、高 4 位读成按钮。
+        // 上一版写反了：Hat 在高 4 位主机不读（四键全废），Guide 在低 4 位（值 1）
+        // 又正好被读成 Hat=1=上。这里对调后两者互不干扰。
         0x05, 0x01,                 //   Usage Page (Generic Desktop)
         0x09, 0x39,                 //   Usage (Hat switch)
         0x15, 0x01,                 //   Logical Minimum (1)
@@ -214,8 +209,16 @@ object HidConstants {
         0x65, 0x14,                 //   Unit (Eng Rot: Degree)
         0x75, 0x04,                 //   Report Size (4)
         0x95, 0x01,                 //   Report Count (1)
-        0x81, 0x42,                 //   Input (Data,Var,Abs,Null State) - [9] 高 4 位
+        0x81, 0x42,                 //   Input (Data,Var,Abs,Null State) - [9] 低 4 位
         0x65, 0x00,                 //   Unit (None)
+        0x05, 0x09,                 //   Usage Page (Button)
+        0x19, 0x0D,                 //   Usage Minimum (Button 13)
+        0x29, 0x10,                 //   Usage Maximum (Button 16)
+        0x15, 0x00,                 //   Logical Minimum (0)
+        0x25, 0x01,                 //   Logical Maximum (1)
+        0x75, 0x01,                 //   Report Size (1)
+        0x95, 0x04,                 //   Report Count (4)
+        0x81, 0x02,                 //   Input - [9] 高 4 位（Guide = 按钮 13）
         0xC0                        // End Collection
     ).map { it.toByte() }.toByteArray()
 

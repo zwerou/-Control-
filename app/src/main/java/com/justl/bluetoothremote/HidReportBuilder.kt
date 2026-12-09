@@ -82,12 +82,12 @@ object HidReportBuilder {
      * [0] 左摇杆 X、[1] 左摇杆 Y、[2] 右摇杆 X、[3] 右摇杆 Y、
      * [4] Hat、[5] 按钮 1-8、[6] Hat 副本、[7] 右摇杆 Y 副本、
      * [8] 低 4 位按钮 9-12 + 高 4 位 Hat、
-     * [9] 低 4 位按钮 13-16 + 高 4 位 Hat（Guide = 按钮 13 = bit0）。
+     * [9] 低 4 位 = **Hat**（主机实际读取的位置）、高 4 位 = 按钮 13-16（Guide = bit4）。
      *
-     * Hat 写在四个位置（[4]、[6]、[8] 高 4 位、[9] 高 4 位）是刻意冗余：
-     * 实测主机读的是**最后一字节的高 4 位**，其余位置留给解析方式不同的主机。
-     * 按钮与 Hat 挤在同一字节互不影响 —— 各占 4 位。Guide 只占 [9] 的 bit0，
-     * 不碰高 4 位，所以不会再「按 Guide 触发十字键上」。
+     * 实测定位（v1.11.10 vs v1.11.11 的唯一差别）：主机把最后一字节 [9] 的
+     * **低 4 位读成 Hat、高 4 位读成按钮**。之前写反了 —— Hat 放在高 4 位主机不读，
+     * Guide 放低 4 位（值 1）又正好被读成 Hat=1=上。现在二者对调：
+     * Guide 值 1 移到高 4 位（0x10），低 4 位只留给真正的 Hat，互不串扰。
      *
      * Hat 编码：1 上、2 右上、3 右、4 右下、5 下、6 左下、7 左、8 左上，0 = 居中。
      * 扳机不进轴槽位 —— 只占按钮位，避免被当成右摇杆 Y 拖着走。
@@ -102,10 +102,8 @@ object HidReportBuilder {
     ): ByteArray {
         val h = hat.coerceIn(HAT_CENTER, 8)
         val ryv = ry.coerceIn(0, 255)
-        // 主机把「按钮低 4 位 + Hat 高 4 位」的结构认在**报告最后一个字节**上：
-        // v1.11.9 的最后一字节是 [8]、Guide 在 bit4，于是按下 Guide 就等于 Hat=1（上）；
-        // 现在 [8] 与 [9] 都按同一结构写，最后一字节（[9]）的高 4 位就是真正的 Hat。
-        // Guide 只占 [9] 的 bit0（按钮 13），绝不碰高 4 位，不会再串到方向键。
+        // [9] 低 4 位 = Hat、高 4 位 = 按钮 13-16（实测主机的读取方式）。
+        // Guide（按钮 13）写进高 4 位 → 值 1 变成 0x10，不会落在低 4 位被读成 Hat=上。
         return byteArrayOf(
             lx.coerceIn(0, 255).toByte(),
             ly.coerceIn(0, 255).toByte(),
@@ -116,7 +114,7 @@ object HidReportBuilder {
             (h and 0x0F).toByte(),
             ryv.toByte(),
             ((((buttons shr 8) and 0x0F) or (h shl 4)) and 0xFF).toByte(),
-            ((((buttons shr 12) and 0x0F) or (h shl 4)) and 0xFF).toByte()
+            ((((buttons shr 12) and 0x0F) shl 4 or (h and 0x0F)) and 0xFF).toByte()
         )
     }
 
