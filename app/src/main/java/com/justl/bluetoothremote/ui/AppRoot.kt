@@ -38,6 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.justl.bluetoothremote.ButtonAction
+import com.justl.bluetoothremote.DEFAULT_STICK_KEYS
 import com.justl.bluetoothremote.HidRemoteManager
 import com.justl.bluetoothremote.ItemKind
 import com.justl.bluetoothremote.PageItem
@@ -61,6 +62,13 @@ private sealed interface PickerState {
     data class FreeAction(val index: Int, val current: ButtonAction?) : PickerState
     /** 全屏画布里的按钮详情页（老样式，可更换 / 删除） */
     data class FreeDetail(val index: Int) : PickerState
+    /** 按键摇杆的四向键选择：itemId 非空为网格页，freeIndex >= 0 为画布子项 */
+    data class StickKey(
+        val itemId: String?,
+        val freeIndex: Int,
+        val dir: Int,
+        val currentCode: Int
+    ) : PickerState
 }
 
 /** 极简三页结构：遥控器 / 设备 / 设置。 */
@@ -165,8 +173,6 @@ fun AppRoot(settings: SettingsStore) {
             onDetail = { item ->
                 picker = PickerState.Detail(item.id)
             },
-            // 轻点特殊组件本体一律进详情页：摇杆在详情页里切模式
-            onSpecialTap = { item -> picker = PickerState.Detail(item.id) },
             onCommitMove = { item, cx, cy ->
                 // 空位直接落；压住别的元素时尝试互换，两边都放不下才弹回原位
                 when {
@@ -395,6 +401,31 @@ fun AppRoot(settings: SettingsStore) {
                 )
             }
 
+            is PickerState.StickKey -> {
+                ActionPickerOverlay(
+                    title = "绑定" + listOf("上", "左", "下", "右")[ps.dir] + "方向按键",
+                    current = ButtonAction.entries.firstOrNull {
+                        it.hidKey == ps.currentCode && it.mod == 0
+                    },
+                    showWidgets = false,
+                    onPickAction = { id ->
+                        val action = ButtonAction.fromId(id)
+                        if (action == null || action.hidKey == 0) {
+                            Toast.makeText(context, "只能绑定键盘按键", Toast.LENGTH_SHORT).show()
+                        } else {
+                            if (ps.itemId != null) {
+                                settings.setStickKey(ps.itemId, ps.dir, action.hidKey)
+                            } else {
+                                settings.setFreeChildStickKey(ps.freeIndex, ps.dir, action.hidKey)
+                            }
+                            picker = null
+                        }
+                    },
+                    onPickWidget = {},
+                    onDismiss = { picker = null }
+                )
+            }
+
             is PickerState.FreeDetail -> {
                 val child = currentPage.freeChildren.getOrNull(ps.index)
                 if (child == null) {
@@ -409,7 +440,8 @@ fun AppRoot(settings: SettingsStore) {
                         cy = child.y,
                         w = child.w,
                         h = child.h,
-                        mode = child.mode
+                        mode = child.mode,
+                        stickKeys = child.stickKeys
                     )
                     ItemDetailOverlay(
                         item = temp,
@@ -419,18 +451,17 @@ fun AppRoot(settings: SettingsStore) {
                             picker = null
                         },
                         onDismiss = { picker = null },
-                        onToggleDpadMode = if (child.kind == ItemKind.DPAD) {
-                            {
-                                settings.cycleFreeChildMode(ps.index)
-                                Toast.makeText(
-                                    context,
-                                    if (child.mode == 0) "已切换为：手柄十字键"
-                                    else "已切换为：键盘方向键",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                        freeLayout = true,
+                        onEditStickKey = if (child.kind == ItemKind.STICK_DIR) {
+                            { dir ->
+                                picker = PickerState.StickKey(
+                                    itemId = null,
+                                    freeIndex = ps.index,
+                                    dir = dir,
+                                    currentCode = child.stickKeys.getOrElse(dir) { DEFAULT_STICK_KEYS[dir] }
+                                )
                             }
-                        } else null,
-                        freeLayout = true
+                        } else null
                     )
                 }
             }
@@ -449,15 +480,14 @@ fun AppRoot(settings: SettingsStore) {
                         },
                         onDismiss = { picker = null },
                         pinned = isPinnedItem(item),
-                        onToggleDpadMode = if (item.kind == ItemKind.DPAD) {
-                            {
-                                settings.cycleDpadMode(item.id)
-                                Toast.makeText(
-                                    context,
-                                    if (item.mode == 0) "已切换为：手柄十字键"
-                                    else "已切换为：键盘方向键",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                        onEditStickKey = if (item.kind == ItemKind.STICK_DIR) {
+                            { dir ->
+                                picker = PickerState.StickKey(
+                                    itemId = item.id,
+                                    freeIndex = -1,
+                                    dir = dir,
+                                    currentCode = item.stickKeys.getOrElse(dir) { DEFAULT_STICK_KEYS[dir] }
+                                )
                             }
                         } else null
                     )

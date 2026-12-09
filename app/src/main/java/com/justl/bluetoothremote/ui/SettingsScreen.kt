@@ -746,7 +746,7 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(16.dp))
-                AboutFeature("方向盘", "上下左右 + 中心确认，轻松掌控电视与演示")
+                AboutFeature("方向键盘", "上下左右 + 中心确认，轻松掌控电视与演示")
                 AboutFeature("触控板", "指针、单击、拖动、双指滚动，右侧滚动条可调宽度")
                 AboutFeature("飞鼠", "转动手机即可指向，灵敏度与方向可校准")
                 AboutFeature("键盘", "全键盘悬浮窗，支持文字直输与功能键")

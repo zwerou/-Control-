@@ -202,8 +202,6 @@ class EditSession(
     val onRemove: (String) -> Unit,
     /** 打开详情说明（元素左上角的 ? 圆按钮） */
     val onDetail: (PageItem) -> Unit,
-    /** 轻点特殊组件本体：摇杆打开详情页；其他类型回落到 [onDetail]。 */
-    val onSpecialTap: (PageItem) -> Unit = onDetail,
     /** 全屏画布里的按钮要换功能：index 是画布子项下标（这些按钮不在 page.items 里）。 */
     val onReplaceFree: (Int, ButtonAction?) -> Unit = { _, _ -> },
     /** 全屏画布里的按钮轻点：打开详情页，index 是画布子项下标。 */
@@ -370,13 +368,8 @@ internal fun Modifier.canvasEdit(
             if (aborted) return@awaitEachGesture
 
             if (lifted == false) {
-                // 轻点组件本体打开详情页（方向盘在详情页里切换键盘 / 手柄十字键）。
-                val it = latestItem
-                if (it.kind == ItemKind.DPAD) {
-                    session.onSpecialTap(it)
-                } else {
-                    session.onDetail(it)
-                }
+                // 轻点组件本体打开详情页
+                session.onDetail(latestItem)
                 return@awaitEachGesture
             }
 

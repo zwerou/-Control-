@@ -134,9 +134,12 @@ object HidRemoteManager {
     private val keyThread = HandlerThread("HID-Key").also { it.start() }
     private val keyHandler = Handler(keyThread.looper)
 
-    @Volatile
-    var currentButtons: Int = 0
-        private set
+    // 鼠标按键位：飞鼠的传感器线程与 UI 线程会同时按下 / 松开，
+    // 用原子读改写，避免两个线程互相覆盖导致某个键「按下去再也松不开」。
+    private val buttonsAtomic = java.util.concurrent.atomic.AtomicInteger(0)
+    var currentButtons: Int
+        get() = buttonsAtomic.get()
+        private set(value) { buttonsAtomic.set(value) }
 
     private val accumDx = AtomicInteger(0)
     private val accumDy = AtomicInteger(0)
@@ -493,6 +496,16 @@ object HidRemoteManager {
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     connectedDevice = null
                     currentButtons = 0
+                    // 断开时清空所有"按住"状态：重连后不能把上一次的按键/摇杆原样带回去
+                    keyHandler.post {
+                        heldKeys.clear()
+                        heldKeyMods.clear()
+                        heldModifier = 0
+                        gpHat = 0
+                        gpButtons = 0
+                        gpLX = 128; gpLY = 128; gpRX = 128; gpRY = 128
+                        gpZ = 0; gpRz = 0
+                    }
                     _state.value = HidState.Registered
                     // 切换设备：旧设备断开后，立刻连上用户新点的设备（无需手动先断开）
                     val target = pendingDevice
@@ -511,10 +524,13 @@ object HidRemoteManager {
         /** 主机请求报告时须应答，否则主机判定设备异常、忽略输入 —— 关键修复 */
         override fun onGetReport(device: BluetoothDevice?, type: Byte, id: Byte, bufferSize: Int) {
             val reply = when (id.toInt()) {
-                HidConstants.REPORT_ID_KEYBOARD -> ByteArray(8)
+                HidConstants.REPORT_ID_KEYBOARD -> lastKeyboardReport
                 // 鼠标报告为 5 字节：buttons + X + Y + Wheel + Pan，长度必须与描述符一致
-                HidConstants.REPORT_ID_MOUSE -> ByteArray(5)
+                HidConstants.REPORT_ID_MOUSE -> lastMouseReport
                 HidConstants.REPORT_ID_CONSUMER -> ByteArray(2)
+                // 手柄报告 9 字节：2 按钮 + Hat + 左右摇杆 + 双扳机。
+                // 漏掉这一项时主机的 GET_REPORT 会被拒，直接把设备判定成异常手柄、忽略全部输入。
+                HidConstants.REPORT_ID_GAMEPAD -> lastGamepadReport
                 else -> null
             }
             if (reply != null) hidDevice?.replyReport(device, type, id, reply)
@@ -703,11 +719,40 @@ object HidRemoteManager {
     @Volatile private var lastSendErrorAtMs = 0L
     private val sendFailReportIntervalMs = 1500L
 
+    // 最近一次发出的报告：主机主动 GET_REPORT 时按当前状态应答。
+    // 若一律回全 0，主机在按住期间查询会直接判定「已松开」，而 App 侧状态没变、
+    // 不会补发，按键就永久卡住了。
+    @Volatile private var lastKeyboardReport: ByteArray = ByteArray(8)
+    @Volatile private var lastMouseReport: ByteArray = ByteArray(5)
+    @Volatile private var lastGamepadReport: ByteArray = ByteArray(9)
+
     private fun rawSend(reportId: Int, report: ByteArray) {
         val hid = hidDevice ?: return
         val device = connectedDevice ?: return
+        when (reportId) {
+            HidConstants.REPORT_ID_KEYBOARD -> lastKeyboardReport = report
+            HidConstants.REPORT_ID_MOUSE -> lastMouseReport = report
+            HidConstants.REPORT_ID_GAMEPAD -> lastGamepadReport = report
+        }
         try {
-            hid.sendReport(device, reportId, report)
+            // sendReport 返回 false 表示主机侧这次没收下（缓冲区忙、主机休眠瞬间等）。
+            // 「抬起」报告一旦丢了，主机会一直认为键还按着 —— 表现就是按键卡死。
+            // 失败时短暂重试几次，绝大多数瞬时失败都能补上。
+            var ok = hid.sendReport(device, reportId, report)
+            var retry = 0
+            while (!ok && retry < 3) {
+                retry++
+                Thread.sleep(4)
+                ok = hid.sendReport(device, reportId, report)
+            }
+            if (!ok) {
+                val n = sendFailCount.incrementAndGet()
+                val now = System.currentTimeMillis()
+                if (n == 1 || now - lastSendErrorAtMs >= sendFailReportIntervalMs) {
+                    lastSendErrorAtMs = now
+                    android.util.Log.w("HidRemote", "sendReport 返回 false（累计 $n 次，reportId=$reportId）")
+                }
+            }
         } catch (e: Exception) {
             val n = sendFailCount.incrementAndGet()
             // 只在首次和每隔一段时间记录一次，既不吞掉失败，也不刷屏/频繁重组
@@ -772,7 +817,7 @@ object HidRemoteManager {
         }
     }
 
-    /** 同时发送垂直 + 水平滚动（方向盘中心滚轮用）。 */
+    /** 同时发送垂直 + 水平滚动（方向键盘中心滚轮用）。 */
     fun sendScroll2(v: Int, h: Int) {
         if (v == 0 && h == 0) return
         sendHandler.post {
@@ -805,22 +850,17 @@ object HidRemoteManager {
     fun sendAndroidTasks() = sendConsumer(HidConstants.CONSUMER_TASKS)
 
     /** 单独按一下左 Win / Command 键（Windows 开始菜单、macOS 聚焦）。 */
-    fun sendGuiKey() {
-        keyHandler.post {
-            wakeIfIdle()
-            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardReport(HidReportBuilder.MOD_LEFT_GUI))
-            Thread.sleep(40)
-            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
-        }
-    }
+    fun sendGuiKey() = sendKeyPress(HidReportBuilder.MOD_LEFT_GUI, 0)
 
     fun sendMouseButton(button: Int, pressed: Boolean) {
-        currentButtons = if (pressed) currentButtons or button else currentButtons and button.inv()
+        val next = buttonsAtomic.updateAndGet { cur ->
+            if (pressed) cur or button else cur and button.inv()
+        }
         sendHandler.post {
             wakeIfIdle()
             val dx = accumDx.getAndSet(0)
             val dy = accumDy.getAndSet(0)
-            sendMouseDelta(currentButtons, dx, dy)
+            sendMouseDelta(next, dx, dy)
         }
     }
 
@@ -828,8 +868,10 @@ object HidRemoteManager {
         sendHandler.post {
             wakeIfIdle()
             rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons or button, 0, 0, 0))
-            Thread.sleep(50)
-            rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons, 0, 0, 0))
+            // 不能 sleep：sendHandler 同时负责光标位移，阻塞 50ms 会让点击时光标明显卡顿
+            sendHandler.postDelayed({
+                rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons, 0, 0, 0))
+            }, 50)
         }
     }
 
@@ -888,19 +930,56 @@ object HidRemoteManager {
     }
 
     // ---- 键盘 ----
+    // HID 键盘报告是「绝对状态」：主机只认报告里出现的键。旧实现每次只发当前这一个键，
+    // 于是「按住方向键再点别的键」时方向键被挤出报告，主机以为松开；而摇杆内部仍记着
+    // 已按下、不会再发，表现就是按键卡死 / 失灵。这里维护一份全局按下集合，任何一次
+    // 按下、抬起都基于完整集合重发，多个组件（按键 + 摇杆 + 方向键盘 + 浮键盘）互不干扰。
+    private val heldKeys = java.util.TreeSet<Int>()
+    /** 每个按住键各自的 modifier（组合键长按用），松开时按剩余键重算。 */
+    private val heldKeyMods = HashMap<Int, Int>()
+    private var heldModifier = 0
+
+    private fun recomputeModifierLocked() {
+        var m = 0
+        heldKeyMods.values.forEach { m = m or it }
+        heldModifier = m
+    }
+
+    /** 按当前完整状态发一条键盘报告（必须在 keyHandler 线程调用）。 */
+    private fun pushKeyboardLocked() {
+        rawSend(
+            HidConstants.REPORT_ID_KEYBOARD,
+            HidReportBuilder.keyboardReport(heldModifier, *heldKeys.toIntArray())
+        )
+    }
+
+    /** 单击：短暂按下后抬起。不会打断其它正按住的键。 */
     fun sendKeyPress(modifier: Int, keyCode: Int) {
         keyHandler.post {
             wakeIfIdle()
-            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardReport(modifier, keyCode))
-            Thread.sleep(50)
-            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
+            // 同一个键正被长按（例如方向键）时，只补发一次带组合键的报告，
+            // 不能把它从按下集合里摘掉，否则长按的一方会永久失效。
+            val alreadyHeld = keyCode != 0 && heldKeys.contains(keyCode)
+            if (keyCode != 0) heldKeys.add(keyCode)
+            rawSend(
+                HidConstants.REPORT_ID_KEYBOARD,
+                HidReportBuilder.keyboardReport(heldModifier or modifier, *heldKeys.toIntArray())
+            )
+            keyHandler.postDelayed({
+                if (keyCode != 0 && !alreadyHeld) heldKeys.remove(keyCode)
+                pushKeyboardLocked()
+            }, 50)
         }
     }
 
     fun sendKeyDown(modifier: Int, keyCode: Int) {
         keyHandler.post {
             wakeIfIdle()
-            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardReport(modifier, keyCode))
+            if (keyCode == 0) return@post
+            heldKeys.add(keyCode)
+            heldKeyMods[keyCode] = (heldKeyMods[keyCode] ?: 0) or modifier
+            recomputeModifierLocked()
+            pushKeyboardLocked()
         }
     }
 
@@ -909,12 +988,32 @@ object HidRemoteManager {
         if (keyCodes.isEmpty()) return
         keyHandler.post {
             wakeIfIdle()
-            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardReport(0, *keyCodes))
+            var added = false
+            keyCodes.forEach { if (heldKeys.add(it)) added = true }
+            if (added) pushKeyboardLocked()
         }
     }
 
+    /** 只松开指定键，其它正按住的键保持不动。 */
+    fun sendKeyUp(keyCode: Int) {
+        keyHandler.post {
+            wakeIfIdle()
+            val removed = heldKeys.remove(keyCode)
+            heldKeyMods.remove(keyCode)
+            recomputeModifierLocked()
+            if (removed) pushKeyboardLocked()
+        }
+    }
+
+    /** 兜底：松开全部键（切页、退后台、断连）。 */
     fun sendKeyUp() {
-        keyHandler.post { rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease()) }
+        keyHandler.post {
+            wakeIfIdle()
+            heldKeys.clear()
+            heldKeyMods.clear()
+            heldModifier = 0
+            rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
+        }
     }
 
     // ---- 媒体 ----
@@ -922,8 +1021,10 @@ object HidRemoteManager {
         keyHandler.post {
             wakeIfIdle()
             rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(usage))
-            Thread.sleep(50)
-            rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(0))
+            // 异步抬起：sleep 会卡住整条键盘 / 手柄发送队列
+            keyHandler.postDelayed({
+                rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(0))
+            }, 50)
         }
     }
 
@@ -1014,6 +1115,9 @@ object HidRemoteManager {
         }
         // 键盘 / 媒体 / 手柄的“抬起”走同一条线程，保证与尚未完成的按下保持先后顺序
         keyHandler.post {
+            heldKeys.clear()
+            heldKeyMods.clear()
+            heldModifier = 0
             rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
             rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(0))
             gpButtons = 0; gpHat = 0

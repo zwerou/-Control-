@@ -149,18 +149,18 @@ internal fun resizeBox(
     val curCols = (item.w / PageGrid.CELL_W).coerceAtLeast(0.5f)
     val curRows = (item.h / PageGrid.CELL_H).coerceAtLeast(0.5f)
 
-    // 各类组件的最小尺寸：方向盘 2×2，触控板整体至少 3×2（内部再保证触控板 2 格、滚动条半格）。
+    // 各类组件的最小尺寸：方向键盘 2×2，触控板整体至少 3×2（内部再保证触控板 2 格、滚动条半格）。
     // 音量条只要求「容积 ≥ 3 格」而不按当前形态锁方向：横条(3×1)与竖条(1×3)可以
     // 直接沿对角线拖动互相切换，中途允许 2×1 这类临时小尺寸，松手时再补足到 3 格。
-    val minCols = when (item.kind) {
-        ItemKind.DPAD -> 2
-        ItemKind.TOUCHPAD -> 3
-        else -> if (item.kind.isStick) 2 else 1
+    val minCols = when {
+        item.kind.isDpad || item.kind.isStick -> 2
+        item.kind == ItemKind.TOUCHPAD -> 3
+        else -> 1
     }
-    val minRows = when (item.kind) {
-        ItemKind.DPAD -> 2
-        ItemKind.TOUCHPAD -> 2
-        else -> if (item.kind.isStick) 2 else 1
+    val minRows = when {
+        item.kind.isDpad || item.kind.isStick -> 2
+        item.kind == ItemKind.TOUCHPAD -> 2
+        else -> 1
     }
 
     // 手指位移换算成格数变化
@@ -258,7 +258,7 @@ internal fun resizeBox(
         }
 
         // 判定标准必须是「重叠不比当前更糟」，而不是「完全不许重叠」。
-        // 旧实现用 isOccupied：只要方向盘原本就压着邻居（历史布局或邻居放大过），
+        // 旧实现用 isOccupied：只要方向键盘原本就压着邻居（历史布局或邻居放大过），
         // 即使缩小后重叠面积变小，也会被判成"放不下"直接回弹到原尺寸，
         // 表现就是往里拖怎么都缩不小。
         fun overlapCount(cc: Int, rr: Int): Int = siblings.count { s ->

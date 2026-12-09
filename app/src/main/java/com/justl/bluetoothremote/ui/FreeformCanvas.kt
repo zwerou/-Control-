@@ -366,16 +366,21 @@ private fun ChildContent(
         ItemKind.DPAD -> DpadSection(
             size = minOf(w, h),
             interactive = interactive,
-            onTap = onTap,
-            hatMode = child.mode == 1
+            onTap = onTap
         )
 
-        ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
-        ItemKind.STICK_DIR, ItemKind.STICK_WASD -> JoystickSection(
+        ItemKind.DPAD_HAT -> HatDpadSection(
+            size = minOf(w, h),
+            interactive = interactive,
+            onTap = onTap
+        )
+
+        ItemKind.JOYSTICK, ItemKind.JOYSTICK_R, ItemKind.STICK_DIR -> JoystickSection(
             size = minOf(w, h),
             interactive = interactive,
             onTap = onTap,
-            kind = child.kind
+            kind = child.kind,
+            stickKeys = child.stickKeys
         )
 
         ItemKind.TOUCHPAD -> {

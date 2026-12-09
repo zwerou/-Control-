@@ -47,7 +47,7 @@ class SettingsStore(context: Context) {
     val scrollStripWidth: StateFlow<Float> = _scrollStripWidth.asStateFlow()
 
     // ---------- 横屏三栏布局 ----------
-    /** 区域 key：ctrl=音量+方向盘、keys=按键网格、pad=触控板+滚动条。 */
+    /** 区域 key：ctrl=音量+方向键盘、keys=按键网格、pad=触控板+滚动条。 */
     object LandscapeZone {
         const val CTRL = "ctrl"
         const val KEYS = "keys"
@@ -424,7 +424,7 @@ class SettingsStore(context: Context) {
     }
 
     /**
-     * 电视模板重排：上方媒体键，中间音量 + 方向盘 + 右侧安卓三键，底部 5×4 触控板。
+     * 电视模板重排：上方媒体键，中间音量 + 方向键盘 + 右侧安卓三键，底部 5×4 触控板。
      * 只有这页还是旧模板原样时才替换，用户自己挪过 / 加过键就不动。
      */
     private fun ensureTvLayout() {
@@ -513,7 +513,7 @@ class SettingsStore(context: Context) {
 
     /**
      * 电脑模板重排：左侧 音量+ / 静音 / 音量− / 开始，右侧 切换窗口 / 桌面 / 后退，
-     * 方向盘下面一行补 快捷键 / 键盘 / 左键 / 右键，触控板上移到第 5 行。
+     * 方向键盘下面一行补 快捷键 / 键盘 / 左键 / 右键，触控板上移到第 5 行。
      * 只在这页还是旧模板原样时替换，用户自己排过的布局不动。
      */
     private fun ensurePcLayout() {
@@ -810,10 +810,10 @@ class SettingsStore(context: Context) {
             val cur = page.items.firstOrNull { it.id == itemId } ?: return@mutateActive page
             var fw = w.coerceIn(0.06f, 1f)
             var fh = h.coerceIn(0.04f, 1f)
-            // 方向盘这类等比组件强制正方形。
+            // 方向键盘这类等比组件强制正方形。
             // 注意必须按「格数」比较：fw 是画布宽占比（1 格 = 0.2），fh 是画布高占比
             // （1 格高 ≈ 0.1），直接 minOf(fw, fh) 会把 3 格高当成比 3 格宽更小，
-            // 宽度被压成 1.67 格，方向盘就永远是竖长条。
+            // 宽度被压成 1.67 格，方向键盘就永远是竖长条。
             if (cur.kind.uniform) {
                 val side = minOf(fw / PageGrid.CELL_W, fh / PageGrid.CELL_H).coerceAtLeast(1f)
                 fw = side * PageGrid.CELL_W
@@ -879,6 +879,41 @@ class SettingsStore(context: Context) {
         }
     }
 
+    /** 按键摇杆：设置某个方向（0 上 / 1 左 / 2 下 / 3 右）绑定的键盘按键。 */
+    fun setStickKey(itemId: String, dir: Int, keyCode: Int) {
+        if (dir !in 0..3 || keyCode <= 0) return
+        mutateActive { page ->
+            page.withItems(
+                page.items.map { item ->
+                    if (item.id == itemId && item.kind == ItemKind.STICK_DIR) {
+                        val keys = item.stickKeys.toMutableList()
+                        if (keys.size != 4) { keys.clear(); keys.addAll(DEFAULT_STICK_KEYS) }
+                        keys[dir] = keyCode
+                        item.copy(stickKeys = keys)
+                    } else item
+                }
+            )
+        }
+    }
+
+    /** 全屏画布里的按键摇杆：按子项下标设置某个方向的按键。 */
+    fun setFreeChildStickKey(index: Int, dir: Int, keyCode: Int) {
+        if (dir !in 0..3 || keyCode <= 0) return
+        mutateActive { page ->
+            if (index !in page.freeChildren.indices) return@mutateActive page
+            page.withFreeChildren(
+                page.freeChildren.mapIndexed { i, c ->
+                    if (i == index && c.kind == ItemKind.STICK_DIR) {
+                        val keys = c.stickKeys.toMutableList()
+                        if (keys.size != 4) { keys.clear(); keys.addAll(DEFAULT_STICK_KEYS) }
+                        keys[dir] = keyCode
+                        c.copy(stickKeys = keys)
+                    } else c
+                }
+            )
+        }
+    }
+
     /** 移除元素。旧版遗留的状态栏等必备组件不可删除。 */
     fun removeItem(itemId: String) {
         mutateActive { page ->
@@ -928,19 +963,6 @@ class SettingsStore(context: Context) {
         return true
     }
 
-    /** 方向盘在「键盘方向键」与「手柄十字键」两种模式间切换。 */
-    fun cycleDpadMode(itemId: String) {
-        mutateActive { page ->
-            page.withItems(
-                page.items.map {
-                    if (it.id == itemId && it.kind == ItemKind.DPAD) {
-                        it.copy(mode = if (it.mode == 0) 1 else 0)
-                    } else it
-                }
-            )
-        }
-    }
-
     /** 退出全屏画布，回到 5×9 网格页（画布里的按钮保留，下次切回时还在）。 */
     fun exitFreeform() {
         mutateActive { it.copy(freeform = false) }
@@ -969,19 +991,6 @@ class SettingsStore(context: Context) {
         mutateActive { page ->
             if (index !in page.freeChildren.indices) return@mutateActive page
             page.withFreeChildren(page.freeChildren.filterIndexed { i, _ -> i != index })
-        }
-    }
-
-    /** 切换全屏画布里方向盘的模式（按子项下标）。 */
-    fun cycleFreeChildMode(index: Int) {
-        mutateActive { page ->
-            if (index !in page.freeChildren.indices) return@mutateActive page
-            page.withFreeChildren(
-                page.freeChildren.mapIndexed { i, c ->
-                    if (i == index && c.kind == ItemKind.DPAD) c.copy(mode = if (c.mode == 0) 1 else 0)
-                    else c
-                }
-            )
         }
     }
 
@@ -1042,7 +1051,7 @@ class SettingsStore(context: Context) {
     }
 
     /**
-     * 添加一个组件（方向盘 / 触控板 / 音量条）。同一页同类组件只保留一个。
+     * 添加一个组件（方向键盘 / 触控板 / 音量条）。同一页同类组件只保留一个。
      * [allowOverflow] 同 [addAction]：横屏组件区自动布局，不依赖竖屏画布空位。
      */
     fun addWidget(kind: ItemKind, allowOverflow: Boolean = false): Boolean {

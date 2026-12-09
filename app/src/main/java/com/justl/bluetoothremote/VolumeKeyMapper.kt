@@ -23,7 +23,7 @@ class VolumeKeyMapper(private val settings: SettingsStore, private val context: 
     /** 长按振动定时器：按下 420ms 后振动一次，与触控板长按触发振动一致。 */
     private var longVibrateRunnable: Runnable? = null
     private var heldMouseButton: Int = 0
-    private var heldHidKey: Boolean = false
+    private var heldHidKey: Int = 0
 
     /** 返回 true 表示已消费该按键事件（系统音量不再变化）。 */
     fun handle(event: KeyEvent): Boolean {
@@ -61,7 +61,7 @@ class VolumeKeyMapper(private val settings: SettingsStore, private val context: 
             return
         }
         if (action.hidKey != 0) {
-            heldHidKey = true
+            heldHidKey = action.hidKey
             HidRemoteManager.sendKeyDown(action.mod, action.hidKey)
             return
         }
@@ -84,9 +84,9 @@ class VolumeKeyMapper(private val settings: SettingsStore, private val context: 
             HidRemoteManager.sendMouseActionUp(heldMouseButton)
             heldMouseButton = 0
         }
-        if (heldHidKey) {
-            HidRemoteManager.sendKeyUp()
-            heldHidKey = false
+        if (heldHidKey != 0) {
+            HidRemoteManager.sendKeyUp(heldHidKey)
+            heldHidKey = 0
         }
     }
 

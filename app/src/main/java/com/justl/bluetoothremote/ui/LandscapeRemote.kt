@@ -58,6 +58,7 @@ import com.justl.bluetoothremote.ControlPage
 import com.justl.bluetoothremote.HidConstants
 import com.justl.bluetoothremote.HidRemoteManager
 import com.justl.bluetoothremote.HidReportBuilder
+import com.justl.bluetoothremote.DEFAULT_STICK_KEYS
 import com.justl.bluetoothremote.ItemKind
 import com.justl.bluetoothremote.PageGrid
 import com.justl.bluetoothremote.PageItem
@@ -103,7 +104,7 @@ internal class LandscapeDrag {
 }
 
 /**
- * 横屏三栏：左栏音量 + 方向盘，中栏按键网格，右栏触控板。
+ * 横屏三栏：左栏音量 + 方向键盘，中栏按键网格，右栏触控板。
  *
  * 横屏的自由坐标会被压扁导致按钮互相压叠，所以这里只读取页面"有哪些组件、哪些按键"，
  * 位置由横屏自己重排，编辑态下可长按拖动三大组件互换（同竖屏体验）。
@@ -121,7 +122,7 @@ internal fun LandscapeRemote(
     val editing = edit != null
     val keyItems = page.items.filter { it.kind == ItemKind.KEY }
     val keys = keyItems.mapNotNull { it.action }
-    val dpadItem = page.items.firstOrNull { it.kind == ItemKind.DPAD }
+    val dpadItem = page.items.firstOrNull { it.kind.isDpad }
     val stickItem = page.items.firstOrNull { it.kind.isStick }
     val hasDpad = dpadItem != null
     val hasJoystick = stickItem != null
@@ -180,8 +181,8 @@ internal fun LandscapeRemote(
                 }
                 val zoneWeight = visibleWeights.getOrNull(vi) ?: 1f
                 // 各区域固定最小宽度，保证组件不会被相邻栏挤压变形：
-                // 控制区(音量条+方向盘) 160dp、按键区 160dp、触控区(触控板+滚动条) 200dp。
-                // 这里刻意不随屏宽退让——退让正是方向盘被压扁、触控板被压太小的根因。
+                // 控制区(音量条+方向键盘) 160dp、按键区 160dp、触控区(触控板+滚动条) 200dp。
+                // 这里刻意不随屏宽退让——退让正是方向键盘被压扁、触控板被压太小的根因。
                 val minZoneWidth = when (zone) {
                     SettingsStore.LandscapeZone.CTRL -> 160.dp
                     SettingsStore.LandscapeZone.KEYS -> 160.dp
@@ -207,8 +208,9 @@ internal fun LandscapeRemote(
                         keyItems = keyItems,
                         hasDpad = hasDpad,
                         hasJoystick = hasJoystick,
-                        dpadMode = dpadItem?.mode ?: 0,
+                        dpadHat = dpadItem?.kind == ItemKind.DPAD_HAT,
                         stickKind = stickItem?.kind ?: ItemKind.JOYSTICK,
+                        stickKeys = stickItem?.stickKeys ?: DEFAULT_STICK_KEYS,
                         hasVolume = hasVolume,
                         hasTouchpad = hasTouchpad,
                         hasScroll = hasScroll,
@@ -309,8 +311,9 @@ internal fun LandscapeZoneBox(
     keyItems: List<PageItem>,
     hasDpad: Boolean,
     hasJoystick: Boolean,
-    dpadMode: Int,
+    dpadHat: Boolean,
     stickKind: ItemKind,
+    stickKeys: List<Int>,
     hasVolume: Boolean,
     hasTouchpad: Boolean,
     hasScroll: Boolean,
@@ -322,7 +325,7 @@ internal fun LandscapeZoneBox(
     Box(Modifier.fillMaxSize()) {
         when (zone) {
             SettingsStore.LandscapeZone.CTRL -> LandscapeCtrlZone(
-                hasVolume, hasDpad, hasJoystick, dpadMode, stickKind, dpadSize, editing, onTap, edit
+                hasVolume, hasDpad, hasJoystick, dpadHat, stickKind, stickKeys, dpadSize, editing, onTap, edit
             )
             SettingsStore.LandscapeZone.KEYS -> LandscapeKeyGrid(
                 keys = keys,
@@ -342,16 +345,16 @@ internal fun LandscapeZoneBox(
     }
 }
 
-/** 控制区：音量条 + 方向盘 + 摇杆。 */
+/** 控制区：音量条 + 方向键盘 + 摇杆。 */
 @Composable
 internal fun LandscapeCtrlZone(
     hasVolume: Boolean, hasDpad: Boolean, hasJoystick: Boolean,
-    dpadMode: Int, stickKind: ItemKind, dpadSize: Dp,
+    dpadHat: Boolean, stickKind: ItemKind, stickKeys: List<Int>, dpadSize: Dp,
     editing: Boolean, onTap: () -> Unit, edit: EditSession? = null
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // 方向盘/摇杆按控制区实际可用宽高取较小值，始终画正圆，不被相邻栏挤压变形。
-        // 可用高度要扣掉音量条（3:1，高 = 宽/3）、间距，并在方向盘与摇杆之间再均分。
+        // 方向键盘/摇杆按控制区实际可用宽高取较小值，始终画正圆，不被相邻栏挤压变形。
+        // 可用高度要扣掉音量条（3:1，高 = 宽/3）、间距，并在方向键盘与摇杆之间再均分。
         val volH = if (hasVolume) maxWidth / 3 else 0.dp
         val controlCount = (if (hasDpad) 1 else 0) + (if (hasJoystick) 1 else 0)
         val gapH = if (hasVolume && controlCount > 0) 8.dp else 0.dp
@@ -380,12 +383,19 @@ internal fun LandscapeCtrlZone(
             if (hasVolume && controlCount > 0) Spacer(Modifier.height(8.dp))
             if (hasDpad) {
                 Box(Modifier.editFrame(edit, safeSize / 2f)) {
-                    DpadSection(
-                        size = safeSize,
-                        interactive = !editing,
-                        onTap = onTap,
-                        hatMode = dpadMode == 1
-                    )
+                    if (dpadHat) {
+                        HatDpadSection(
+                            size = safeSize,
+                            interactive = !editing,
+                            onTap = onTap
+                        )
+                    } else {
+                        DpadSection(
+                            size = safeSize,
+                            interactive = !editing,
+                            onTap = onTap
+                        )
+                    }
                 }
             }
             if (hasDpad && hasJoystick) Spacer(Modifier.height(8.dp))
@@ -395,7 +405,8 @@ internal fun LandscapeCtrlZone(
                         size = safeSize,
                         interactive = !editing,
                         onTap = onTap,
-                        kind = stickKind
+                        kind = stickKind,
+                        stickKeys = stickKeys
                     )
                 }
             }

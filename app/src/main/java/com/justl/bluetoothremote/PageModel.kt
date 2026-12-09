@@ -426,18 +426,19 @@ enum class ButtonAction(
     }
 }
 
-/** 页面上的元素类型。方向盘 / 触控板 / 滚动条 / 音量条都是和按键平级的组件。 */
+/** 页面上的元素类型。方向键盘 / 触控板 / 滚动条 / 音量条都是和按键平级的组件。 */
 enum class ItemKind(val key: String, val label: String) {
     KEY("key", "按键"),
-    DPAD("dpad", "方向盘"),
+    /** 方向键盘：四向扇形盘 + 中心回车，发键盘方向键。 */
+    DPAD("dpad", "方向键盘"),
+    /** 十字键盘：十字排列的四个独立键帽，发 HID Report 4 的 Hat。 */
+    DPAD_HAT("dpad_hat", "十字键盘"),
     /** 手柄左摇杆：发 HID Report 4 的 X/Y 轴，组件中心标 L。 */
     JOYSTICK("joystick", "左摇杆"),
     /** 手柄右摇杆：发 HID Report 4 的 Rx/Ry 轴，组件中心标 R。 */
     JOYSTICK_R("joystick_r", "右摇杆"),
-    /** 方向键摇杆：八向，发键盘方向键（与手柄轴无关）。 */
-    STICK_DIR("stick_dir", "方向键摇杆"),
-    /** WASD 摇杆：八向，发 W/A/S/D，键面直接标字母。 */
-    STICK_WASD("stick_wasd", "WASD 摇杆"),
+    /** 按键摇杆：八向，四个方向各绑一个键盘按键，默认 W/A/S/D。 */
+    STICK_DIR("stick_dir", "按键摇杆"),
     TOUCHPAD("touchpad", "触控板"),
     SCROLL("scroll", "滚动条"),
     VOLUME("volume", "音量条"),
@@ -451,24 +452,26 @@ enum class ItemKind(val key: String, val label: String) {
      */
     FULLCANVAS("fullcanvas", "全屏画布");
 
-    /** 摇杆类组件（左右手柄摇杆 + 方向键摇杆 + WASD 摇杆）。 */
+    /** 摇杆类组件（左右手柄摇杆 + 按键摇杆）。 */
     val isStick: Boolean
-        get() = this == JOYSTICK || this == JOYSTICK_R ||
-                this == STICK_DIR || this == STICK_WASD
+        get() = this == JOYSTICK || this == JOYSTICK_R || this == STICK_DIR
 
-    /** 方向盘与所有摇杆强制等比（2×2、3×3…）；按键可以自由宽高，如 2×1、1×2、3×2。 */
-    val uniform: Boolean get() = this == DPAD || isStick
+    /** 两种方向键盘（键盘 / 手柄）。 */
+    val isDpad: Boolean get() = this == DPAD || this == DPAD_HAT
+
+    /** 方向键盘与所有摇杆强制等比（2×2、3×3…）；按键可以自由宽高，如 2×1、1×2、3×2。 */
+    val uniform: Boolean get() = isDpad || isStick
 
     /**
      * 新建时的宽度格数：一律用最小形态落地，添加后再拖右下角放大。
-     * 方向盘最小 2×2，触控板最小 3×2（内部触控板 2 格 + 滚动条半格），音量条 1×3。
+     * 方向键盘最小 2×2，触控板最小 3×2（内部触控板 2 格 + 滚动条半格），音量条 1×3。
      */
     val defaultCols: Int
         get() = when (this) {
             KEY -> 1
             FULLCANVAS -> 5
-            DPAD -> 2
-            JOYSTICK, JOYSTICK_R, STICK_DIR, STICK_WASD -> 2
+            DPAD, DPAD_HAT -> 2
+            JOYSTICK, JOYSTICK_R, STICK_DIR -> 2
             TOUCHPAD -> 3
             SCROLL -> 1
             VOLUME -> 1
@@ -480,8 +483,8 @@ enum class ItemKind(val key: String, val label: String) {
         get() = when (this) {
             KEY -> 1
             FULLCANVAS -> 9
-            DPAD -> 2
-            JOYSTICK, JOYSTICK_R, STICK_DIR, STICK_WASD -> 2
+            DPAD, DPAD_HAT -> 2
+            JOYSTICK, JOYSTICK_R, STICK_DIR -> 2
             TOUCHPAD -> 2
             SCROLL -> 3
             VOLUME -> 3
@@ -489,8 +492,39 @@ enum class ItemKind(val key: String, val label: String) {
         }
 
     companion object {
-        fun fromKey(k: String?): ItemKind = entries.find { it.key == k } ?: KEY
+        /** 旧版的 stick_wasd 统一并入按键摇杆（默认键就是 WASD）。 */
+        fun fromKey(k: String?): ItemKind {
+            if (k == "stick_wasd") return STICK_DIR
+            return entries.find { it.key == k } ?: KEY
+        }
     }
+}
+
+/**
+ * 按键摇杆四个方向的默认键（HID keyboard usage）：上 W、左 A、下 S、右 D。
+ * 顺序固定为 上 / 左 / 下 / 右，详情页按同一顺序编辑。
+ */
+val DEFAULT_STICK_KEYS: List<Int> = listOf(
+    HidReportBuilder.KEY_W,
+    HidReportBuilder.KEY_A,
+    HidReportBuilder.KEY_S,
+    HidReportBuilder.KEY_D
+)
+
+/** 旧版「方向键摇杆」的四向键：升级后保持原本的方向键，不强行改成 WASD。 */
+private val LEGACY_STICK_KEYS: List<Int> = listOf(
+    HidReportBuilder.KEY_UP_ARROW,
+    HidReportBuilder.KEY_LEFT_ARROW,
+    HidReportBuilder.KEY_DOWN_ARROW,
+    HidReportBuilder.KEY_RIGHT_ARROW
+)
+
+/** 解析 "26,4,22,7" 形式的四向键，缺失或非法时回落到默认 WASD。 */
+fun parseStickKeys(raw: String?): List<Int> {
+    if (raw.isNullOrBlank()) return DEFAULT_STICK_KEYS
+    val parts = raw.split(',').mapNotNull { it.trim().toIntOrNull() }
+    if (parts.size != 4 || parts.any { it <= 0 || it > 255 }) return DEFAULT_STICK_KEYS
+    return parts
 }
 
 /** 历史遗留必备组件 id 前缀（旧版顶栏下沉到画布的按钮），加载时统一清理。 */
@@ -520,16 +554,18 @@ fun isPinnedItem(item: PageItem): Boolean =
  * @param h 高度占比，0..1
  */
 data class CanvasChild(
-    /** 按键类组件（kind == KEY）绑定的功能；方向盘 / 触控板等组件为 null。 */
+    /** 按键类组件（kind == KEY）绑定的功能；方向键盘 / 触控板等组件为 null。 */
     val action: ButtonAction? = null,
     val x: Float,
     val y: Float,
     val w: Float,
     val h: Float,
-    /** 子项类型：KEY 或任意组件（方向盘 / 摇杆 / 触控板 / 滚动条 / 音量条）。 */
+    /** 子项类型：KEY 或任意组件（方向键盘 / 摇杆 / 触控板 / 滚动条 / 音量条）。 */
     val kind: ItemKind = ItemKind.KEY,
     /** 摇杆模式：0 = 方向键，1 = 游戏手柄。其他类型忽略。 */
-    val mode: Int = 0
+    val mode: Int = 0,
+    /** 按键摇杆的四向键（上/左/下/右，HID usage）。其他类型忽略。 */
+    val stickKeys: List<Int> = DEFAULT_STICK_KEYS
 ) {
     /** 子项在页面上的显示名。 */
     val label: String get() = action?.label ?: kind.label
@@ -542,14 +578,15 @@ data class CanvasChild(
         put("h", h.toDouble())
         if (kind != ItemKind.KEY) put("k", kind.key)
         if (mode != 0) put("m", mode)
+        if (kind == ItemKind.STICK_DIR) put("sk", stickKeys.joinToString(","))
     }
 
     companion object {
         /** 新建时的尺寸（占画布宽 / 高的比例），接近竖屏网格里的一格。 */
         fun defaultSize(kind: ItemKind): Pair<Float, Float> = when (kind) {
             ItemKind.KEY -> 0.17f to 0.09f
-            ItemKind.DPAD, ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
-            ItemKind.STICK_DIR, ItemKind.STICK_WASD ->
+            ItemKind.DPAD, ItemKind.DPAD_HAT, ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
+            ItemKind.STICK_DIR ->
                 PageGrid.CELL_W * 2f to PageGrid.CELL_H * 2f
             ItemKind.TOUCHPAD -> 0.64f to 0.42f
             ItemKind.SCROLL -> 0.10f to 0.40f
@@ -560,13 +597,13 @@ data class CanvasChild(
 
         /**
          * 缩放时的最小尺寸（相对画布的宽 / 高）。
-         * 触控板、方向盘这类组件低于这个尺寸就没法正常操作了，必须保住。
+         * 触控板、方向键盘这类组件低于这个尺寸就没法正常操作了，必须保住。
          */
         fun minSize(kind: ItemKind): Pair<Float, Float> = when (kind) {
             ItemKind.KEY -> 0.085f to 0.05f
-            // 方向盘 / 摇杆：与网格页一致的最小 2×2 格（共 4 格），内部箭头和中心圆才排得开
-            ItemKind.DPAD, ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
-            ItemKind.STICK_DIR, ItemKind.STICK_WASD ->
+            // 方向键盘 / 摇杆：与网格页一致的最小 2×2 格（共 4 格），内部箭头和中心圆才排得开
+            ItemKind.DPAD, ItemKind.DPAD_HAT, ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
+            ItemKind.STICK_DIR ->
                 PageGrid.CELL_W * 2f to PageGrid.CELL_H * 2f
             ItemKind.TOUCHPAD -> 0.42f to 0.26f
             ItemKind.SCROLL -> 0.07f to 0.24f
@@ -576,7 +613,16 @@ data class CanvasChild(
         }
 
         fun fromJson(o: JSONObject): CanvasChild? {
-            val kind = ItemKind.fromKey(o.optString("k", ItemKind.KEY.key))
+            val rawKind = o.optString("k", ItemKind.KEY.key)
+            var kind = ItemKind.fromKey(rawKind)
+            var mode = o.optInt("m", 0).coerceIn(0, 1)
+            val stickKeys = when {
+                rawKind == "stick_wasd" -> DEFAULT_STICK_KEYS
+                kind == ItemKind.STICK_DIR && o.optString("sk").isBlank() -> LEGACY_STICK_KEYS
+                else -> parseStickKeys(o.optString("sk"))
+            }
+            // 旧版方向键盘用 mode 区分键盘 / 手柄，新版拆成两个独立组件
+            if (kind == ItemKind.DPAD && mode == 1) { kind = ItemKind.DPAD_HAT; mode = 0 }
             val action = ButtonAction.fromId(o.optString("a", ""))
             if (kind == ItemKind.KEY && action == null) return null
             val (minW, minH) = minSize(kind)
@@ -584,7 +630,7 @@ data class CanvasChild(
             val h = o.optDouble("h", 0.3).toFloat().coerceIn(minH, 1f)
             val x = o.optDouble("x", 0.5).toFloat().coerceIn(w / 2f, 1f - w / 2f)
             val y = o.optDouble("y", 0.5).toFloat().coerceIn(h / 2f, 1f - h / 2f)
-            return CanvasChild(action, x, y, w, h, kind, o.optInt("m", 0).coerceIn(0, 1))
+            return CanvasChild(action, x, y, w, h, kind, mode, stickKeys)
         }
     }
 }
@@ -600,7 +646,9 @@ data class PageItem(
     /** 触控板内部的比例：左侧触控板占总宽度的百分比，右侧为滚动条。其他类型忽略。 */
     val split: Float = 0.8f,
     /** 摇杆模式：0 = 方向键摇杆，1 = 游戏手柄（左摇杆轴）。其他类型忽略。 */
-    val mode: Int = 0
+    val mode: Int = 0,
+    /** 按键摇杆的四向键（上/左/下/右，HID usage）。其他类型忽略。 */
+    val stickKeys: List<Int> = DEFAULT_STICK_KEYS
 ) {
     fun moved(nx: Float, ny: Float) = copy(cx = nx, cy = ny)
     fun resized(nw: Float, nh: Float) = copy(w = nw, h = nh)
@@ -615,14 +663,24 @@ data class PageItem(
         put("w", w.toDouble())
         put("h", h.toDouble())
         if (kind == ItemKind.TOUCHPAD) put("s", split.toDouble())
-        if ((kind == ItemKind.DPAD || kind.isStick) && mode != 0) put("m", mode)
+        if (kind.isStick && mode != 0) put("m", mode)
+        if (kind == ItemKind.STICK_DIR) put("sk", stickKeys.joinToString(","))
     }
 
     companion object {
         fun fromJson(o: JSONObject): PageItem? {
             val id = o.optString("i", "")
             if (id.isBlank()) return null
-            val kind = ItemKind.fromKey(o.optString("k", "key"))
+            val rawKind = o.optString("k", "key")
+            var kind = ItemKind.fromKey(rawKind)
+            var mode = o.optInt("m", 0).coerceIn(0, 1)
+            val stickKeys = when {
+                rawKind == "stick_wasd" -> DEFAULT_STICK_KEYS
+                kind == ItemKind.STICK_DIR && o.optString("sk").isBlank() -> LEGACY_STICK_KEYS
+                else -> parseStickKeys(o.optString("sk"))
+            }
+            // 旧版方向键盘用 mode 区分键盘 / 手柄，新版拆成两个独立组件
+            if (kind == ItemKind.DPAD && mode == 1) { kind = ItemKind.DPAD_HAT; mode = 0 }
             val action = ButtonAction.fromId(o.optString("a", ""))
             if (kind == ItemKind.KEY && action == null) return null
             val wRaw = o.optDouble("w", PageGrid.CELL_W.toDouble()).toFloat().coerceIn(0.06f, 1f)
@@ -630,8 +688,8 @@ data class PageItem(
             // 旧版本没有给正方形元素存高度，按类型补一个默认格数
             val hRaw = if (rawH > 0.02f) rawH else when (kind) {
                 ItemKind.KEY -> PageGrid.CELL_H
-                ItemKind.DPAD, ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
-                ItemKind.STICK_DIR, ItemKind.STICK_WASD -> PageGrid.CELL_H * 3
+                ItemKind.DPAD, ItemKind.DPAD_HAT, ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
+                ItemKind.STICK_DIR -> PageGrid.CELL_H * 3
                 ItemKind.SCROLL -> PageGrid.CELL_H * 3
                 ItemKind.VOLUME -> PageGrid.CELL_H * 4
                 ItemKind.TOUCHPAD -> PageGrid.CELL_H * 4
@@ -643,7 +701,7 @@ data class PageItem(
             var cx = o.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f)
             var cy = o.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f)
 
-            // 方向盘：把历史上被写成 1×3 / 2×3 的竖条纠正回正方形。
+            // 方向键盘：把历史上被写成 1×3 / 2×3 的竖条纠正回正方形。
             // w 是画布宽占比、h 是画布高占比，两者量纲不同，必须先换算成格数再对齐。
             // 取较小边：纠正时只可能比原占位更小，绝不会压到旁边的按键。
             if (kind.uniform) {
@@ -674,7 +732,8 @@ data class PageItem(
                 w = w,
                 h = h,
                 split = o.optDouble("s", 0.8).toFloat().coerceIn(0.2f, 0.92f),
-                mode = o.optInt("m", 0).coerceIn(0, 1)
+                mode = mode,
+                stickKeys = stickKeys
             )
         }
     }
@@ -941,7 +1000,7 @@ object PageLayout {
  * 一个遥控页面：预设类型 + 自由摆放的元素列表。
  *
  * 内置四个模板：电脑 / 电视 / 纯触控板 / 演示，另可基于任意页新建自定义页。
- * 所有模板都按 5×10 网格排布：普通按键 1×1，方向盘 3×3，触控板 4×4～5×4（右侧自带滚动条）。
+ * 所有模板都按 5×10 网格排布：普通按键 1×1，方向键盘 3×3，触控板 4×4～5×4（右侧自带滚动条）。
  */
 data class ControlPage(
     val id: String,
@@ -1045,7 +1104,7 @@ data class ControlPage(
 
         /**
          * 电脑：第 1 行 5 键；左侧 音量+ / 静音 / 音量− / 开始，右侧 切换窗口 / 桌面 / 后退，
-         * 中间 3×3 方向盘；第 5 行 快捷键 / 键盘 / 左键 / 右键；底部 5×4 触控板（右侧自带滚动条）。
+         * 中间 3×3 方向键盘；第 5 行 快捷键 / 键盘 / 左键 / 右键；底部 5×4 触控板（右侧自带滚动条）。
          */
         val PC: ControlPage = page("preset_pc", "电脑", Preset.PC) {
             key(ButtonAction.ESC, 0, 0)
@@ -1072,7 +1131,7 @@ data class ControlPage(
             pinned()
         }
 
-        /** 电视：上方媒体键，中间音量 + 方向盘 + 安卓三键，底部 5×4 触控板（含滚动条）。 */
+        /** 电视：上方媒体键，中间音量 + 方向键盘 + 安卓三键，底部 5×4 触控板（含滚动条）。 */
         val TV: ControlPage = page("preset_tv", "电视", Preset.TV) {
             key(ButtonAction.PREV_TRACK, 1, 0)
             key(ButtonAction.PLAY_PAUSE, 2, 0)
@@ -1131,7 +1190,7 @@ data class ControlPage(
             pinned()
         }
 
-        /** 媒体：宽播放键 + 上一曲/下一曲 + 快退快进 + 音量行，下面方向盘与左右导航，底部大触控板。 */
+        /** 媒体：宽播放键 + 上一曲/下一曲 + 快退快进 + 音量行，下面方向键盘与左右导航，底部大触控板。 */
         val MEDIA: ControlPage = page("preset_media", "媒体", Preset.MEDIA) {
             key(ButtonAction.PREV_TRACK, 0, 0)
             key(ButtonAction.PLAY_PAUSE, 1, 0, 3, 1)
@@ -1216,7 +1275,7 @@ data class ControlPage(
                 landKey(ButtonAction.PAD_START, 0.57f, 0.115f, 0.05f, 0.10f),
                 // 主区：左摇杆 → 十字键 → 右摇杆 → ABXY
                 landWidget(ItemKind.JOYSTICK, 0.115f, 0.60f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f),
-                landWidget(ItemKind.DPAD, 0.355f, 0.60f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f, mode = 1),
+                landWidget(ItemKind.DPAD_HAT, 0.355f, 0.60f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f),
                 landWidget(ItemKind.JOYSTICK_R, 0.625f, 0.44f, PageGrid.CELL_H * 2f, PageGrid.CELL_W * 2f),
                 // ABXY 菱形
                 landKey(ButtonAction.PAD_Y, 0.863f, 0.41f, 0.058f, 0.125f),
@@ -1246,7 +1305,7 @@ data class ControlPage(
         private fun landKey(a: ButtonAction, hx: Float, hy: Float, hw: Float, hh: Float) =
             CanvasChild(a, x = 1f - hy, y = hx, w = hh, h = hw, kind = ItemKind.KEY, mode = 0)
 
-        /** 同上，用于方向盘 / 摇杆这类没有功能键的组件。 */
+        /** 同上，用于方向键盘 / 摇杆这类没有功能键的组件。 */
         private fun landWidget(
             kind: ItemKind,
             hx: Float,

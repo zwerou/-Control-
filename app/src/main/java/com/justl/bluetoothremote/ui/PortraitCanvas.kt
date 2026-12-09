@@ -377,20 +377,25 @@ internal fun ItemHost(
                 )
             }
 
-            // 方向盘按较窄的一边绘制，始终居中，不会被网格格子拉成椭圆
+            // 方向键盘按较窄的一边绘制，始终居中，不会被网格格子拉成椭圆
             ItemKind.DPAD -> DpadSection(
                 size = minOf(contentW, contentH),
                 interactive = !editing,
-                onTap = onTap,
-                hatMode = item.mode == 1
+                onTap = onTap
             )
 
-            ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
-            ItemKind.STICK_DIR, ItemKind.STICK_WASD -> JoystickSection(
+            ItemKind.DPAD_HAT -> HatDpadSection(
+                size = minOf(contentW, contentH),
+                interactive = !editing,
+                onTap = onTap
+            )
+
+            ItemKind.JOYSTICK, ItemKind.JOYSTICK_R, ItemKind.STICK_DIR -> JoystickSection(
                 size = minOf(contentW, contentH),
                 interactive = !editing,
                 onTap = onTap,
-                kind = item.kind
+                kind = item.kind,
+                stickKeys = item.stickKeys
             )
 
             // 全屏画布是页面形态，不会作为网格元素出现
@@ -554,22 +559,6 @@ internal fun ItemHost(
             )
         }
 
-        // 方向盘轻点本体是「切换键盘 / 手柄十字键」，详情（更换、删除）由这个小按钮打开。
-        if (editing && item.kind == ItemKind.DPAD) {
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(2.dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable { edit?.onDetail(item) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("⋯", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-
         // 缩放手柄：右下角一枚精致把手，向任意方向拖动都能四向调整大小（同安卓桌面）。
         // 触控区完全落在元素内部，避免探到邻居 Box 上被抢走 DOWN 事件。
         if (edit != null) {
@@ -584,7 +573,7 @@ internal fun ItemHost(
 
 /**
  * 缩放计算：固定左上角，向右下扩展。
- * 按键 / 方向盘按格子等比（1×1、3×3、4×4…），其他组件宽高各自按格。
+ * 按键 / 方向键盘按格子等比（1×1、3×3、4×4…），其他组件宽高各自按格。
  *
  * [snap] = false：返回连续尺寸，拖动过程 1:1 跟手，不会一格格跳；
  * [snap] = true：把格数取整，只在松手时调用，完成"自动吸附"。

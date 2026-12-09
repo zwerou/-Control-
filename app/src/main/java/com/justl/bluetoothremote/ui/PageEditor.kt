@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
+import com.justl.bluetoothremote.DEFAULT_STICK_KEYS
 import com.justl.bluetoothremote.ButtonAction
 import com.justl.bluetoothremote.ControlPage
 import com.justl.bluetoothremote.ItemKind
@@ -586,7 +587,7 @@ private fun ActionGrid(
     }
 }
 
-/** 组件分类：方向盘 / 摇杆 / 触控板（音量已改为独立按键，从功能键库添加）。 */
+/** 组件分类：方向键盘 / 摇杆 / 触控板（音量已改为独立按键，从功能键库添加）。 */
 @Composable
 private fun WidgetGrid(
     onPick: (ItemKind) -> Unit,
@@ -598,9 +599,9 @@ private fun WidgetGrid(
     val widgets = buildList {
         add(ItemKind.JOYSTICK to "左摇杆")
         add(ItemKind.JOYSTICK_R to "右摇杆")
-        add(ItemKind.STICK_DIR to "方向键摇杆")
-        add(ItemKind.STICK_WASD to "WASD 摇杆")
-        add(ItemKind.DPAD to "方向盘")
+        add(ItemKind.STICK_DIR to "按键摇杆")
+        add(ItemKind.DPAD to "方向键盘")
+        add(ItemKind.DPAD_HAT to "十字键盘")
         add(ItemKind.TOUCHPAD to "触控板")
     }
 
@@ -967,10 +968,10 @@ internal fun ItemDetailOverlay(
     primaryIsAdd: Boolean = false,
     /** 必备组件：不显示更换/移除，只提示不可删除。 */
     pinned: Boolean = false,
-    /** 方向盘：在「键盘方向键 / 手柄十字键」之间切换（null = 不显示该按钮）。 */
-    onToggleDpadMode: (() -> Unit)? = null,
     /** 全屏画布页：页面不受网格约束，底部提示换一种说法。 */
-    freeLayout: Boolean = false
+    freeLayout: Boolean = false,
+    /** 按键摇杆：编辑四个方向绑定的按键（dir：0 上 / 1 左 / 2 下 / 3 右）。 */
+    onEditStickKey: ((Int) -> Unit)? = null
 ) {
     val action = item.action
     OverlayScaffold(onDismiss) {
@@ -1033,8 +1034,25 @@ internal fun ItemDetailOverlay(
                         else if (freeLayout) "${(item.w * 100).roundToInt()}% × ${(item.h * 100).roundToInt()}%"
                         else "${colsOf(item.w)}×${rowsOf(item.h)} 格"
                     )
-                    if (item.kind == ItemKind.DPAD) {
-                        InfoChip(if (item.mode == 1) "手柄十字键" else "键盘方向键")
+                }
+
+                if (item.kind == ItemKind.STICK_DIR && onEditStickKey != null) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "四向按键（默认 W / A / S / D）",
+                        color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val dirNames = listOf("上", "左", "下", "右")
+                        dirNames.forEachIndexed { dir, name ->
+                            val code = item.stickKeys.getOrElse(dir) { DEFAULT_STICK_KEYS[dir] }
+                            DetailButton(
+                                "$name ${stickKeyLabel(code)}",
+                                BgSurface2,
+                                Modifier.weight(1f)
+                            ) { onEditStickKey(dir) }
+                        }
                     }
                 }
 
@@ -1045,15 +1063,6 @@ internal fun ItemDetailOverlay(
                         color = TextTertiary, fontSize = 12.sp
                     )
                 } else {
-                    if (onToggleDpadMode != null) {
-                        DetailButton(
-                            if (item.mode == 1) "切换为：键盘方向键" else "切换为：手柄十字键（Hat）",
-                            Accent,
-                            Modifier.fillMaxWidth(),
-                            onToggleDpadMode
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (primaryIsAdd) {
                             // 添加页：单一「添加」按钮，点了就添加该按键并关闭
@@ -1070,14 +1079,21 @@ internal fun ItemDetailOverlay(
                 Spacer(Modifier.height(12.dp))
                 Text(
                     when {
-                        freeLayout -> "提示：编辑态直接拖动按钮即可换位置，按住右下角小方块可改大小；触控板、方向盘、摇杆会保留最小尺寸。点顶栏「＋」继续添加。"
-                        else -> "提示：编辑态长按按钮可拖动换位置，拖动右下角标记可改大小（按键和方向盘按格子等比缩放），移动和缩放都会自动对齐网格；点元素左上角的「?」可再次打开本说明。"
+                        freeLayout -> "提示：编辑态直接拖动按钮即可换位置，按住右下角小方块可改大小；触控板、方向键盘、摇杆会保留最小尺寸。点顶栏「＋」继续添加。"
+                        else -> "提示：编辑态长按按钮可拖动换位置，拖动右下角标记可改大小（按键和方向键盘按格子等比缩放），移动和缩放都会自动对齐网格；点元素左上角的「?」可再次打开本说明。"
                     },
                     color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp
                 )
             }
         }
     }
+}
+
+/** 按键摇杆方向键的显示名：优先用键面文字（W / ↑ / F5），找不到时显示十六进制码。 */
+internal fun stickKeyLabel(code: Int): String {
+    val a = ButtonAction.entries.firstOrNull { it.hidKey == code && it.mod == 0 }
+    val face = a?.keyFace?.ifBlank { a.label } ?: ""
+    return face.ifBlank { "0x%02X".format(code) }
 }
 
 @Composable
@@ -1202,8 +1218,11 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
 }
 
 private fun widgetDescription(kind: ItemKind): String = when (kind) {
-    ItemKind.DPAD -> "四向方向盘加中心确认键：默认发键盘方向键，中心键相当于回车。" +
-        "编辑模式点详情页可切换为「手柄十字键」，此时发 HID 手柄的 Hat 方向，游戏里才能识别为十字键。"
+    ItemKind.DPAD -> "方向键盘：四向扇形盘 + 中心确认键，发键盘方向键，中心键相当于回车。" +
+        "适合菜单、演示、老游戏。要游戏手柄的十字键，请改用「十字键盘」。"
+    ItemKind.DPAD_HAT -> "十字键盘：上下左右四个独立键帽，按手柄十字键的样式十字排列，" +
+        "发标准手柄报告（Report 4）的 Hat 方向，游戏里识别为十字键。" +
+        "按下即按住、松手回中，可在四块区域间滑动切换方向；中心留空，不触发按键。"
     ItemKind.JOYSTICK ->
         "左摇杆：推动时发标准手柄报告的 X/Y 轴（0..255，中心 128），松手回中。" +
             "组件中心标 L；适合移动、视角等需要模拟量的操作。"
@@ -1211,15 +1230,13 @@ private fun widgetDescription(kind: ItemKind): String = when (kind) {
         "右摇杆：推动时发标准手柄报告的 Rx/Ry 轴（0..255，中心 128），松手回中。" +
             "组件中心标 R；和左摇杆互不影响，可同时放在一页里。"
     ItemKind.STICK_DIR ->
-        "方向键摇杆：八向，推动摇杆头即持续按住对应方向键，松手或回到中心松开。" +
-            "左上/右上/左下/右下对角会同时按两个方向键，适合方向控制与菜单操作。"
-    ItemKind.STICK_WASD ->
-        "WASD 摇杆：八向，推动时发 W / A / S / D 字母键，屏幕上直接标出四个字母；" +
-            "对角会同时按两个键，适合需要 WASD 移动的游戏。"
+        "按键摇杆：八向，四个方向各绑定一个键盘按键，默认 上 W / 左 A / 下 S / 右 D。" +
+            "推动摇杆头即持续按住对应方向（对角同时按两个键），松手或回到中心松开。" +
+            "点下方四个按钮可以改成任意键盘键，例如方向键、IJKL 或数字键。"
     ItemKind.FULLCANVAS ->
         "全屏画布：整页铺满、完全脱离 5×10 网格，画布本身不能拖动和缩放。" +
             "编辑模式下点顶栏「＋」添加按键或组件，添加后拖动摆放、按右下角小方块缩放，" +
-            "轻点可更换或删除。触控板、方向盘等组件保留最小尺寸限制。"
+            "轻点可更换或删除。触控板、方向键盘等组件保留最小尺寸限制。"
     ItemKind.TOUCHPAD ->
         "触控板：单指滑动移动光标。轻点 = 左键单击（连续点两下即系统识别的双击）；" +
             "单击后按住不放会振动进入待拖状态，此时不动松手 = 右键单击（松手再振动一次），滑动 = 按住左键拖动（可拖放文件、框选内容，松手取消）；" +

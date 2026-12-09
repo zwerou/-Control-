@@ -227,7 +227,7 @@ fun FloatingKeyboardPanel(settings: SettingsStore, onDismiss: () -> Unit) {
                                 modifier = Modifier.weight(1f),
                                 height = keyH,
                                 onDown = { pressDown(mod, code) },
-                                onUp = { HidRemoteManager.sendKeyUp() }
+                                onUp = { code?.let { HidRemoteManager.sendKeyUp(it) } }
                             )
                         } else {
                             KeyCap(label, Modifier.weight(1f), keyH) {
@@ -243,28 +243,28 @@ fun FloatingKeyboardPanel(settings: SettingsStore, onDismiss: () -> Unit) {
                 KeyCap("Tab", Modifier.weight(1f), keyH) { press(stickyMod, HidReportBuilder.KEY_TAB) }
                 HoldKeyCap("Space", Modifier.weight(3.6f), keyH,
                     onDown = { pressDown(stickyMod, HidReportBuilder.KEY_SPACE) },
-                    onUp = { HidRemoteManager.sendKeyUp() })
+                    onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_SPACE) })
                 HoldKeyCap("⌫", Modifier.weight(1.2f), keyH,
                     onDown = { pressDown(stickyMod, HidReportBuilder.KEY_BACKSPACE) },
-                    onUp = { HidRemoteManager.sendKeyUp() })
+                    onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_BACKSPACE) })
                 KeyCap("Enter", Modifier.weight(1.4f), keyH) { press(stickyMod, HidReportBuilder.KEY_ENTER) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 HoldKeyCap("←", Modifier.weight(1f), arrowH,
                     onDown = { pressDown(0, HidReportBuilder.KEY_LEFT_ARROW) },
-                    onUp = { HidRemoteManager.sendKeyUp() })
+                    onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_LEFT_ARROW) })
                 HoldKeyCap("↑", Modifier.weight(1f), arrowH,
                     onDown = { pressDown(0, HidReportBuilder.KEY_UP_ARROW) },
-                    onUp = { HidRemoteManager.sendKeyUp() })
+                    onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_UP_ARROW) })
                 HoldKeyCap("↓", Modifier.weight(1f), arrowH,
                     onDown = { pressDown(0, HidReportBuilder.KEY_DOWN_ARROW) },
-                    onUp = { HidRemoteManager.sendKeyUp() })
+                    onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_DOWN_ARROW) })
                 HoldKeyCap("→", Modifier.weight(1f), arrowH,
                     onDown = { pressDown(0, HidReportBuilder.KEY_RIGHT_ARROW) },
-                    onUp = { HidRemoteManager.sendKeyUp() })
+                    onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_RIGHT_ARROW) })
                 HoldKeyCap("Del", Modifier.weight(1.2f), arrowH,
                     onDown = { pressDown(0, HidReportBuilder.KEY_DELETE) },
-                    onUp = { HidRemoteManager.sendKeyUp() })
+                    onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_DELETE) })
             }
         }
     }
