@@ -515,6 +515,92 @@ internal class SplitGesture {
     var ratio = 0f
 }
 
+/**
+ * 触控板 + 可选滚动条 + 编辑态分隔条 —— 三处（竖屏网格 / 横屏 / 全屏画布）共用的唯一实现。
+ *
+ * 三个宿主只负责各自的「比例换算与持久化」，视觉与手势全部收敛到这里，避免复制导致行为漂移：
+ *  - [padRatio]：当前布局里触控板占内容宽的比例（调用方已完成横竖屏换算 / 预览覆盖），
+ *    范围已被夹在 [minRatio]..[maxRatio] 内；
+ *  - [showScroll]=false 时整块都是触控板，不画滚动条、不画分隔条；
+ *  - [editing]=true 且显示滚动条时叠 [PadSplitHandle]，拖动回调交给调用方换算并落库；
+ *  - [gapDp] 触控板与滚动条之间的间隔，分隔条画在间隔正中；
+ *  - [dividerTouchWidth] 分隔条触摸宽度：网格叠放用 22dp，横屏作 Row 子项用 8dp。
+ */
+@Composable
+internal fun TouchpadGroup(
+    modifier: Modifier = Modifier,
+    settings: SettingsStore,
+    padRatio: Float,
+    showScroll: Boolean,
+    editing: Boolean,
+    onTap: () -> Unit,
+    airActive: Boolean,
+    onAirActiveChange: (Boolean) -> Unit,
+    minRatio: Float,
+    maxRatio: Float,
+    gapDp: Dp = 2.dp,
+    dividerTouchWidth: Dp = 22.dp,
+    /** 横屏在触控板/滚动条外框绘制编辑边框；竖屏与画布不传。 */
+    padFrame: @Composable (Modifier) -> Modifier = { it },
+    scrollFrame: @Composable (Modifier) -> Modifier = { it },
+    onStart: () -> Unit = {},
+    onPreview: (Float) -> Unit,
+    onCommit: (Float) -> Unit,
+    onFinish: () -> Unit = {}
+) {
+    val scrollSpeed by settings.scrollSpeed.collectAsState()
+    val natural by settings.naturalScroll.collectAsState()
+    val haptic by settings.scrollHaptic.collectAsState()
+    val density = LocalDensity.current
+    val gapPx = with(density) { gapDp.toPx() }
+    val ratio = padRatio.coerceIn(minRatio, maxRatio)
+
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val widthPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+        Box(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxSize()) {
+                TouchpadPanel(
+                    modifier = padFrame(
+                        Modifier
+                            .weight(if (showScroll) ratio else 1f)
+                            .fillMaxHeight()
+                    ),
+                    settings = settings, onTap = onTap, airActive = airActive,
+                    onAirActiveChange = onAirActiveChange, interactive = !editing
+                )
+                if (showScroll) {
+                    Spacer(Modifier.width(gapDp))
+                    ScrollStrip(
+                        modifier = scrollFrame(Modifier.weight(1f - ratio).fillMaxHeight()),
+                        scrollSpeed = scrollSpeed, naturalScroll = natural,
+                        hapticEnabled = haptic, interactive = !editing
+                    )
+                }
+            }
+            // 分隔条叠在分界处：Row 按 weight 分配的是「扣掉间隔后的宽度」，
+            // 线落在间隔正中才严格跟手。偏移含描边半宽。
+            if (editing && showScroll) {
+                val padWidthPx = (widthPx - gapPx).coerceAtLeast(1f) * ratio
+                val dividerPx = padWidthPx + gapPx / 2f
+                PadSplitHandle(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset {
+                            val half = dividerTouchWidth.toPx() / 2f
+                            IntOffset((dividerPx - half).roundToInt(), 0)
+                        },
+                    startRatio = { ratio },
+                    widthPx = (widthPx - gapPx).coerceAtLeast(1f),
+                    minRatio = minRatio, maxRatio = maxRatio,
+                    touchWidth = dividerTouchWidth,
+                    onStart = onStart, onPreview = onPreview,
+                    onCommit = onCommit, onFinish = onFinish
+                )
+            }
+        }
+    }
+}
+
 /** 触控区：触控板 + 滚动条（比例可编辑调整），或无触控板时的独立滚动条。 */
 @Composable
 internal fun LandscapePadZone(
@@ -534,41 +620,21 @@ internal fun LandscapePadZone(
     val scrollHaptic by settings.scrollHaptic.collectAsState()
     if (hasTouchpad) {
         val pad = page.items.first { it.kind == ItemKind.TOUCHPAD }
-        // 触控板至少占 60%，避免被压得太小（对应 PadSplitHandle 的 minRatio）。
-        val padShare = pad.split.coerceIn(0.6f, 0.92f)
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val zoneWidthPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
-            Row(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(padShare).fillMaxHeight().editFrame(edit, 12.dp)) {
-                    TouchpadPanel(
-                        modifier = Modifier.fillMaxSize(),
-                        settings = settings, onTap = onTap, airActive = airActive,
-                        onAirActiveChange = onAirActiveChange, interactive = !editing
-                    )
-                }
-                if (editing) {
-                    PadSplitHandle(
-                        startRatio = { pad.split },
-                        widthPx = zoneWidthPx,
-                        minRatio = 0.6f, maxRatio = 0.92f,
-                        touchWidth = 8.dp,
-                        onStart = { drag.dividerActive = true },
-                        onPreview = { settings.setItemSplit(pad.id, it) },
-                        onCommit = { settings.setItemSplit(pad.id, it) },
-                        onFinish = { drag.dividerActive = false }
-                    )
-                } else {
-                    Spacer(Modifier.width(6.dp))
-                }
-                Box(Modifier.weight(1f - padShare).fillMaxHeight().editFrame(edit, 12.dp)) {
-                    ScrollStrip(
-                        modifier = Modifier.fillMaxSize(),
-                        scrollSpeed = scrollSpeed, naturalScroll = naturalScroll,
-                        hapticEnabled = scrollHaptic, interactive = !editing
-                    )
-                }
-            }
-        }
+        TouchpadGroup(
+            settings = settings,
+            padRatio = pad.split,
+            showScroll = pad.showScroll,
+            editing = editing,
+            onTap = onTap, airActive = airActive, onAirActiveChange = onAirActiveChange,
+            minRatio = 0.6f, maxRatio = 0.92f,
+            gapDp = 6.dp, dividerTouchWidth = 8.dp,
+            padFrame = { it.editFrame(edit, 12.dp) },
+            scrollFrame = { it.editFrame(edit, 12.dp) },
+            onStart = { drag.dividerActive = true },
+            onPreview = { settings.setItemSplit(pad.id, it) },
+            onCommit = { settings.setItemSplit(pad.id, it) },
+            onFinish = { drag.dividerActive = false }
+        )
     } else if (hasScroll) {
         Box(Modifier.fillMaxSize().editFrame(edit, 12.dp)) {
             ScrollStrip(
