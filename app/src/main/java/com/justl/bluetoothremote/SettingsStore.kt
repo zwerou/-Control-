@@ -1052,6 +1052,47 @@ class SettingsStore(context: Context) {
         }
     }
 
+    /** 网格页触控板：是否显示右侧滚动条。 */
+    fun setItemShowScroll(itemId: String, showScroll: Boolean) {
+        mutateActive { page ->
+            page.withItems(
+                page.items.map {
+                    if (it.id == itemId && it.kind == ItemKind.TOUCHPAD) {
+                        it.copy(showScroll = showScroll)
+                    } else it
+                }
+            )
+        }
+    }
+
+    /** 全屏画布子项：调整触控板内部的分隔位置（按子项下标定位）。 */
+    fun setFreeChildSplit(index: Int, split: Float) {
+        mutateActive { page ->
+            if (index !in page.freeChildren.indices) return@mutateActive page
+            page.withFreeChildren(
+                page.freeChildren.mapIndexed { i, c ->
+                    if (i == index && c.kind == ItemKind.TOUCHPAD) {
+                        c.copy(split = split.coerceIn(0.2f, 0.95f))
+                    } else c
+                }
+            )
+        }
+    }
+
+    /** 全屏画布子项：触控板是否显示右侧滚动条（按子项下标定位）。 */
+    fun setFreeChildShowScroll(index: Int, showScroll: Boolean) {
+        mutateActive { page ->
+            if (index !in page.freeChildren.indices) return@mutateActive page
+            page.withFreeChildren(
+                page.freeChildren.mapIndexed { i, c ->
+                    if (i == index && c.kind == ItemKind.TOUCHPAD) {
+                        c.copy(showScroll = showScroll)
+                    } else c
+                }
+            )
+        }
+    }
+
     /**
      * 添加一个组件（方向键盘 / 触控板 / 音量条）。同一页同类组件只保留一个。
      * [allowOverflow] 同 [addAction]：横屏组件区自动布局，不依赖竖屏画布空位。
