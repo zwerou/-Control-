@@ -99,32 +99,39 @@ object HidConstants {
         0xC0,                       // End Collection
 
         // ---------- Game Pad (Report ID 4) ----------
-        // Xbox 标准 13 按钮布局 + 3 个保留位（共 16 位，对齐到整字节），
-        // 主机（Windows 游戏控制器 / 浏览器 Gamepad API / Android）都按这个顺序识别：
+        // DS4 / 通用 DInput 布局，Windows 游戏、模拟器、安卓电视盒子都按这套识别：
         //   1..13：A / B / X / Y / LB / RB / LT / RT / View / Menu / L3 / R3 / Guide
-        //   14..16：保留
+        //   14..16：保留（凑满整字节）
         //   十字键 Hat（1..8，0 = 居中）
-        //   轴按 Xbox / DirectInput 的固定槽位排列：X、Y（左摇杆）→ Z、Rz（左右扳机）
-        //   → Rx、Ry（右摇杆）。都是 0..255，摇杆中心 128，扳机 0 = 松开。
+        //   轴：X、Y（左摇杆）→ Z、Rz（右摇杆）→ Rx、Ry（左右扳机）
+        //
+        // 为什么右摇杆放 Z / Rz：PC 游戏普遍把 Z / Rz 当右摇杆（PS 系布局），
+        // 只有 XInput 才认 Rx / Ry 做右摇杆。之前把右摇杆放 Rx / Ry，
+        // 结果主机按 Z 轴读右摇杆 —— 一按 LT（Z 轴 255）右摇杆就往下掉，
+        // 松手 Z=0 又一直顶在最上面。改回 Z / Rz 后这类主机全部正常。
+        //
         // 关键：LT / RT 必须占按钮位 7 / 8。少了这两位，后面所有按钮会整体前移两位，
         // 主机上就会看到「视图键变成 LT、L3 变成视图键、Guide 变成 L3」这种错位。
-        // 报告 9 字节：[0..1] 按钮位、[2] Hat、[3..8] 轴。
+        // 报告 9 字节：[0..1] 按钮位、[2] Hat、[3..8] 轴（X,Y,Z,Rz,Rx,Ry）。
         0x05, 0x01,                 // Usage Page (Generic Desktop)
         0x09, 0x05,                 // Usage (Game Pad)
         0xA1, 0x01,                 // Collection (Application)
         0x85, 0x04,                 //   Report ID (4)
         0x05, 0x09,                 //   Usage Page (Button)
         0x19, 0x01,                 //   Usage Minimum (Button 1)
-        0x29, 0x10,                 //   Usage Maximum (Button 16)
+        0x29, 0x0D,                 //   Usage Maximum (Button 13)
         0x15, 0x00,                 //   Logical Minimum (0)
         0x25, 0x01,                 //   Logical Maximum (1)
         0x75, 0x01,                 //   Report Size (1)
-        0x95, 0x10,                 //   Report Count (16)
-        0x81, 0x02,                 //   Input (Data,Var,Abs) - 16 buttons
+        0x95, 0x0D,                 //   Report Count (13)
+        0x81, 0x02,                 //   Input (Data,Var,Abs) - 13 buttons
+        0x75, 0x01,                 //   Report Size (1)
+        0x95, 0x03,                 //   Report Count (3)
+        0x81, 0x03,                 //   Input (Const) - padding 3 bit
         0x05, 0x01,                 //   Usage Page (Generic Desktop)
         0x09, 0x39,                 //   Usage (Hat switch)
-        0x15, 0x00,                 //   Logical Minimum (0)
-        0x25, 0x07,                 //   Logical Maximum (7)
+        0x15, 0x01,                 //   Logical Minimum (1)
+        0x25, 0x08,                 //   Logical Maximum (8)
         0x35, 0x00,                 //   Physical Minimum (0)
         0x46, 0x3B, 0x01,           //   Physical Maximum (315)
         0x65, 0x14,                 //   Unit (Eng Rot: Degree)
@@ -137,10 +144,10 @@ object HidConstants {
         0x81, 0x03,                 //   Input (Const) - Hat padding
         0x09, 0x30,                 //   Usage (X)  - 左摇杆 X
         0x09, 0x31,                 //   Usage (Y)  - 左摇杆 Y
-        0x09, 0x32,                 //   Usage (Z)  - 左扳机 LT
-        0x09, 0x35,                 //   Usage (Rz) - 右扳机 RT
-        0x09, 0x33,                 //   Usage (Rx) - 右摇杆 X
-        0x09, 0x34,                 //   Usage (Ry) - 右摇杆 Y
+        0x09, 0x32,                 //   Usage (Z)  - 右摇杆 X
+        0x09, 0x35,                 //   Usage (Rz) - 右摇杆 Y
+        0x09, 0x33,                 //   Usage (Rx) - 左扳机 LT
+        0x09, 0x34,                 //   Usage (Ry) - 右扳机 RT
         0x15, 0x00,                 //   Logical Minimum (0)
         0x26, 0xFF, 0x00,           //   Logical Maximum (255)
         0x75, 0x08,                 //   Report Size (8)

@@ -186,7 +186,7 @@ class SettingsStore(context: Context) {
     private val PRESENTER_LAYOUT_KEY = "template_presenter_layout_v1"
 
     /** 一次性迁移标记：游戏模板改成全屏画布页（手柄排布，脱离网格）。 */
-    private val GAME_FREEFORM_KEY = "template_game_freeform_v4"
+    private val GAME_FREEFORM_KEY = "template_game_freeform_v5"
 
     /** 一次性迁移标记：摇杆拆成「左摇杆 / 右摇杆 / 方向键摇杆 / WASD 摇杆」独立组件。 */
     private val STICK_KINDS_KEY = "stick_kinds_split_v1"
@@ -491,7 +491,8 @@ class SettingsStore(context: Context) {
      *
      * v1 曾把游戏页换成竖屏比例的自由排布，横屏用起来是错的；v3 换成
      * 「左右摇杆 + 手柄十字键 + 视图/菜单/主页键」的完整布局；v4 重排左侧竖列
-     * （贴左边缘、10 个键等距等宽）并改用 Xbox 标准键位。
+     * （贴左边缘、10 个键等距等宽）并改用 Xbox 标准键位；v5 按竖屏参考图重排整页
+     * （左列 L3→R3、三摇杆竖排、右侧肩键与 ABXY 菱形）。
      * 只要是游戏模板页就整页换成新布局（保留页 id 与名称）。只跑一次。
      */
     private fun ensureGameFreeform() {

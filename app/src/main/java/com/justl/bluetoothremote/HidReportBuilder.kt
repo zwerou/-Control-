@@ -77,35 +77,34 @@ object HidReportBuilder {
     const val MOUSE_MIDDLE = 0x04
 
     /**
-     * 手柄报告（9 字节）：按钮位 + Hat 十字键 + 六轴。
-     * 布局与描述符严格一致，轴按 Xbox 360 / DirectInput 的固定槽位排列：
-     * [0..1] buttons（16 位，前 13 个为 A/B/X/Y/LB/RB/LT/RT/View/Menu/L3/R3/Guide）、
-     * [2] hat（0 上、2 右、4 下、6 左；15 = 居中）、
-     * [3..4] X/Y 左摇杆、[5..6] Z/Rz 左右扳机、[7..8] Rx/Ry 右摇杆。
+     * 手柄报告（9 字节）：按钮位 + Hat 十字键 + 六轴，采用 DS4 / 通用 DInput 布局。
+     * [0..1] buttons（13 位有效：A/B/X/Y/LB/RB/LT/RT/View/Menu/L3/R3/Guide）、
+     * [2] hat（1 上、3 右、5 下、7 左；0 = 居中）、
+     * [3..4] X/Y 左摇杆、[5..6] Z/Rz 右摇杆、[7..8] Rx/Ry 左右扳机。
      * 轴全部 0..255，摇杆中心 128，扳机 0 = 松开。
      *
-     * 注意顺序：Z/Rz 放在 Rx/Ry 前面（X,Y,Z,Rz,Rx,Ry）。Windows 的游戏控制器
-     * 按这个固定槽位读轴，写成 X,Y,Rx,Ry,Z,Rz 会把右摇杆和扳机全部对调。
+     * 右摇杆必须走 Z / Rz：PC 游戏与模拟器默认把 Z / Rz 当右摇杆，
+     * 放 Rx / Ry 时它们读不到，而 Z 又被当成右摇杆垂直轴 —— 按 LT 右摇杆就掉下去。
      */
     fun gamepadReport(
         buttons: Int,
-        hat: Int = 15,
-        x: Int = 128,
-        y: Int = 128,
-        z: Int = 0,
-        rz: Int = 0,
+        hat: Int = 0,
+        lx: Int = 128,
+        ly: Int = 128,
         rx: Int = 128,
-        ry: Int = 128
+        ry: Int = 128,
+        lt: Int = 0,
+        rt: Int = 0
     ): ByteArray = byteArrayOf(
         (buttons and 0xFF).toByte(),
         ((buttons shr 8) and 0xFF).toByte(),
         (hat and 0x0F).toByte(),
-        x.coerceIn(0, 255).toByte(),
-        y.coerceIn(0, 255).toByte(),
-        z.coerceIn(0, 255).toByte(),
-        rz.coerceIn(0, 255).toByte(),
+        lx.coerceIn(0, 255).toByte(),
+        ly.coerceIn(0, 255).toByte(),
         rx.coerceIn(0, 255).toByte(),
-        ry.coerceIn(0, 255).toByte()
+        ry.coerceIn(0, 255).toByte(),
+        lt.coerceIn(0, 255).toByte(),
+        rt.coerceIn(0, 255).toByte()
     )
 
     fun keyboardReport(modifier: Int, vararg keys: Int): ByteArray {
