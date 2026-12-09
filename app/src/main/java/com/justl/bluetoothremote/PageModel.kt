@@ -601,7 +601,7 @@ data class CanvasChild(
 
         /**
          * 缩放时的最小尺寸（相对画布的宽 / 高），以自由画布背景点阵的「格」为单位：
-         * 普通按键保持原逻辑；方向键盘 / 摇杆是 5×5 格正方形。
+         * 普通按键保持原逻辑；方向键盘 / 十字键盘 / 摇杆是 4×4 格正方形（= 网格 2×2）。
          * 触控板本体关闭滚动条 4×4 格；打开滚动条后整体下限 5×5 格
          * （本体 4 格 + 右侧滚动条 1 格）。门槛（自由 > 5 格 / 网格 > 2.5 格）≥ 下限，
          * 所以打开时无需改尺寸，打开后不允许再缩回去。
@@ -609,7 +609,7 @@ data class CanvasChild(
         fun minSize(kind: ItemKind, showScroll: Boolean = false): Pair<Float, Float> = when (kind) {
             ItemKind.KEY -> 0.085f to 0.05f         // 普通按键保持原逻辑
             ItemKind.DPAD, ItemKind.DPAD_HAT, ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
-            ItemKind.STICK_DIR -> gridSize(5f, 5f)
+            ItemKind.STICK_DIR -> gridSize(4f, 4f)
             // 触控板：本体 4×4 格；打开滚动条后整体 5×5 格
             ItemKind.TOUCHPAD -> if (showScroll) gridSize(5f, 5f) else gridSize(4f, 4f)
             ItemKind.SCROLL -> 0.07f to 0.24f
@@ -1208,21 +1208,36 @@ data class ControlPage(
         }
 
         /** 电视：上方媒体键，中间音量 + 方向键盘 + 安卓三键，底部 5×4 触控板（含滚动条）。 */
+        /**
+         * 电视：按实体遥控器的分区排布 ——
+         * 第 1 行 电源 / 菜单，右上角 键盘；第 2–4 行 左列音量、中间 3×3 方向键盘、右列安卓导航；
+         * 第 5 行 媒体控制（快退 / 上一曲 / 播放暂停 / 下一曲 / 快进）；第 6–9 行 5×4 触控板
+         * （比原先的 5×6 小一圈，兼顾遥控器手感与鼠标操作，底部留出系统手势区）。
+         */
         val TV: ControlPage = page("preset_tv", "电视", Preset.TV) {
-            key(ButtonAction.PREV_TRACK, 1, 0)
-            key(ButtonAction.PLAY_PAUSE, 2, 0)
-            key(ButtonAction.NEXT_TRACK, 3, 0)
+            // 电源 / 菜单：实体遥控器最上排的两个键
+            key(ButtonAction.ANDROID_POWER, 0, 0)
+            key(ButtonAction.ANDROID_MENU, 1, 0)
             key(ButtonAction.KEYBOARD, 4, 0)
 
+            // 左列音量、中间方向键盘、右列安卓三键
             key(ButtonAction.VOL_UP, 0, 1)
             key(ButtonAction.MUTE, 0, 2)
             key(ButtonAction.VOL_DOWN, 0, 3)
             dpad(1, 1, 3)
-            key(ButtonAction.ANDROID_TASKS, 4, 1)
-            key(ButtonAction.ANDROID_HOME, 4, 2)
-            key(ButtonAction.ANDROID_BACK, 4, 3)
+            key(ButtonAction.ANDROID_HOME, 4, 1)
+            key(ButtonAction.ANDROID_BACK, 4, 2)
+            key(ButtonAction.ANDROID_TASKS, 4, 3)
 
-            pad(0, 4, 5, 6)
+            // 媒体控制行：快退 / 上一曲 / 播放暂停 / 下一曲 / 快进，五键铺满一行
+            key(ButtonAction.REWIND, 0, 4)
+            key(ButtonAction.PREV_TRACK, 1, 4)
+            key(ButtonAction.PLAY_PAUSE, 2, 4)
+            key(ButtonAction.NEXT_TRACK, 3, 4)
+            key(ButtonAction.FAST_FORWARD, 4, 4)
+
+            // 触控板 5×4：原模板是 5×6，占满下半屏，遥控器用不上这么大
+            pad(0, 5, 5, 4)
             pinned()
         }
 
