@@ -109,13 +109,13 @@ object HidConstants {
         //   [7] 右摇杆 Y 副本
         //   [8] 低 4 位 = 按钮 9-12（View / Menu / L3 / R3）
         //       高 4 位 = **Hat（主机真正读十字键的位置）**
-        //   [9] 按钮 13-20    Guide 在 bit0 与 bit4 各写一份
+        //   [9] 低 4 位 = 按钮 13-16（**Guide = bit0**）
+        //       高 4 位 = **Hat（主机把十字键读在最后一字节的高 4 位）**
         //
-        // 为什么 Hat 要写进 [8] 高 4 位：主机把这一字节拆成「低 4 位按钮 + 高 4 位 Hat」。
-        // 之前 Hat 写在 [4]/[6]，主机完全读不到，四个方向全部失效；而 Guide 原来占
-        // [8] 的 bit4（= 高 4 位的 1），一按 Guide 就等于把 Hat 写成 1（上），
-        // 于是出现「点 Guide 触发十字键上、Guide 自己还不生效」。把 Guide 挪到 [9] 后，
-        // 两个问题一起消失。
+        // 主机的实际读法：把**报告最后一字节**拆成「低 4 位按钮 + 高 4 位 Hat」。
+        //   报告 9 字节时最后是 [8]，Guide 在它的 bit4 → 一按 Guide 就等于 Hat=1（上）
+        //   报告 10 字节时最后是 [9]，所以 [9] 也按同一结构写：Guide 只占 bit0（按钮 13），
+        //   高 4 位留给 Hat。这样十字键的四个方向能真正发出去，Guide 也不会串方向。
         //
         // Hat 编码用实机手柄通用的 1..8：1 上、3 右、5 下、7 左（2/4/6/8 为四个斜向），
         // 0 超出 Logical 范围 = Null 居中。
@@ -196,15 +196,26 @@ object HidConstants {
         0x95, 0x01,                 //   Report Count (1)
         0x81, 0x42,                 //   Input (Data,Var,Abs,Null State) - [8] 高 4 位
         0x65, 0x00,                 //   Unit (None)
-        // ---- 按钮 13-20 [9]，Guide = 按钮 13 ----
+        // ---- [9] 低 4 位按钮 13-16 + 高 4 位 Hat（主机把 Hat 读在最后一字节高 4 位）----
         0x05, 0x09,                 //   Usage Page (Button)
         0x19, 0x0D,                 //   Usage Minimum (Button 13)
-        0x29, 0x14,                 //   Usage Maximum (Button 20)
+        0x29, 0x10,                 //   Usage Maximum (Button 16)
         0x15, 0x00,                 //   Logical Minimum (0)
         0x25, 0x01,                 //   Logical Maximum (1)
         0x75, 0x01,                 //   Report Size (1)
-        0x95, 0x08,                 //   Report Count (8)
-        0x81, 0x02,                 //   Input - [9]
+        0x95, 0x04,                 //   Report Count (4)
+        0x81, 0x02,                 //   Input - [9] 低 4 位（Guide = 按钮 13）
+        0x05, 0x01,                 //   Usage Page (Generic Desktop)
+        0x09, 0x39,                 //   Usage (Hat switch)
+        0x15, 0x01,                 //   Logical Minimum (1)
+        0x25, 0x08,                 //   Logical Maximum (8)
+        0x35, 0x00,                 //   Physical Minimum (0)
+        0x46, 0x3B, 0x01,           //   Physical Maximum (315)
+        0x65, 0x14,                 //   Unit (Eng Rot: Degree)
+        0x75, 0x04,                 //   Report Size (4)
+        0x95, 0x01,                 //   Report Count (1)
+        0x81, 0x42,                 //   Input (Data,Var,Abs,Null State) - [9] 高 4 位
+        0x65, 0x00,                 //   Unit (None)
         0xC0                        // End Collection
     ).map { it.toByte() }.toByteArray()
 
