@@ -77,27 +77,26 @@ object HidReportBuilder {
     const val MOUSE_MIDDLE = 0x04
 
     /**
-     * 手柄报告（10 字节），字节位置与描述符严格一致：
+     * 手柄报告（10 字节）。Windows / 浏览器手柄测试工具走 Gamepad API 标准映射，
+     * **按 HID Button 编号**（不是字节位置）把位映射成 buttons[0..]：
      *
-     * [0] 左摇杆 X、[1] 左摇杆 Y、[2] 右摇杆 X、[3] 右摇杆 Y、
-     * [4] Hat、[5] 按钮 1-8、[6] Hat 副本、[7] 右摇杆 Y 副本、
-     * [8] 低 4 位按钮 9-12 + 高 4 位 Hat、
-     * [9] 低 4 位 = **Hat**（主机实际读取的位置）、高 4 位 = 按钮 13-16（Guide = bit4）。
+     *   [5]     按钮 1-8   → buttons[0..7]   A B X Y LB RB LT RT
+     *   [8]低4位 按钮 9-12  → buttons[8..11]  View Menu L3 R3
+     *   [9]     按钮 13-20 → buttons[12..19]
+     *             13-16    → buttons[12..15] = D-pad 上/下/左/右
+     *             17       → buttons[16]     = Guide
      *
-     * 实测定位（v1.11.10 vs v1.11.11 的唯一差别）：主机把最后一字节 [9] 的
-     * **低 4 位读成 Hat、高 4 位读成按钮**。之前写反了 —— Hat 放在高 4 位主机不读，
-     * Guide 放低 4 位（值 1）又正好被读成 Hat=1=上。现在二者对调：
-     * Guide 值 1 移到高 4 位（0x10），低 4 位只留给真正的 Hat，互不串扰。
+     * 位（buttons 参数，0 起）到 HID Button（1 起）的对应：
+     *   bit0-7→[5]，bit8-11→[8]低4位，bit12-19→[9] 整字节。
+     *   D-pad 四向 = bit 12/13/14/15，Guide = bit 16。
      *
-     * Hat 编码用标准 HID（D-pad）0..7 + Null：0 上、2 右、4 下、6 左，
-     * 1/3/5/7 为四个斜向，15 = 居中（Null State）。
+     * 关键教训（试错多版才定位）：标准映射里 D-pad 是普通按钮位 12..15，
+     * 不是 Hat switch/POV。之前十字键走 Hat → Windows 测试工具不读 → 四键无效；
+     * Guide 放 bit12 → 被读成 buttons[12]=D-pad 上 → 按 Guide 串上键。
+     * 位 0..11 已实测正常，本版完全不动，只把四向放到 12-15、Guide 放到 16。
      *
-     * 关键教训：主机按标准 0..7 解读 Hat 的 4 位值。曾改成 1..8（1上/3右/5下/7左、0居中），
-     * 结果居中值 0 被主机读成「上」（按 Guide 就串上键），四方向 1/3/5/7 被读成斜向、
-     * 游戏不响应（看似四键全废）。字节位置怎么调都没用 —— 根子是编码。
-     * 恢复 v1.11.4 验证过的标准编码后，四键与 Guide 互不串扰。
-     *
-     * 扳机不进轴槽位 —— 只占按钮位，避免被当成右摇杆 Y 拖着走。
+     * Hat 字节 [4]/[6]/[8]高4位 仍按标准 0..7 写（0上/2右/4下/6左、15居中），
+     * 作为 POV 冗余保留给按 POV 轴读取 D-pad 的主机/游戏。
      */
     fun gamepadReport(
         buttons: Int,
@@ -109,19 +108,17 @@ object HidReportBuilder {
     ): ByteArray {
         val h = hat.coerceIn(0, 15)
         val ryv = ry.coerceIn(0, 255)
-        // [9] 低 4 位 = Hat、高 4 位 = 按钮 13-16（实测主机的读取方式）。
-        // Guide（按钮 13）写进高 4 位 → 值 1 变成 0x10，不会落在低 4 位被读成 Hat=上。
         return byteArrayOf(
             lx.coerceIn(0, 255).toByte(),
             ly.coerceIn(0, 255).toByte(),
             rx.coerceIn(0, 255).toByte(),
             ryv.toByte(),
-            (h and 0x0F).toByte(),
-            (buttons and 0xFF).toByte(),
-            (h and 0x0F).toByte(),
-            ryv.toByte(),
-            ((((buttons shr 8) and 0x0F) or (h shl 4)) and 0xFF).toByte(),
-            ((((buttons shr 12) and 0x0F) shl 4 or (h and 0x0F)) and 0xFF).toByte()
+            (h and 0x0F).toByte(),                              // [4] Hat/POV（冗余）
+            (buttons and 0xFF).toByte(),                        // [5] 按钮 1-8 → bit0-7
+            (h and 0x0F).toByte(),                              // [6] Hat 副本（冗余）
+            ryv.toByte(),                                       // [7] 右摇杆 Y 副本
+            (((buttons shr 8) and 0x0F) or (h shl 4)).toByte(), // [8] 低4位按钮9-12，高4位Hat副本
+            ((buttons shr 12) and 0xFF).toByte()                // [9] 按钮13-20：13-16=D-pad, 17=Guide
         )
     }
 
