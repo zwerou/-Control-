@@ -186,7 +186,7 @@ class SettingsStore(context: Context) {
     private val PRESENTER_LAYOUT_KEY = "template_presenter_layout_v1"
 
     /** 一次性迁移标记：游戏模板改成全屏画布页（手柄排布，脱离网格）。 */
-    private val GAME_FREEFORM_KEY = "template_game_freeform_v8"
+    private val GAME_FREEFORM_KEY = "template_game_freeform_v4"
 
     /** 一次性迁移标记：摇杆拆成「左摇杆 / 右摇杆 / 方向键摇杆 / WASD 摇杆」独立组件。 */
     private val STICK_KINDS_KEY = "stick_kinds_split_v1"
@@ -491,8 +491,7 @@ class SettingsStore(context: Context) {
      *
      * v1 曾把游戏页换成竖屏比例的自由排布，横屏用起来是错的；v3 换成
      * 「左右摇杆 + 手柄十字键 + 视图/菜单/主页键」的完整布局；v4 重排左侧竖列
-     * （贴左边缘、10 个键等距等宽）并改用 Xbox 标准键位；v5 按竖屏参考图重排整页
-     * （左列 L3→R3、三摇杆竖排、右侧肩键与 ABXY 菱形）；v6 改为按中心坐标排布并留出四周安全边距；v7 改按横屏视角重排（底部一排辅助键、顶部三键居中、三摇杆等距），竖屏自动旋转；v8 拉开顶部三键间距。
+     * （贴左边缘、10 个键等距等宽）并改用 Xbox 标准键位。
      * 只要是游戏模板页就整页换成新布局（保留页 id 与名称）。只跑一次。
      */
     private fun ensureGameFreeform() {
@@ -1047,47 +1046,6 @@ class SettingsStore(context: Context) {
             page.withItems(
                 page.items.map {
                     if (it.id == itemId) it.copy(split = split.coerceIn(0.2f, 0.95f)) else it
-                }
-            )
-        }
-    }
-
-    /** 网格页触控板：是否显示右侧滚动条。 */
-    fun setItemShowScroll(itemId: String, showScroll: Boolean) {
-        mutateActive { page ->
-            page.withItems(
-                page.items.map {
-                    if (it.id == itemId && it.kind == ItemKind.TOUCHPAD) {
-                        it.copy(showScroll = showScroll)
-                    } else it
-                }
-            )
-        }
-    }
-
-    /** 全屏画布子项：调整触控板内部的分隔位置（按子项下标定位）。 */
-    fun setFreeChildSplit(index: Int, split: Float) {
-        mutateActive { page ->
-            if (index !in page.freeChildren.indices) return@mutateActive page
-            page.withFreeChildren(
-                page.freeChildren.mapIndexed { i, c ->
-                    if (i == index && c.kind == ItemKind.TOUCHPAD) {
-                        c.copy(split = split.coerceIn(0.2f, 0.95f))
-                    } else c
-                }
-            )
-        }
-    }
-
-    /** 全屏画布子项：触控板是否显示右侧滚动条（按子项下标定位）。 */
-    fun setFreeChildShowScroll(index: Int, showScroll: Boolean) {
-        mutateActive { page ->
-            if (index !in page.freeChildren.indices) return@mutateActive page
-            page.withFreeChildren(
-                page.freeChildren.mapIndexed { i, c ->
-                    if (i == index && c.kind == ItemKind.TOUCHPAD) {
-                        c.copy(showScroll = showScroll)
-                    } else c
                 }
             )
         }
