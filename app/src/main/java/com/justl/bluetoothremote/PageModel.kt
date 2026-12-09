@@ -1254,10 +1254,9 @@ data class ControlPage(
         /**
          * 游戏：**横屏为主的手柄布局**（全屏画布页）。
          *
-         * 坐标按「横屏视角」设计：宽 = 屏幕长边、高 = 短边，也就是玩家真正握持时的画面；
-         * 写进 [CanvasChild] 前用 [landKey] / [landWidget] 转成竖屏存储坐标
-         * （整块逆时针转 90°：横屏的 x 轴 = 竖屏的 y 轴，横屏的 y 轴 = 竖屏 x 的反向）。
-         * 这样竖屏看是转了个方向，横屏看就是标准手柄。
+         * 坐标按**横屏视角**排布（X 沿长边、Y 沿短边），[hKey] / [hComp] 负责转成
+         * 竖屏中心坐标；竖屏自动转 90°，变成「左列辅助键 + 中间三摇杆 + 右侧按键」。
+         * 四周都留了安全边距，横竖屏都不会被裁。
          */
         val GAME: ControlPage = ControlPage(
             id = "preset_game",
@@ -1266,58 +1265,58 @@ data class ControlPage(
             items = pinnedItems(),
             freeform = true,
             freeChildren = listOf(
-                // 右侧肩键（竖屏视角）：LT / LB 在上，RB / RT 在下
-                landKey(ButtonAction.PAD_LT, 0.075f, 0.165f, 0.062f, 0.13f),
-                landKey(ButtonAction.PAD_LB, 0.152f, 0.165f, 0.062f, 0.13f),
-                landKey(ButtonAction.PAD_RB, 0.775f, 0.165f, 0.062f, 0.13f),
-                landKey(ButtonAction.PAD_RT, 0.850f, 0.165f, 0.062f, 0.13f),
-                // 右中：视图 / Guide / 菜单，竖着等距排
-                landKey(ButtonAction.PAD_SELECT, 0.490f, 0.140f, 0.042f, 0.09f),
-                landKey(ButtonAction.PAD_GUIDE, 0.545f, 0.140f, 0.042f, 0.09f),
-                landKey(ButtonAction.PAD_START, 0.600f, 0.140f, 0.042f, 0.09f),
-                // 中间：左摇杆 → 十字键盘 → 右摇杆，三段等距、左边缘对齐
-                landWidget(ItemKind.JOYSTICK, 0.075f, 0.800f, 0.190f, 0.400f),
-                landWidget(ItemKind.DPAD_HAT, 0.315f, 0.800f, 0.190f, 0.440f),
-                landWidget(ItemKind.JOYSTICK_R, 0.575f, 0.800f, 0.190f, 0.400f),
-                // ABXY 菱形（竖屏视角：X 上、A 左、Y 右、B 下）
-                landKey(ButtonAction.PAD_X, 0.790f, 0.575f, 0.048f, 0.13f),
-                landKey(ButtonAction.PAD_A, 0.862f, 0.700f, 0.048f, 0.13f),
-                landKey(ButtonAction.PAD_Y, 0.862f, 0.450f, 0.048f, 0.13f),
-                landKey(ButtonAction.PAD_B, 0.934f, 0.575f, 0.048f, 0.13f),
-                // 左列 10 个辅助键（竖屏视角）：贴左边缘、等宽等高、步长完全一致。
-                // 坐标是横屏视角，反推：竖屏 x=0.022 / w=0.13 / 高 0.078 /
-                // 从 y=0.125 起每格 0.0855，最下面一个底边落在 0.972。
-                landKey(ButtonAction.PAD_LS, 0.1250f, 0.978f, 0.078f, 0.13f),
-                landKey(ButtonAction.SPACE, 0.2105f, 0.978f, 0.078f, 0.13f),
-                landKey(ButtonAction.TAB, 0.2960f, 0.978f, 0.078f, 0.13f),
-                landKey(ButtonAction.ENTER, 0.3815f, 0.978f, 0.078f, 0.13f),
-                landKey(ButtonAction.ESC, 0.4670f, 0.978f, 0.078f, 0.13f),
-                landKey(ButtonAction.VOL_UP, 0.5525f, 0.978f, 0.078f, 0.13f),
-                landKey(ButtonAction.VOL_DOWN, 0.6380f, 0.978f, 0.078f, 0.13f),
-                landKey(ButtonAction.MUTE, 0.7235f, 0.978f, 0.078f, 0.13f),
-                landKey(ButtonAction.KEYBOARD, 0.8090f, 0.978f, 0.078f, 0.13f),
-                landKey(ButtonAction.PAD_RS, 0.8945f, 0.978f, 0.078f, 0.13f)
+                // ================= 以下全部按「横屏视角」书写 =================
+                // X 沿屏幕长边（左右），Y 沿短边（上下）；写进数据时由 hKey / hComp
+                // 转成竖屏中心坐标。横屏是游戏页的主用法，先在横屏里排正，
+                // 竖屏自动转成「左列辅助键 + 中间三摇杆 + 右侧按键」。
+                //
+                // ---- 肩键：左上 LT / LB，右上 RB / RT ----
+                hKey(ButtonAction.PAD_LT, 0.100f, 0.160f, 0.065f, 0.14f),
+                hKey(ButtonAction.PAD_LB, 0.190f, 0.160f, 0.065f, 0.14f),
+                hKey(ButtonAction.PAD_RB, 0.820f, 0.150f, 0.065f, 0.14f),
+                hKey(ButtonAction.PAD_RT, 0.910f, 0.150f, 0.065f, 0.14f),
+                // ---- 顶部正中：视图 / Guide / 菜单，三颗等距、整体居中 ----
+                hKey(ButtonAction.PAD_SELECT, 0.455f, 0.135f, 0.050f, 0.11f),
+                hKey(ButtonAction.PAD_GUIDE, 0.500f, 0.135f, 0.050f, 0.11f),
+                hKey(ButtonAction.PAD_START, 0.545f, 0.135f, 0.050f, 0.11f),
+                // ---- 中间一排：左摇杆 / 十字键盘 / 右摇杆，等距同高 ----
+                hComp(ItemKind.JOYSTICK, 0.135f, 0.645f, 0.155f, 0.34f),
+                hComp(ItemKind.DPAD_HAT, 0.335f, 0.645f, 0.155f, 0.34f),
+                hComp(ItemKind.JOYSTICK_R, 0.645f, 0.645f, 0.155f, 0.34f),
+                // ---- ABXY 菱形：Y 上、X 左、B 右、A 下 ----
+                hKey(ButtonAction.PAD_Y, 0.845f, 0.350f, 0.055f, 0.115f),
+                hKey(ButtonAction.PAD_X, 0.775f, 0.500f, 0.055f, 0.115f),
+                hKey(ButtonAction.PAD_B, 0.925f, 0.500f, 0.055f, 0.115f),
+                hKey(ButtonAction.PAD_A, 0.845f, 0.650f, 0.055f, 0.115f),
+                // ---- 底部一排辅助键：10 个等宽等高、间距一致，左右各留 7% 边距 ----
+                // X 从 0.1025 起、步长 0.0906，最右一个右边缘 0.950；Y 中心 0.905，
+                // 底边 0.9725，不压系统手势条。
+                hKey(ButtonAction.PAD_LS, 0.1025f, 0.905f, 0.065f, 0.135f),
+                hKey(ButtonAction.SPACE, 0.1931f, 0.905f, 0.065f, 0.135f),
+                hKey(ButtonAction.TAB, 0.2837f, 0.905f, 0.065f, 0.135f),
+                hKey(ButtonAction.ENTER, 0.3743f, 0.905f, 0.065f, 0.135f),
+                hKey(ButtonAction.ESC, 0.4649f, 0.905f, 0.065f, 0.135f),
+                hKey(ButtonAction.VOL_UP, 0.5555f, 0.905f, 0.065f, 0.135f),
+                hKey(ButtonAction.VOL_DOWN, 0.6461f, 0.905f, 0.065f, 0.135f),
+                hKey(ButtonAction.MUTE, 0.7367f, 0.905f, 0.065f, 0.135f),
+                hKey(ButtonAction.KEYBOARD, 0.8273f, 0.905f, 0.065f, 0.135f),
+                hKey(ButtonAction.PAD_RS, 0.9179f, 0.905f, 0.065f, 0.135f)
             )
         )
 
         /**
-         * 横屏坐标 → 竖屏存储坐标。
+         * 横屏视角 → 竖屏中心坐标（按键）。
          *
-         * 横屏把整块竖屏画面逆时针转了 90°，所以反推：竖屏 x = 1 − 横屏 y，竖屏 y = 横屏 x；
-         * 尺寸方向对调：竖屏 w 占短边 = 横屏 h，竖屏 h 占长边 = 横屏 w。
+         * 整页在竖屏里被旋转 90°：**竖屏 cx = 1 − 横屏 Y，cy = 横屏 X，宽高对调**。
+         * [CanvasChild.x] / [CanvasChild.y] 是元素**中心**而不是左上角，
+         * 写成左上角会让左侧 / 顶部整块溢出屏幕。
          */
-        private fun landKey(a: ButtonAction, hx: Float, hy: Float, hw: Float, hh: Float) =
-            CanvasChild(a, x = 1f - hy, y = hx, w = hh, h = hw, kind = ItemKind.KEY, mode = 0)
+        private fun hKey(a: ButtonAction, x: Float, y: Float, w: Float, h: Float) =
+            CanvasChild(a, x = 1f - y, y = x, w = h, h = w, kind = ItemKind.KEY, mode = 0)
 
-        /** 同上，用于方向键盘 / 摇杆这类没有功能键的组件。 */
-        private fun landWidget(
-            kind: ItemKind,
-            hx: Float,
-            hy: Float,
-            hw: Float,
-            hh: Float,
-            mode: Int = 0
-        ) = CanvasChild(null, x = 1f - hy, y = hx, w = hh, h = hw, kind = kind, mode = mode)
+        /** 同上，用于摇杆 / 十字键盘这类没有功能键的组件。 */
+        private fun hComp(kind: ItemKind, x: Float, y: Float, w: Float, h: Float) =
+            CanvasChild(null, x = 1f - y, y = x, w = h, h = w, kind = kind, mode = 0)
 
         val BUILT_IN = listOf(PC, TV, TOUCHPAD, PRESENTER, MEDIA, OFFICE, GAME)
 
