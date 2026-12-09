@@ -99,27 +99,22 @@ object HidConstants {
         0xC0,                       // End Collection
 
         // ---------- Game Pad (Report ID 4) ----------
-        // 10 字节报告，字段按**主机实际的读取位置**对齐（多次实测反推得出）：
-        //
+        // 10 字节报告。Windows / 浏览器手柄测试工具走 Gamepad API 标准映射，
+        // **按 HID Button 编号**（不是字节位置）把按钮映射成 buttons[0..]：
         //   [0] 左摇杆 X      [1] 左摇杆 Y
         //   [2] 右摇杆 X      [3] 右摇杆 Y
-        //   [4] Hat（标准位置，保险用）
-        //   [5] 按钮 1-8      A / B / X / Y / LB / RB / LT / RT
-        //   [6] Hat 副本（保险用）
+        //   [4] Hat/POV（标准位置，Gamepad API 标准映射不把它当 D-pad，冗余保留）
+        //   [5] 按钮 1-8      A / B / X / Y / LB / RB / LT / RT   → buttons[0..7]
+        //   [6] Hat 副本（冗余）
         //   [7] 右摇杆 Y 副本
-        //   [8] 低 4 位 = 按钮 9-12（View / Menu / L3 / R3）
-        //       高 4 位 = **Hat（主机真正读十字键的位置）**
-        //   [9] 低 4 位 = **Hat（主机把十字键读在最后一字节的低 4 位）**
-        //       高 4 位 = 按钮 13-16（**Guide = bit4，值 0x10**）
+        //   [8] 低 4 位按钮 9-12（View / Menu / L3 / R3）→ buttons[8..11]
+        //       高 4 位 Hat 副本（冗余）
+        //   [9] 按钮 13-20：13-16 = D-pad 上/下/左/右 → buttons[12..15]
+        //                   17 = Guide → buttons[16]
         //
-        // 主机的实际读法：把**报告最后一字节 [9]** 拆成「低 4 位 Hat + 高 4 位按钮」。
-        //   实测对比：v1.11.10 把 Guide 写成 0x11 → bit0 落在低 4 位被读成 Hat=上、
-        //   bit4 落在高 4 位 Guide 生效；v1.11.11 只写 0x01 → 只剩上、Guide 失效。
-        //   据此确认低 4 位是 Hat、高 4 位是按钮。本版把二者对调，四键恢复、Guide 不串。
-        //
-        // Hat 编码用标准 HID D-pad 0..7：0 上、2 右、4 下、6 左（1/3/5/7 为四个斜向），
-        // 15 超出 Logical 范围 = Null 居中。四个冗余位置（[4]/[6]/[8]高4位/[9]低4位）
-        // 都写同一标准编码，兼容不同主机的解析偏移；Guide 独立占按钮位，不碰 Hat。
+        // 关键：D-pad 四向在标准映射里是 buttons[12..15]（普通按钮位），不是 Hat switch。
+        // 之前十字键走 Hat/POV，Windows 测试工具不认 → 四键无效；Guide 在位 12 →
+        // 恰好被识别成 buttons[12] = D-pad 上。本版把四向改到按钮位 12-15、Guide 移到 16。
         0x05, 0x01,                 // Usage Page (Generic Desktop)
         0x09, 0x05,                 // Usage (Game Pad)
         0xA1, 0x01,                 // Collection (Application)
@@ -197,29 +192,22 @@ object HidConstants {
         0x95, 0x01,                 //   Report Count (1)
         0x81, 0x42,                 //   Input (Data,Var,Abs,Null State) - [8] 高 4 位
         0x65, 0x00,                 //   Unit (None)
-        // ---- [9] 低 4 位 Hat + 高 4 位按钮 13-16 ----
-        // 实测主机把最后一字节 [9] 的低 4 位读成 Hat、高 4 位读成按钮。
-        // 上一版写反了：Hat 在高 4 位主机不读（四键全废），Guide 在低 4 位（值 1）
-        // 又正好被读成 Hat=1=上。这里对调后两者互不干扰。
-        0x05, 0x01,                 //   Usage Page (Generic Desktop)
-        0x09, 0x39,                 //   Usage (Hat switch)
-        0x15, 0x00,                 //   Logical Minimum (0)
-        0x25, 0x07,                 //   Logical Maximum (7)
-        0x35, 0x00,                 //   Physical Minimum (0)
-        0x46, 0x3B, 0x01,           //   Physical Maximum (315)
-        0x65, 0x14,                 //   Unit (Eng Rot: Degree)
-        0x75, 0x04,                 //   Report Size (4)
-        0x95, 0x01,                 //   Report Count (1)
-        0x81, 0x42,                 //   Input (Data,Var,Abs,Null State) - [9] 低 4 位
-        0x65, 0x00,                 //   Unit (None)
+        // ---- [9] 按钮 13-20（8 位）----
+        // Windows / 浏览器 Gamepad API 标准映射按 HID Button 编号（不是字节位置）映射：
+        //   HID Button 1-8   → buttons[0..7]  = A B X Y LB RB LT RT
+        //   HID Button 9-12  → buttons[8..11] = View Menu L3 R3
+        //   HID Button 13-16 → buttons[12..15]= D-pad 上/下/左/右
+        //   HID Button 17    → buttons[16]    = Guide
+        // 因此 D-pad 四向必须用普通按钮位（12-15），Guide 用位 16。
+        // 上一版 Guide 在位 12 → 被主机识别成 D-pad 上键；十字键走 Hat/POV → 标准映射不读。
         0x05, 0x09,                 //   Usage Page (Button)
         0x19, 0x0D,                 //   Usage Minimum (Button 13)
-        0x29, 0x10,                 //   Usage Maximum (Button 16)
+        0x29, 0x14,                 //   Usage Maximum (Button 20)
         0x15, 0x00,                 //   Logical Minimum (0)
         0x25, 0x01,                 //   Logical Maximum (1)
         0x75, 0x01,                 //   Report Size (1)
-        0x95, 0x04,                 //   Report Count (4)
-        0x81, 0x02,                 //   Input - [9] 高 4 位（Guide = 按钮 13）
+        0x95, 0x08,                 //   Report Count (8)
+        0x81, 0x02,                 //   Input - [9] 8 位按钮 13-20
         0xC0                        // End Collection
     ).map { it.toByte() }.toByteArray()
 

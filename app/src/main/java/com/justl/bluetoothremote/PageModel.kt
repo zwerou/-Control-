@@ -114,9 +114,12 @@ enum class ButtonAction(
     ANDROID_MENU("android_menu", "菜单", "选项菜单", "menu", PressMode.CLICK),
 
     // ---- 游戏手柄按钮（HID Report 4，按住保持、松手释放）----
-    // 位序与描述符 / 主机识别顺序一致（Xbox 标准 13 键）：
-    //   A B X Y LB RB LT RT View Menu L3 R3 Guide
-    // LT / RT 必须占按钮位 7 / 8，否则后面的键会整体错位。
+    // 位序对齐 Windows / 浏览器 Gamepad API 标准映射（按 HID Button 编号，不是字节位置）：
+    //   buttons[0..11] = A B X Y LB RB LT RT View Menu L3 R3
+    //   buttons[12..15] = D-pad 上/下/左/右（十字键改用普通按钮位，Hat/POV 在标准映射里不认）
+    //   buttons[16] = Guide
+    // 之前 Guide 在位 12 → 被主机识别成「D-pad 上」；十字键走 Hat switch → 标准映射不读。
+    // 位 0..11 保持不变（用户实测这几个都正常），仅把 Guide 移到 16。
     PAD_A("pad_a", "手柄 A", "", "", PressMode.HOLD, keyFace = "A", padBit = 0),
     PAD_B("pad_b", "手柄 B", "", "", PressMode.HOLD, keyFace = "B", padBit = 1),
     PAD_X("pad_x", "手柄 X", "", "", PressMode.HOLD, keyFace = "X", padBit = 2),
@@ -127,7 +130,7 @@ enum class ButtonAction(
     PAD_START("pad_start", "手柄 菜单键", "Menu / Start", "", PressMode.HOLD, keyFace = "MENU", padBit = 9),
     PAD_LS("pad_ls", "手柄 L3", "左摇杆按下", "", PressMode.HOLD, keyFace = "L3", padBit = 10),
     PAD_RS("pad_rs", "手柄 R3", "右摇杆按下", "", PressMode.HOLD, keyFace = "R3", padBit = 11),
-    PAD_GUIDE("pad_guide", "手柄 Guide", "Xbox / 主页键", "", PressMode.HOLD, keyFace = "G", padBit = 12),
+    PAD_GUIDE("pad_guide", "手柄 Guide", "Xbox / 主页键", "", PressMode.HOLD, keyFace = "G", padBit = 16),
     // 扳机：按钮位 + Z / Rz 轴双发 —— 有的主机读按钮，有的游戏读模拟量
     PAD_LT("pad_lt", "手柄 LT", "左扳机", "", PressMode.HOLD, keyFace = "LT", padBit = 6, triggerIndex = 0),
     PAD_RT("pad_rt", "手柄 RT", "右扳机", "", PressMode.HOLD, keyFace = "RT", padBit = 7, triggerIndex = 1),
