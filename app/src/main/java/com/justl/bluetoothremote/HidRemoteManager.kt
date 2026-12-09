@@ -753,7 +753,7 @@ object HidRemoteManager {
     @Volatile private var lastMouseReport: ByteArray = ByteArray(5)
     // 手柄的初始应答必须是「居中」而不是全 0：全 0 在主机看来是两颗摇杆都推到左上极限、
     // 扳机到底。Windows 一连上就会读一次输入报告，于是进游戏角色自己往左上跑/镜头乱转，
-    // 看起来就像手柄信号卡死。9 字节：按钮 0、Hat 0、四轴 128、扳机 0。
+    // 看起来就像手柄信号卡死。10 字节：按钮 0、Hat 15(居中)、四轴 128、扳机位 0。
     @Volatile private var lastGamepadReport: ByteArray = HidReportBuilder.gamepadReport(0)
 
     /**
@@ -1105,7 +1105,7 @@ object HidRemoteManager {
      * 手柄报告合并策略：状态只保留最新一份，每 [GP_FRAME_MS] 最多发一次。
      *
      * 摇杆拖动时每个触摸事件都会调进来（最高 120Hz+）。旧实现每条都直接
-     * `sendReport`，一次拖动就能往蓝牙队列里塞几百条 9 字节报告，后面的按钮、
+     * `sendReport`，一次拖动就能往蓝牙队列里塞几百条 10 字节报告，后面的按钮、
      * 抬起报告全排在队尾甚至被丢掉 —— 表现就是「拖一下摇杆，整个手柄卡死十几秒」。
      * 合并后无论触摸多密集，主机每帧只收一条最新状态，按钮/十字键也最多晚一帧（16ms），
      * 操作上完全无感。
@@ -1145,7 +1145,8 @@ object HidRemoteManager {
      * 手柄按钮按下 / 松开。索引按 Gamepad API 标准映射（HID Button 编号 - 1）：
      * 0 A、1 B、2 X、3 Y、4 LB、5 RB、6 LT、7 RT、8 View、9 Menu、10 L3、11 R3、
      * 12 D-pad上、13 D-pad下、14 D-pad左、15 D-pad右、16 Guide。
-     * 扳机除按钮位外，还会由 [gamepadTrigger] 同步发 Rx / Ry 轴值。
+     * 扳机（LT=6 / RT=7）只走这里的按钮位；[gamepadTrigger] 仅作轴值状态记录，
+     * 不写入手柄报告（避免被主机当成右摇杆垂直轴），保持与描述符一致。
      */
     fun gamepadButton(index: Int, pressed: Boolean) {
         if (index !in 0..19) return
@@ -1162,7 +1163,7 @@ object HidRemoteManager {
         sendGamepadNow()
     }
 
-    /** 摇杆位置，0..255，中心 128。[left] = true 左摇杆（X/Y），false 右摇杆（Rx/Ry）。 */
+    /** 摇杆位置，0..255，中心 128。[left] = true 左摇杆（X/Y），false 右摇杆（Z/Rz）。 */
     fun gamepadStick(left: Boolean, x: Int, y: Int) {
         val nx = x.coerceIn(0, 255)
         val ny = y.coerceIn(0, 255)
@@ -1176,7 +1177,12 @@ object HidRemoteManager {
         scheduleGamepad()
     }
 
-    /** 扳机轴（0 = LT，1 = RT）。0..255，0 = 松开。 */
+    /**
+     * 扳机轴状态记录（0 = LT，1 = RT）。0..255，0 = 松开。
+     * 注意：这些值不写入手柄报告 —— LT / RT 的按压只通过 [gamepadButton] 的按钮位 6 / 7 表达，
+     * 因为描述符里 Z / Rz 轴已分配给右摇杆；若把扳机也写成轴会被主机当成右摇杆垂直移动。
+     * 保留状态仅用于触发一次报告刷新与去重，报告内容由按钮位决定。
+     */
     fun gamepadTrigger(index: Int, value: Int) {
         val v = value.coerceIn(0, 255)
         if (index == 0) {

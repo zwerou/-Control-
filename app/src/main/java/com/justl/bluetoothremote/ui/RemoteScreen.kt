@@ -582,8 +582,8 @@ internal fun Modifier.actionPress(
     onTap: () -> Unit,
     nav: NavActions
 ): Modifier = when {
-    // 手柄扳机：按住把 Z / Rz 推到底，同时按下对应按钮位。
-    // 主机差异很大——Xbox 布局的主机只看按钮位，模拟量游戏只看 Z / Rz 轴，双发两边都认。
+    // 手柄扳机：只按下对应按钮位（LT=bit6 / RT=bit7），按住保持、松手释放。
+    // 描述符里 Z / Rz 轴已分配给右摇杆，扳机不再写轴值，避免被主机当成右摇杆垂直移动。
     action.triggerIndex >= 0 -> this.holdPress(
         onDown = {
             onTap()
