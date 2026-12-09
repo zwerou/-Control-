@@ -89,7 +89,14 @@ object HidReportBuilder {
      * Guide 放低 4 位（值 1）又正好被读成 Hat=1=上。现在二者对调：
      * Guide 值 1 移到高 4 位（0x10），低 4 位只留给真正的 Hat，互不串扰。
      *
-     * Hat 编码：1 上、2 右上、3 右、4 右下、5 下、6 左下、7 左、8 左上，0 = 居中。
+     * Hat 编码用标准 HID（D-pad）0..7 + Null：0 上、2 右、4 下、6 左，
+     * 1/3/5/7 为四个斜向，15 = 居中（Null State）。
+     *
+     * 关键教训：主机按标准 0..7 解读 Hat 的 4 位值。曾改成 1..8（1上/3右/5下/7左、0居中），
+     * 结果居中值 0 被主机读成「上」（按 Guide 就串上键），四方向 1/3/5/7 被读成斜向、
+     * 游戏不响应（看似四键全废）。字节位置怎么调都没用 —— 根子是编码。
+     * 恢复 v1.11.4 验证过的标准编码后，四键与 Guide 互不串扰。
+     *
      * 扳机不进轴槽位 —— 只占按钮位，避免被当成右摇杆 Y 拖着走。
      */
     fun gamepadReport(
@@ -100,7 +107,7 @@ object HidReportBuilder {
         rx: Int = 128,
         ry: Int = 128
     ): ByteArray {
-        val h = hat.coerceIn(HAT_CENTER, 8)
+        val h = hat.coerceIn(0, 15)
         val ryv = ry.coerceIn(0, 255)
         // [9] 低 4 位 = Hat、高 4 位 = 按钮 13-16（实测主机的读取方式）。
         // Guide（按钮 13）写进高 4 位 → 值 1 变成 0x10，不会落在低 4 位被读成 Hat=上。
@@ -118,8 +125,8 @@ object HidReportBuilder {
         )
     }
 
-    /** Hat 居中：描述符 Logical Min 1 / Max 8，0 落在范围外即 Null（居中）。 */
-    const val HAT_CENTER = 0
+    /** Hat 居中（Null State）：标准 0..7 范围外的值，15 = 全 1，主机稳定识别为居中。 */
+    const val HAT_CENTER = 15
 
     fun keyboardReport(modifier: Int, vararg keys: Int): ByteArray {
         val report = ByteArray(8)

@@ -117,8 +117,9 @@ object HidConstants {
         //   bit4 落在高 4 位 Guide 生效；v1.11.11 只写 0x01 → 只剩上、Guide 失效。
         //   据此确认低 4 位是 Hat、高 4 位是按钮。本版把二者对调，四键恢复、Guide 不串。
         //
-        // Hat 编码用实机手柄通用的 1..8：1 上、3 右、5 下、7 左（2/4/6/8 为四个斜向），
-        // 0 超出 Logical 范围 = Null 居中。
+        // Hat 编码用标准 HID D-pad 0..7：0 上、2 右、4 下、6 左（1/3/5/7 为四个斜向），
+        // 15 超出 Logical 范围 = Null 居中。四个冗余位置（[4]/[6]/[8]高4位/[9]低4位）
+        // 都写同一标准编码，兼容不同主机的解析偏移；Guide 独立占按钮位，不碰 Hat。
         0x05, 0x01,                 // Usage Page (Generic Desktop)
         0x09, 0x05,                 // Usage (Game Pad)
         0xA1, 0x01,                 // Collection (Application)
@@ -136,8 +137,8 @@ object HidConstants {
         0x81, 0x02,                 //   Input - [0..3]
         // ---- Hat（标准位置）[4] ----
         0x09, 0x39,                 //   Usage (Hat switch)
-        0x15, 0x01,                 //   Logical Minimum (1)
-        0x25, 0x08,                 //   Logical Maximum (8)
+        0x15, 0x00,                 //   Logical Minimum (0)
+        0x25, 0x07,                 //   Logical Maximum (7)
         0x35, 0x00,                 //   Physical Minimum (0)
         0x46, 0x3B, 0x01,           //   Physical Maximum (315)
         0x65, 0x14,                 //   Unit (Eng Rot: Degree)
@@ -160,8 +161,8 @@ object HidConstants {
         // ---- Hat 副本 [6] ----
         0x05, 0x01,                 //   Usage Page (Generic Desktop)
         0x09, 0x39,                 //   Usage (Hat switch)
-        0x15, 0x01,                 //   Logical Minimum (1)
-        0x25, 0x08,                 //   Logical Maximum (8)
+        0x15, 0x00,                 //   Logical Minimum (0)
+        0x25, 0x07,                 //   Logical Maximum (7)
         0x75, 0x04,                 //   Report Size (4)
         0x95, 0x01,                 //   Report Count (1)
         0x81, 0x42,                 //   Input (Data,Var,Abs,Null State)
@@ -187,8 +188,8 @@ object HidConstants {
         0x81, 0x02,                 //   Input - [8] 低 4 位
         0x05, 0x01,                 //   Usage Page (Generic Desktop)
         0x09, 0x39,                 //   Usage (Hat switch)
-        0x15, 0x01,                 //   Logical Minimum (1)
-        0x25, 0x08,                 //   Logical Maximum (8)
+        0x15, 0x00,                 //   Logical Minimum (0)
+        0x25, 0x07,                 //   Logical Maximum (7)
         0x35, 0x00,                 //   Physical Minimum (0)
         0x46, 0x3B, 0x01,           //   Physical Maximum (315)
         0x65, 0x14,                 //   Unit (Eng Rot: Degree)
@@ -202,8 +203,8 @@ object HidConstants {
         // 又正好被读成 Hat=1=上。这里对调后两者互不干扰。
         0x05, 0x01,                 //   Usage Page (Generic Desktop)
         0x09, 0x39,                 //   Usage (Hat switch)
-        0x15, 0x01,                 //   Logical Minimum (1)
-        0x25, 0x08,                 //   Logical Maximum (8)
+        0x15, 0x00,                 //   Logical Minimum (0)
+        0x25, 0x07,                 //   Logical Maximum (7)
         0x35, 0x00,                 //   Physical Minimum (0)
         0x46, 0x3B, 0x01,           //   Physical Maximum (315)
         0x65, 0x14,                 //   Unit (Eng Rot: Degree)
