@@ -10,7 +10,6 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.view.MotionEvent
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +17,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -32,12 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.*
@@ -449,49 +445,19 @@ internal class ResizeGesture {
 }
 
 /**
- * 四角缩放箭头：只画一枚朝角外侧的折角箭头，没有圆框，尽量不遮挡内容。
- * 箭头顶点贴在角上，两条短线沿边指向元素外侧，暗示「往这个方向拖」。
- */
-/**
- * 右下角缩放把手：圆角小方块 + 柔和阴影 + 强调色描边，内嵌双向对角箭头。
- * 比旧的实心圆更精致，也和编辑态的强调色描边风格统一。
+ * 右下角缩放把手 —— 与全屏画布的编辑手柄统一样式：
+ * 15dp 圆角方块（5dp 圆角）+ 强调色 85% 实底 + 白色半透明描边，不画箭头，尽量不遮挡内容。
+ * 拖动手势由调用方通过 [modifier]（[resizeHandle]）注入。
  */
 @Composable
 internal fun ResizeGrip(modifier: Modifier = Modifier) {
-    // 右下角小圆按钮：强调色圆形底 + 对角双向箭头，提示可向内/外两个方向缩放
     Box(
         modifier
-            .size(22.dp)
-            .clip(CircleShape)
-            .background(Accent.copy(alpha = 0.9f)),
-        contentAlignment = Alignment.Center
-    ) {
-        ResizeHandleArrow(ResizeCorner.BR, tint = BgBase)
-    }
-}
-
-@Composable
-internal fun ResizeHandleArrow(corner: ResizeCorner, tint: Color = Accent) {
-    val sx = if (corner == ResizeCorner.TL || corner == ResizeCorner.BL) -1f else 1f
-    val sy = if (corner == ResizeCorner.TL || corner == ResizeCorner.TR) -1f else 1f
-    Canvas(Modifier.size(16.dp)) {
-        val stroke = 2.dp.toPx()
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val arm = size.width * 0.28f
-        val wing = arm * 0.62f
-        // 对角主线：从内下角到外上角（以 BR 为例就是 ↗）
-        val innerX = cx - sx * arm
-        val innerY = cy - sy * arm
-        val outerX = cx + sx * arm
-        val outerY = cy + sy * arm
-        drawLine(tint, Offset(innerX, innerY), Offset(outerX, outerY), stroke)
-        // 外端箭头尖（朝角外 ↗）
-        drawLine(tint, Offset(outerX - sx * wing, outerY), Offset(outerX, outerY), stroke)
-        drawLine(tint, Offset(outerX, outerY - sy * wing), Offset(outerX, outerY), stroke)
-        // 内端箭头尖（朝角内 ↙）——双向，提示可向内缩小 / 向外放大
-        drawLine(tint, Offset(innerX + sx * wing, innerY), Offset(innerX, innerY), stroke)
-        drawLine(tint, Offset(innerX, innerY + sy * wing), Offset(innerX, innerY), stroke)
-    }
+            .padding(2.dp)
+            .size(15.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(Accent.copy(alpha = 0.85f))
+            .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(5.dp))
+    )
 }
 
