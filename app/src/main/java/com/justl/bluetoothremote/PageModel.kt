@@ -436,7 +436,7 @@ enum class ItemKind(val key: String, val label: String) {
     KEY("key", "按键"),
     /** 方向键盘：四向扇形盘 + 中心回车，发键盘方向键。 */
     DPAD("dpad", "方向键盘"),
-    /** 十字键盘：十字排列的四个独立键帽，发 HID Report 4 的 Hat。 */
+    /** 十字键盘：十字排列的四个独立键帽，发 HID Report 4 的 D-pad 按钮位 12..15（Gamepad API 标准映射）。 */
     DPAD_HAT("dpad_hat", "十字键盘"),
     /** 手柄左摇杆：发 HID Report 4 的 X/Y 轴，组件中心标 L。 */
     JOYSTICK("joystick", "左摇杆"),
