@@ -860,8 +860,8 @@ internal fun DpadSection(
 
 /**
  * 十字键盘：整体是一块连通的十字键帽（不是四个分开的方块），四个方向仍然是
- * 独立的触摸区域。按下即发 HID Report 4 的标准 Hat 方向（0 上 / 2 右 / 4 下 / 6 左），
- * 松手回 15（Null 居中）；手指在四块区域间滑动会即时切换方向，不会残留上一个方向。
+ * 独立的触摸区域。按下即发 Gamepad API 标准 D-pad 按钮位（12 上 / 13 下 / 14 左 / 15 右），
+ * 松手释放对应按钮；手指在四块区域间滑动会即时切换方向，不会残留上一个方向。
  * 中心留空，不触发任何按键（不同于键盘方向键盘的中心回车）。
  */
 @Composable
@@ -881,13 +881,13 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
         }
     }
 
-    /** 方位 → 标准 HID D-pad Hat 值：0 上、2 右、4 下、6 左；15 = 居中（Null）。 */
-    fun hatOf(dir: Int): Int = when (dir) {
-        1 -> 0   // 上
-        2 -> 4   // 下
-        3 -> 6   // 左
-        4 -> 2   // 右
-        else -> 15
+    /** 方位 → Gamepad API D-pad 按钮位：12 上、13 下、14 左、15 右；0 = 无方向。 */
+    fun buttonOf(dir: Int): Int = when (dir) {
+        1 -> 12  // 上
+        2 -> 13  // 下
+        3 -> 14  // 左
+        4 -> 15  // 右
+        else -> -1
     }
 
     // 键帽外形：竖臂 ∪ 横臂 = 一块完整的十字，四臂在中心自然连通。
@@ -904,12 +904,19 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
                         val down = awaitFirstDown()
                         down.consume()
                         var held = 0
+                        // 十字键在标准映射里是普通按钮位 12-15（不是 Hat/POV）。
+                        // 切换方向时先松开旧方向再按下新方向，松手时释放当前方向，避免卡键。
                         fun hold(dir: Int) {
                             if (dir == held) return
+                            val oldBit = buttonOf(held)
+                            if (oldBit >= 0) HidRemoteManager.gamepadButton(oldBit, false)
                             held = dir
                             pressed = dir
-                            if (dir != 0) onTap()
-                            HidRemoteManager.gamepadHat(hatOf(dir))
+                            val newBit = buttonOf(dir)
+                            if (newBit >= 0) {
+                                onTap()
+                                HidRemoteManager.gamepadButton(newBit, true)
+                            }
                         }
                         hold(hitTest(down.position))
                         try {
@@ -921,7 +928,9 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
                                 hold(hitTest(ch.position))
                             }
                         } finally {
-                            HidRemoteManager.gamepadHat(HidReportBuilder.HAT_CENTER)
+                            val bit = buttonOf(held)
+                            if (bit >= 0) HidRemoteManager.gamepadButton(bit, false)
+                            held = 0
                             pressed = 0
                         }
                     }
