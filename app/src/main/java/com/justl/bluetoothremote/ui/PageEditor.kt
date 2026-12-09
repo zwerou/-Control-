@@ -118,14 +118,17 @@ fun PageMenuOverlay(
                             color = TextTertiary, fontSize = 11.sp
                         )
                     }
+                    // 内置页（电脑 / 电视 / 游戏…）永远还原模板；自定义页才是「清空画布」
+                    val builtIn = page.preset != ControlPage.Preset.CUSTOM
                     Text(
-                        if (page.freeform) "清空画布" else "恢复默认",
+                        if (builtIn) "恢复默认按键" else "清空画布",
                         color = TextSecondary, fontSize = 11.sp,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(BgSurface2)
                             .clickable {
-                                if (page.freeform) settings.clearFreeChildren()
+                                if (builtIn) settings.resetPage(page.id)
+                                else if (page.freeform) settings.clearFreeChildren()
                                 else settings.resetPage(page.id)
                             }
                             .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -145,7 +148,7 @@ fun PageMenuOverlay(
 
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "点卡片直接切换页面。新建时可选「网格画布」或「自由画布页」：" +
+                    "点卡片直接切换页面。新建时可选「网格画布」或「自由画布」：" +
                         "后者整页不受 5×10 网格限制，进编辑后点顶栏「＋」自由添加按键和组件，位置、大小随意调。",
                     color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp
                 )
@@ -648,7 +651,7 @@ private fun WidgetGrid(
     Spacer(Modifier.height(12.dp))
     Text(
         "点按卡片直接添加，长按查看组件详情；同类组件每页只放一个，会自动找空位落座。" +
-            "想做整页自由布局，新建页面时选「自由画布页」。",
+            "想做整页自由布局，新建页面时选「自由画布」。",
         color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp
     )
 }
@@ -875,7 +878,7 @@ private fun PanelHeader(title: String, onDismiss: () -> Unit) {
     }
 }
 
-/** 页面摘要：自由画布页统计画布里的按钮，网格画布页统计按键与组件。 */
+/** 页面摘要：自由画布统计画布里的按钮，网格画布页统计按键与组件。 */
 private fun pageSummary(page: ControlPage): String = if (page.freeform) {
     "自由画布 · ${page.freeChildren.size} 个按钮"
 } else {
@@ -889,7 +892,7 @@ private fun NewPageDialog(
     onDismiss: () -> Unit
 ) {
     var name by remember { mutableStateOf("") }
-    // false = 5×10 网格画布；true = 自由画布页（整页自由摆放，不受网格限制）
+    // false = 5×10 网格画布；true = 自由画布（整页自由摆放，不受网格限制）
     var fullCanvas by remember { mutableStateOf(false) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
@@ -918,7 +921,7 @@ private fun NewPageDialog(
                         modifier = Modifier.weight(1f)
                     ) { fullCanvas = false }
                     PageTypeCard(
-                        title = "自由画布页",
+                        title = "自由画布",
                         desc = "整页自由摆放\n不受网格限制",
                         selected = fullCanvas,
                         modifier = Modifier.weight(1f)
@@ -989,7 +992,7 @@ internal fun ItemDetailOverlay(
     primaryIsAdd: Boolean = false,
     /** 必备组件：不显示更换/移除，只提示不可删除。 */
     pinned: Boolean = false,
-    /** 自由画布页：页面不受网格约束，底部提示换一种说法。 */
+    /** 自由画布：页面不受网格约束，底部提示换一种说法。 */
     freeLayout: Boolean = false,
     /** 按键摇杆：编辑四个方向绑定的按键（dir：0 上 / 1 左 / 2 下 / 3 右）。 */
     onEditStickKey: ((Int) -> Unit)? = null,
@@ -1043,7 +1046,7 @@ internal fun ItemDetailOverlay(
 
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    if (action != null) actionDescription(action) else widgetDescription(item.kind),
+                    if (action != null) actionDescription(action) else widgetDescription(item.kind, freeLayout),
                     color = TextSecondary, fontSize = 13.sp, lineHeight = 20.sp
                 )
 
@@ -1133,8 +1136,12 @@ internal fun ItemDetailOverlay(
                 Spacer(Modifier.height(12.dp))
                 Text(
                     when {
-                        freeLayout -> "提示：编辑态直接拖动按钮即可换位置，按住右下角小方块可改大小；触控板、方向键盘、摇杆会保留最小尺寸。点顶栏「＋」继续添加。"
-                        else -> "提示：编辑态长按按钮可拖动换位置，拖动右下角标记可改大小（按键和方向键盘按格子等比缩放），移动和缩放都会自动对齐网格；点元素左上角的「?」可再次打开本说明。"
+                        freeLayout -> "提示：编辑态直接拖动按钮即可换位置，按住右下角小方块可改大小；" +
+                            "方向键盘 / 十字键盘 / 摇杆、触控板会保留最小尺寸。" +
+                            "轻点按钮可再次打开本说明，点顶栏「＋」继续添加。"
+                        else -> "提示：编辑态直接拖动按钮即可换位置（长按也能拿起），拖动右下角标记可改大小——" +
+                            "方向键盘 / 十字键盘 / 摇杆等比缩放，普通按键可拉成任意宽高；" +
+                            "移动和缩放都会自动对齐网格，轻点元素可再次打开本说明。"
                     },
                     color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp
                 )
@@ -1274,7 +1281,7 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
     }
 }
 
-private fun widgetDescription(kind: ItemKind): String = when (kind) {
+private fun widgetDescription(kind: ItemKind, freeLayout: Boolean = false): String = when (kind) {
     ItemKind.DPAD -> "方向键盘：四向扇形盘 + 中心确认键，发键盘方向键，中心键相当于回车。" +
         "适合菜单、演示、老游戏。要游戏手柄的十字键，请改用「十字键盘」。"
     ItemKind.DPAD_HAT -> "十字键盘：整块连通的十字键帽（四条臂在中心相连），四个方向仍是独立触摸区，" +
@@ -1299,7 +1306,8 @@ private fun widgetDescription(kind: ItemKind): String = when (kind) {
             "单击后按住不放会振动进入待拖状态，此时不动松手 = 右键单击（松手再振动一次），滑动 = 按住左键拖动（可拖放文件、框选内容，松手取消）；" +
             "双指轻点 = 中键；双指滑动 = 滚动页面。" +
             "开启飞鼠后，手指只管点按，光标改由转动手机控制，长按规则相同。" +
-            "右侧自带一条滚动条，编辑态拖动中间分隔线可调整两者宽度（触控板至少 2 格、滚动条至少半格）。" +
+            "右侧自带一条滚动条，编辑态拖动中间分隔线可调整两者宽度" +
+            (if (freeLayout) "（触控板至少 4 格、滚动条至少 1 格）。" else "（触控板至少 2 格、滚动条至少半格）。") +
             "鼠标左/中/右键是独立按键，可从「＋ → 鼠标」添加，默认模板已摆在触控板下方。"
     ItemKind.SCROLL -> "独立滚动条（旧版组件）：上下滑动发送滚轮信号。新版已并入触控板，一般无需单独添加。"
     ItemKind.VOLUME -> "旧版音量条组件（已停用，升级后自动拆成三个独立按键）。音量加、静音、音量减可从「＋ → 音量」单独添加。"

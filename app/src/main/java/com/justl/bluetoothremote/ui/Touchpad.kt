@@ -160,24 +160,24 @@ internal fun TouchpadPanel(
             Row(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(if (airActive) Accent.copy(alpha = 0.85f) else BgSurface.copy(alpha = 0.9f))
                     .clickable { onAirActiveChange(!airActive) }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     AppIcons.Mouse, null,
                     tint = if (airActive) Color(0xFF0B0E14) else TextTertiary,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(11.dp)
                 )
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(3.dp))
                 // 文案固定为「飞鼠」，开关只改配色，按钮尺寸不会跳
                 Text(
                     "飞鼠",
                     color = if (airActive) Color(0xFF0B0E14) else TextTertiary,
-                    fontSize = 10.sp
+                    fontSize = 9.sp
                 )
             }
         }

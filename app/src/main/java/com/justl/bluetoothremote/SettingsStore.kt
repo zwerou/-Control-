@@ -121,7 +121,7 @@ class SettingsStore(context: Context) {
     /** 一次性迁移标记：演示模板改用独立音量键并重排。 */
     private val PRESENTER_LAYOUT_KEY = "template_presenter_layout_v1"
 
-    /** 一次性迁移标记：游戏模板改成自由画布页（手柄排布，脱离网格）。 */
+    /** 一次性迁移标记：游戏模板改成自由画布（手柄排布，脱离网格）。 */
     private val GAME_FREEFORM_KEY = "template_game_freeform_v8"
 
     /** 一次性迁移标记：摇杆拆成「左摇杆 / 右摇杆 / 方向键摇杆 / WASD 摇杆」独立组件。 */
@@ -217,10 +217,12 @@ class SettingsStore(context: Context) {
         // 摇杆拆分迁移要在游戏模板重建之前跑：老存档里的 JOYSTICK 按旧 mode 还原成
         // 「方向键摇杆 / 左摇杆」，之后再整页替换成新的游戏模板
         if (hadSavedPages) migrateStickKinds()
-        // 游戏模板：改成自由画布页，按手柄排布
+        // 游戏模板：改成自由画布，按手柄排布
         ensureGameFreeform()
         // 旧版音量条组件拆成三个独立按键（保留用户已有布局的位置）
         migrateVolumeToKeys()
+        // 内置「纯触控板」页更名为「触控」（老存档里存的是旧名）
+        migrateTouchpadName()
         // 移除早期塞进网格的顶栏按钮（不再做坐标缩放）
         migrateDetachTopBar()
         // 网格从 5×9 升到 5×10：老存档的坐标按 1/9 存的，这里量化到 1/10，重新落回格子里
@@ -318,6 +320,24 @@ class SettingsStore(context: Context) {
         val arr = org.json.JSONArray()
         _pages.value.forEach { arr.put(it.serialize()) }
         save { putString(PAGES_KEY, arr.toString()) }
+    }
+
+    /**
+     * 内置「纯触控板」页改名为「触控」。
+     * 页名是随存档持久化的，老用户升级后不会自动跟着模板变，这里只在名字还是旧名时改，
+     * 改完同步刷新当前页，避免顶栏仍显示旧名。
+     */
+    private fun migrateTouchpadName() {
+        val pages = _pages.value
+        if (pages.none { it.preset == ControlPage.Preset.TOUCHPAD && it.name == "纯触控板" }) return
+        val patched = pages.map {
+            if (it.preset == ControlPage.Preset.TOUCHPAD && it.name == "纯触控板") {
+                it.copy(name = "触控")
+            } else it
+        }
+        _pages.value = patched
+        persistPages()
+        _activePage.value = patched.firstOrNull { it.id == _activePageId.value } ?: patched.first()
     }
 
     /**
@@ -423,7 +443,7 @@ class SettingsStore(context: Context) {
     }
 
     /**
-     * 游戏模板改成「横屏手柄」的自由画布页。
+     * 游戏模板改成「横屏手柄」的自由画布。
      *
      * v1 曾把游戏页换成竖屏比例的自由排布，横屏用起来是错的；v3 换成
      * 「左右摇杆 + 手柄十字键 + 视图/菜单/主页键」的完整布局；v4 重排左侧竖列
@@ -676,7 +696,7 @@ class SettingsStore(context: Context) {
     /** 基于某页新建自定义页，返回新页 id。 */
     /**
      * 新建空白页并切过去：不复制当前布局，画布上没有任何元素。
-     * [freeform] = true 时直接建成自由画布页，整页脱离 5×10 网格。
+     * [freeform] = true 时直接建成自由画布，整页脱离 5×10 网格。
      */
     fun addPage(name: String, freeform: Boolean = false): String {
         val id = "custom_" + System.currentTimeMillis()
@@ -879,7 +899,7 @@ class SettingsStore(context: Context) {
     fun addAction(actionId: String, allowOverflow: Boolean = false): Boolean {
         val action = ButtonAction.fromId(actionId) ?: return false
         val page = _activePage.value
-        // 自由画布页没有网格：按键直接作为画布里的自由按钮添加
+        // 自由画布没有网格：按键直接作为画布里的自由按钮添加
         if (page.freeform) return appendFreeChild(ItemKind.KEY, action)
         val spot = firstFreeCell(page) ?: if (allowOverflow) leastOccupiedCell(page) else return false
         val (cx, cy) = spot
@@ -921,7 +941,7 @@ class SettingsStore(context: Context) {
         }
     }
 
-    /** 清空自由画布里的所有按钮，页面仍然是自由画布页。 */
+    /** 清空自由画布里的所有按钮，页面仍然是自由画布。 */
     fun clearFreeChildren() {
         mutateActive { it.withFreeChildren(emptyList()) }
     }

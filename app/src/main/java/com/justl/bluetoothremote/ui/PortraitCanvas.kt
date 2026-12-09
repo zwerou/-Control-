@@ -101,7 +101,7 @@ internal fun PortraitCanvas(
     // 横屏时铺满整个可用区域：行列数、归一化坐标都不变，只是格子按宽高各自计算（不再强制正方形）
     stretch: Boolean = false
 ) {
-    // 自由画布页：整页脱离 5×10 网格，直接铺满并自由摆放
+    // 自由画布：整页脱离 5×10 网格，直接铺满并自由摆放
     if (page.freeform) {
         FreeformCanvas(
             page = page,

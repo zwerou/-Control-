@@ -56,7 +56,7 @@ private sealed interface PickerState {
     data class Action(val itemId: String?, val current: ButtonAction?) : PickerState
     /** 点「详情说明」，查看这个按钮到底做什么 */
     data class Detail(val itemId: String) : PickerState
-    /** 自由画布页：添加按钮 / 组件到画布上 */
+    /** 自由画布：添加按钮 / 组件到画布上 */
     object FreeChild : PickerState
     /** 自由画布里的按钮换功能（按画布子项下标定位，不在 page.items 里） */
     data class FreeAction(val index: Int, val current: ButtonAction?) : PickerState
@@ -610,12 +610,14 @@ private fun HeaderPageTile(pageName: String, onSwitch: () -> Unit, rotation: Flo
         ) {
             if (rotation == 0f) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(AppIcons.GridView, "切换页面", tint = Accent, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(5.dp))
+                    // 外框固定 64×38 不改：只收缩图标与间距，把宽度让给页面名——
+                    // 4 个汉字约 44dp，此前文字上限 36dp 会被截成省略号。
+                    Icon(AppIcons.GridView, "切换页面", tint = Accent, modifier = Modifier.size(12.dp))
+                    Spacer(Modifier.width(2.dp))
                     Text(
                         pageName, color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Medium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 36.dp)
+                        modifier = Modifier.widthIn(max = 50.dp)
                     )
                 }
             } else {
