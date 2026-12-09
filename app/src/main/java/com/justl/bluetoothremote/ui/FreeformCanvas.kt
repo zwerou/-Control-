@@ -317,7 +317,10 @@ private fun FreeChild(
                     nav = nav,
                     onTap = onTap,
                     airActive = airActive,
-                    onAirActiveChange = onAirActiveChange
+                    onAirActiveChange = onAirActiveChange,
+                    onSplitCommit = { ratio ->
+                        onChange(latestChild.copy(split = ratio))
+                    }
                 )
             }
         }
@@ -338,7 +341,7 @@ private fun FreeChild(
     }
 }
 
-/** 子项内容：按键走 KeyTile，其余组件复用主画布的实现。 */
+/** 子项内容：非触控板组件走共用 [ItemContent]；触控板走共用 [TouchpadGroup]，比例/显隐由本画布持有。 */
 @Composable
 private fun ChildContent(
     child: CanvasChild,
@@ -349,90 +352,32 @@ private fun ChildContent(
     nav: NavActions,
     onTap: () -> Unit,
     airActive: Boolean,
-    onAirActiveChange: (Boolean) -> Unit
+    onAirActiveChange: (Boolean) -> Unit,
+    onSplitCommit: (Float) -> Unit
 ) {
-    when (child.kind) {
-        ItemKind.KEY -> child.action?.let { action ->
-            KeyTile(
-                action = action,
-                width = w,
-                height = h,
-                interactive = interactive,
-                nav = nav,
-                onTap = onTap
+    ItemContent(
+        kind = child.kind,
+        action = child.action,
+        stickKeys = child.stickKeys,
+        w = w, h = h,
+        interactive = interactive,
+        settings = settings,
+        nav = nav,
+        onTap = onTap,
+        touchpad = {
+            // 画布无固定网格，触控板占比夹在 0.45..0.92：保证触控板够大、滚动条不至于消失
+            TouchpadGroup(
+                settings = settings,
+                padRatio = child.split,
+                showScroll = child.showScroll,
+                editing = !interactive,
+                onTap = onTap,
+                airActive = airActive,
+                onAirActiveChange = onAirActiveChange,
+                minRatio = 0.45f, maxRatio = 0.92f,
+                onPreview = {},
+                onCommit = onSplitCommit
             )
         }
-
-        ItemKind.DPAD -> DpadSection(
-            size = minOf(w, h),
-            interactive = interactive,
-            onTap = onTap
-        )
-
-        ItemKind.DPAD_HAT -> HatDpadSection(
-            size = minOf(w, h),
-            interactive = interactive,
-            onTap = onTap
-        )
-
-        ItemKind.JOYSTICK, ItemKind.JOYSTICK_R, ItemKind.STICK_DIR -> JoystickSection(
-            size = minOf(w, h),
-            interactive = interactive,
-            onTap = onTap,
-            kind = child.kind,
-            stickKeys = child.stickKeys
-        )
-
-        ItemKind.TOUCHPAD -> {
-            val speed by settings.scrollSpeed.collectAsState()
-            val natural by settings.naturalScroll.collectAsState()
-            val haptic by settings.scrollHaptic.collectAsState()
-            Row(Modifier.fillMaxSize()) {
-                TouchpadPanel(
-                    modifier = Modifier.weight(0.82f).fillMaxHeight(),
-                    settings = settings,
-                    onTap = onTap,
-                    airActive = airActive,
-                    onAirActiveChange = onAirActiveChange,
-                    interactive = interactive
-                )
-                Spacer(Modifier.width(2.dp))
-                ScrollStrip(
-                    modifier = Modifier.weight(0.18f).fillMaxHeight(),
-                    scrollSpeed = speed,
-                    naturalScroll = natural,
-                    hapticEnabled = haptic,
-                    interactive = interactive
-                )
-            }
-        }
-
-        ItemKind.SCROLL -> {
-            val speed by settings.scrollSpeed.collectAsState()
-            val natural by settings.naturalScroll.collectAsState()
-            val haptic by settings.scrollHaptic.collectAsState()
-            ScrollStrip(
-                modifier = Modifier.fillMaxSize(),
-                scrollSpeed = speed,
-                naturalScroll = natural,
-                hapticEnabled = haptic,
-                interactive = interactive
-            )
-        }
-
-        ItemKind.VOLUME -> VolumeBar(
-            modifier = Modifier.fillMaxSize(),
-            onTap = onTap,
-            interactive = interactive,
-            vertical = h > w
-        )
-
-        ItemKind.STATUS -> StatusTile(
-            modifier = Modifier.fillMaxSize(),
-            pageName = settings.activePage.collectAsState().value.name,
-            onTap = onTap
-        )
-
-        else -> Unit
-    }
+    )
 }
