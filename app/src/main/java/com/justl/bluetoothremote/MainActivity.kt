@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var volumeKeyMapper: VolumeKeyMapper
 
     /** 音量键映射：总开关打开时把物理音量键改派到目标设备，并吞掉事件不改系统音量。 */
+    @Suppress("RestrictedApi") // 覆盖 dispatchKeyEvent 是 Activity 的公开扩展点，lint 误报
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (::volumeKeyMapper.isInitialized && volumeKeyMapper.handle(event)) return true
         return super.dispatchKeyEvent(event)

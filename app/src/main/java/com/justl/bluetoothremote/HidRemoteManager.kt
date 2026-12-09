@@ -238,17 +238,6 @@ object HidRemoteManager {
         if (connectedAddress == address) disconnect()
     }
 
-    /** 系统里已配对、但尚未加入本 App 白名单的设备（供“添加设备”选择） */
-    fun bondCandidates(): List<BluetoothDevice> {
-        if (!::prefs.isInitialized) return emptyList()
-        return try {
-            val bonded = (appContext?.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)
-                ?.adapter?.bondedDevices ?: emptySet()
-            val whitelist = prefs.getStringSet(PREF_REMOTE_DEVICES, emptySet()) ?: emptySet()
-            bonded.filter { it.address !in whitelist }.toList()
-        } catch (e: Exception) { emptyList() }
-    }
-
     /**
      * 页面回到前台时调用：确保 HID 代理与注册仍然有效，失效则自动重建。
      * 解决“动不动就未就绪、必须退出重进”的问题。
@@ -840,13 +829,6 @@ object HidRemoteManager {
         }, mouseIntervalMs)
     }
 
-    fun sendScroll(amount: Int) {
-        sendHandler.post {
-            wakeIfIdle()
-            sendMouseDelta(currentButtons, 0, 0, amount)
-        }
-    }
-
     /** 同时发送垂直 + 水平滚动（方向键盘中心滚轮用）。 */
     fun sendScroll2(v: Int, h: Int) {
         if (v == 0 && h == 0) return
@@ -1152,14 +1134,6 @@ object HidRemoteManager {
         if (index !in 0..19) return
         val bit = 1 shl index
         gpButtons.updateAndGet { cur -> if (pressed) cur or bit else cur and bit.inv() }
-        sendGamepadNow()
-    }
-
-    /** 十字键方向（标准 HID D-pad）：0 上、2 右、4 下、6 左；1/3/5/7 斜向；15 = 居中。 */
-    fun gamepadHat(direction: Int) {
-        val next = direction.coerceIn(0, 15)
-        if (next == gpHat) return
-        gpHat = next
         sendGamepadNow()
     }
 

@@ -30,6 +30,7 @@ import androidx.compose.ui.zIndex
 import com.justl.bluetoothremote.CanvasChild
 import com.justl.bluetoothremote.ControlPage
 import com.justl.bluetoothremote.ItemKind
+import com.justl.bluetoothremote.PageGrid
 import com.justl.bluetoothremote.SettingsStore
 import com.justl.bluetoothremote.ui.theme.*
 import kotlin.math.abs
@@ -72,8 +73,9 @@ internal fun FreeformCanvas(
         val areaHPx = with(LocalDensity.current) { areaH.toPx() }.coerceAtLeast(1f)
         val outer = LocalCanvasRotation.current
 
-        // 编辑态铺一层很淡的点阵，方便判断相对位置；运行态保持纯黑不打扰
-        if (editing) DotGrid(Modifier.matchParentSize())
+        // 编辑态铺一层很淡的点阵，方便判断相对位置；运行态保持纯黑不打扰。
+        // 自由画布 1 格 = 画布宽 / 10（网格 1 格 = 自由 2 格线性，画布共 5 网格格 = 10 自由格）。
+        if (editing) DotGrid(Modifier.matchParentSize(), areaW / 10f)
 
         if (draft.isEmpty()) {
             Box(
@@ -138,20 +140,20 @@ internal fun FreeformCanvas(
     }
 }
 
-/** 编辑态的参考点阵：间距 28dp，很淡，只用来判断相对位置。 */
+/** 编辑态的参考点阵：间距 = 自由画布 1 格（[step]），稍亮一些，方便编辑时对齐参考。 */
 @Composable
-private fun DotGrid(modifier: Modifier) {
-    val color = Color.White.copy(alpha = 0.055f)
+private fun DotGrid(modifier: Modifier, step: Dp) {
+    val color = Color.White.copy(alpha = 0.16f)
     Canvas(modifier) {
-        val step = 28.dp.toPx()
-        var y = step / 2f
+        val stepPx = step.toPx()
+        var y = stepPx / 2f
         while (y < size.height) {
-            var x = step / 2f
+            var x = stepPx / 2f
             while (x < size.width) {
-                drawCircle(color = color, radius = 1.3f, center = Offset(x, y))
-                x += step
+                drawCircle(color = color, radius = 1.6f, center = Offset(x, y))
+                x += stepPx
             }
-            y += step
+            y += stepPx
         }
     }
 }
@@ -183,10 +185,10 @@ private fun FreeChild(
 
     // 显示状态就是「位置 + 尺寸」本身，拖动 / 缩放期间就地更新，松手直接提交。
     // 不用「基准坐标 + 像素偏移」两套值，避免提交后基准还没来得及刷新、松手回跳一帧。
-    var curX by remember { mutableStateOf(child.x) }
-    var curY by remember { mutableStateOf(child.y) }
-    var curW by remember { mutableStateOf(child.w) }
-    var curH by remember { mutableStateOf(child.h) }
+    var curX by remember { mutableFloatStateOf(child.x) }
+    var curY by remember { mutableFloatStateOf(child.y) }
+    var curW by remember { mutableFloatStateOf(child.w) }
+    var curH by remember { mutableFloatStateOf(child.h) }
     var resizing by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
 
@@ -209,6 +211,14 @@ private fun FreeChild(
     val hDp = areaH * curH
     val leftPx = with(density) { (areaW * (curX - curW / 2f)).toPx() }
     val topPx = with(density) { (areaH * (curY - curH / 2f)).toPx() }
+    // 自由画布 1 格的像素宽：网格 1 格 = 自由 2 格线性，画布共 5 网格格 = 10 自由格。
+    val cellPx = with(density) { (areaW / 10f).toPx() }.coerceAtLeast(1f)
+
+    // 统一基线：外框跟随画布旋转，内容层 -outer 补偿保持正立。
+    // 带滚动条触控板下限是正方形（5×5 格），横屏交换宽高后尺寸不变，滚动条自然在右侧，
+    // 不再需要旋转抵消 hack（历史 bug 根源）。编辑/运行态一致。
+    val frameRot = 0f
+    val innerRot = -outer
 
     val gesture = if (!editing) Modifier else Modifier.pointerInput(
         child.kind,
@@ -248,7 +258,7 @@ private fun FreeChild(
                 val ldy = d.y
                 moved += abs(ldx) + abs(ldy)
                 if (resizingThis) {
-                    val (minW, minH) = CanvasChild.minSize(latestChild.kind)
+                    val (minW, minH) = CanvasChild.minSize(latestChild.kind, latestChild.showScroll)
                     accX += ldx / areaWPx
                     accY += ldy / areaHPx
                     val nw = (baseW + accX).coerceIn(minW, (1f - left).coerceAtLeast(minW))
@@ -285,6 +295,7 @@ private fun FreeChild(
             .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) }
             .size(wDp, hDp)
             .zIndex(if (resizing || dragging) 100f else 0f)
+            .graphicsLayer { rotationZ = frameRot }
             .then(
                 if (editing) {
                     Modifier.border(
@@ -297,21 +308,22 @@ private fun FreeChild(
             .then(gesture),
         contentAlignment = Alignment.Center
     ) {
-        // 内容反向补偿外层旋转：外框位置 / 大小不动，图标与文字正立
-        val rot = -outer
-        val contentW = if (rot == 0f) wDp else hDp
-        val contentH = if (rot == 0f) hDp else wDp
-        CompositionLocalProvider(LocalCanvasRotation provides outer + rot) {
+        // 内容反向补偿外层旋转：外框位置 / 大小不动，图标与文字正立。
+        // 所有组件统一走基线：竖屏不交换宽高，横屏 +90° 补偿并交换宽高。
+        val contentW = if (innerRot == 0f) wDp else hDp
+        val contentH = if (innerRot == 0f) hDp else wDp
+        CompositionLocalProvider(LocalCanvasRotation provides outer + frameRot + innerRot) {
             Box(
                 Modifier
                     .requiredSize(contentW, contentH)
-                    .graphicsLayer { rotationZ = rot },
+                    .graphicsLayer { rotationZ = innerRot },
                 contentAlignment = Alignment.Center
             ) {
                 ChildContent(
                     child = child,
                     w = contentW,
                     h = contentH,
+                    unitPx = cellPx,
                     interactive = !editing,
                     settings = settings,
                     nav = nav,
@@ -347,6 +359,7 @@ private fun ChildContent(
     child: CanvasChild,
     w: Dp,
     h: Dp,
+    unitPx: Float,
     interactive: Boolean,
     settings: SettingsStore,
     nav: NavActions,
@@ -355,6 +368,9 @@ private fun ChildContent(
     onAirActiveChange: (Boolean) -> Unit,
     onSplitCommit: (Float) -> Unit
 ) {
+    // 触控板分隔条拖动期间的本地预览值：拖动时逐帧更新、UI 无极跟随，松手才写回数据层。
+    // 上一次留空 onPreview 导致拖动中比例不动、只有松手才跳变，看起来像不能连续调节。
+    var previewSplit by remember { mutableStateOf<Float?>(null) }
     ItemContent(
         kind = child.kind,
         action = child.action,
@@ -365,18 +381,28 @@ private fun ChildContent(
         nav = nav,
         onTap = onTap,
         touchpad = {
-            // 画布无固定网格，触控板占比夹在 0.45..0.92：保证触控板够大、滚动条不至于消失
+            // 比例约束按「内容层实际宽度像素 ÷ 自由画布 1 格像素」算跨度。
+            // 自由画布 1 格 = 画布宽 / 10（网格 1 格 = 自由 2 格）。
+            // 横屏内容层交换宽高后，用 child.w（逻辑宽比例）换算会偏，滚动条守不住 1 格、
+            // 触控板也守不住 4 格最小宽度；用真实像素算则横竖屏完全一致。
+            val density = LocalDensity.current
+            val contentWPx = with(density) { w.toPx() }
+            val (minRatio, maxRatio) = CanvasChild.padRatioRange(
+                contentWPx, unitPx, freeform = true
+            )
+            val shown = (previewSplit ?: child.split).coerceIn(minRatio, maxRatio)
             TouchpadGroup(
                 settings = settings,
-                padRatio = child.split,
+                padRatio = shown,
                 showScroll = child.showScroll,
                 editing = !interactive,
                 onTap = onTap,
                 airActive = airActive,
                 onAirActiveChange = onAirActiveChange,
-                minRatio = 0.45f, maxRatio = 0.92f,
-                onPreview = {},
-                onCommit = onSplitCommit
+                minRatio = minRatio, maxRatio = maxRatio,
+                onPreview = { previewSplit = it },
+                onCommit = { onSplitCommit(it.coerceIn(minRatio, maxRatio)); previewSplit = null },
+                onFinish = { previewSplit = null }
             )
         }
     )

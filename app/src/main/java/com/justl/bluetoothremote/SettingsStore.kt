@@ -42,70 +42,6 @@ class SettingsStore(context: Context) {
     private val _scrollHaptic = MutableStateFlow(bool("scrollHapticOn", true))
     val scrollHaptic: StateFlow<Boolean> = _scrollHaptic.asStateFlow()
 
-    /** 触控板内滚动条的宽度（dp）。 */
-    private val _scrollStripWidth = MutableStateFlow(float("scrollStripWidth", 65f))
-    val scrollStripWidth: StateFlow<Float> = _scrollStripWidth.asStateFlow()
-
-    // ---------- 横屏三栏布局 ----------
-    /** 区域 key：ctrl=音量+方向键盘、keys=按键网格、pad=触控板+滚动条。 */
-    object LandscapeZone {
-        const val CTRL = "ctrl"
-        const val KEYS = "keys"
-        const val PAD = "pad"
-        val DEFAULT_ORDER = listOf(CTRL, KEYS, PAD)
-    }
-
-    /** 横屏三栏顺序，"ctrl,keys,pad" 等逗号分隔；非法/缺失时回退默认。 */
-    private val _landscapeOrder = MutableStateFlow(
-        prefs.getString("landscapeOrder", null)?.split(",")?.filter { it in LandscapeZone.DEFAULT_ORDER }
-            ?.takeIf { it.size == 3 && it.toSet().size == 3 } ?: LandscapeZone.DEFAULT_ORDER
-    )
-    val landscapeOrder: StateFlow<List<String>> = _landscapeOrder.asStateFlow()
-
-    /** 横屏三栏宽度权重，按 [landscapeOrder] 的顺序排列，默认 1:1:1.5。 */
-    private val _landscapeWeights = MutableStateFlow(
-        prefs.getString("landscapeWeights", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }
-            ?.takeIf { it.size == 3 } ?: listOf(1f, 1f, 1.5f)
-    )
-    val landscapeWeights: StateFlow<List<Float>> = _landscapeWeights.asStateFlow()
-
-    fun setLandscapeOrder(order: List<String>) {
-        if (order.size != 3 || order.toSet().size != 3 || !order.all { it in LandscapeZone.DEFAULT_ORDER }) return
-        // 宽度权重跟区域走，不跟位置走：换位后每个区域保留自己的宽度，
-        // 否则 weights 仍按旧顺序解释，分隔条调整的就是错误的区域（表现为「换位后失效」）。
-        val oldOrder = _landscapeOrder.value
-        val oldWeights = _landscapeWeights.value
-        val newWeights = order.map { zone ->
-            val i = oldOrder.indexOf(zone)
-            oldWeights.getOrNull(i) ?: 1f
-        }
-        _landscapeOrder.value = order
-        _landscapeWeights.value = newWeights
-        save {
-            putString("landscapeOrder", order.joinToString(","))
-            putString("landscapeWeights", newWeights.joinToString(","))
-        }
-    }
-
-    /** 与某区域相邻的两栏之间调整分界：把 [zone] 与右侧区域的宽度按 delta 比例重新分配。 */
-    fun setLandscapeWeightsAt(index: Int, leftW: Float, rightW: Float) {
-        val cur = _landscapeWeights.value.toMutableList()
-        if (index !in 0..1 || index + 1 !in cur.indices) return
-        cur[index] = leftW.coerceIn(0.5f, 3f)
-        cur[index + 1] = rightW.coerceIn(0.5f, 3f)
-        _landscapeWeights.value = cur
-        save { putString("landscapeWeights", cur.joinToString(",")) }
-    }
-
-    fun resetLandscapeLayout() {
-        _landscapeOrder.value = LandscapeZone.DEFAULT_ORDER
-        _landscapeWeights.value = listOf(1f, 1f, 1.5f)
-        save {
-            putString("landscapeOrder", LandscapeZone.DEFAULT_ORDER.joinToString(","))
-            putString("landscapeWeights", "1.0,1.0,1.5")
-        }
-    }
-
     // ---------- 飞鼠（陀螺仪指向） ----------
     private val _airMouse = MutableStateFlow(bool("airMouse", false))
     val airMouse: StateFlow<Boolean> = _airMouse.asStateFlow()
@@ -185,7 +121,7 @@ class SettingsStore(context: Context) {
     /** 一次性迁移标记：演示模板改用独立音量键并重排。 */
     private val PRESENTER_LAYOUT_KEY = "template_presenter_layout_v1"
 
-    /** 一次性迁移标记：游戏模板改成全屏画布页（手柄排布，脱离网格）。 */
+    /** 一次性迁移标记：游戏模板改成自由画布页（手柄排布，脱离网格）。 */
     private val GAME_FREEFORM_KEY = "template_game_freeform_v8"
 
     /** 一次性迁移标记：摇杆拆成「左摇杆 / 右摇杆 / 方向键摇杆 / WASD 摇杆」独立组件。 */
@@ -281,7 +217,7 @@ class SettingsStore(context: Context) {
         // 摇杆拆分迁移要在游戏模板重建之前跑：老存档里的 JOYSTICK 按旧 mode 还原成
         // 「方向键摇杆 / 左摇杆」，之后再整页替换成新的游戏模板
         if (hadSavedPages) migrateStickKinds()
-        // 游戏模板：改成全屏画布页，按手柄排布
+        // 游戏模板：改成自由画布页，按手柄排布
         ensureGameFreeform()
         // 旧版音量条组件拆成三个独立按键（保留用户已有布局的位置）
         migrateVolumeToKeys()
@@ -487,7 +423,7 @@ class SettingsStore(context: Context) {
     }
 
     /**
-     * 游戏模板改成「横屏手柄」的全屏画布页。
+     * 游戏模板改成「横屏手柄」的自由画布页。
      *
      * v1 曾把游戏页换成竖屏比例的自由排布，横屏用起来是错的；v3 换成
      * 「左右摇杆 + 手柄十字键 + 视图/菜单/主页键」的完整布局；v4 重排左侧竖列
@@ -740,7 +676,7 @@ class SettingsStore(context: Context) {
     /** 基于某页新建自定义页，返回新页 id。 */
     /**
      * 新建空白页并切过去：不复制当前布局，画布上没有任何元素。
-     * [freeform] = true 时直接建成全屏画布页，整页脱离 5×10 网格。
+     * [freeform] = true 时直接建成自由画布页，整页脱离 5×10 网格。
      */
     fun addPage(name: String, freeform: Boolean = false): String {
         val id = "custom_" + System.currentTimeMillis()
@@ -761,12 +697,6 @@ class SettingsStore(context: Context) {
         _pages.value = list
         persistPages()
         if (_activePageId.value == id) setActivePage(list.first().id)
-    }
-
-    /** 重命名页面。 */
-    fun renamePage(id: String, name: String) {
-        val target = _pages.value.find { it.id == id } ?: return
-        updatePage(target.renamed(name.ifBlank { target.name }))
     }
 
     /** 恢复某页到预设初始状态（自定义页恢复为空白画布）。 */
@@ -898,7 +828,7 @@ class SettingsStore(context: Context) {
         }
     }
 
-    /** 全屏画布里的按键摇杆：按子项下标设置某个方向的按键。 */
+    /** 自由画布里的按键摇杆：按子项下标设置某个方向的按键。 */
     fun setFreeChildStickKey(index: Int, dir: Int, keyCode: Int) {
         if (dir !in 0..3 || keyCode <= 0) return
         mutateActive { page ->
@@ -949,7 +879,7 @@ class SettingsStore(context: Context) {
     fun addAction(actionId: String, allowOverflow: Boolean = false): Boolean {
         val action = ButtonAction.fromId(actionId) ?: return false
         val page = _activePage.value
-        // 全屏画布页没有网格：按键直接作为画布里的自由按钮添加
+        // 自由画布页没有网格：按键直接作为画布里的自由按钮添加
         if (page.freeform) return appendFreeChild(ItemKind.KEY, action)
         val spot = firstFreeCell(page) ?: if (allowOverflow) leastOccupiedCell(page) else return false
         val (cx, cy) = spot
@@ -965,17 +895,12 @@ class SettingsStore(context: Context) {
         return true
     }
 
-    /** 退出全屏画布，回到 5×9 网格页（画布里的按钮保留，下次切回时还在）。 */
-    fun exitFreeform() {
-        mutateActive { it.copy(freeform = false) }
-    }
-
-    /** 写回全屏画布的全部子项（拖动 / 缩放 / 增删后调用）。 */
+    /** 写回自由画布的全部子项（拖动 / 缩放 / 增删后调用）。 */
     fun setFreeChildren(children: List<CanvasChild>) {
         mutateActive { it.withFreeChildren(children) }
     }
 
-    /** 更换全屏画布里某个按钮的功能（按画布子项下标定位）。 */
+    /** 更换自由画布里某个按钮的功能（按画布子项下标定位）。 */
     fun setFreeChildAction(index: Int, actionId: String) {
         val action = ButtonAction.fromId(actionId) ?: return
         mutateActive { page ->
@@ -988,7 +913,7 @@ class SettingsStore(context: Context) {
         }
     }
 
-    /** 从全屏画布上删除一个按钮（按子项下标）。 */
+    /** 从自由画布上删除一个按钮（按子项下标）。 */
     fun removeFreeChild(index: Int) {
         mutateActive { page ->
             if (index !in page.freeChildren.indices) return@mutateActive page
@@ -996,12 +921,12 @@ class SettingsStore(context: Context) {
         }
     }
 
-    /** 清空全屏画布里的所有按钮，页面仍然是全屏画布页。 */
+    /** 清空自由画布里的所有按钮，页面仍然是自由画布页。 */
     fun clearFreeChildren() {
         mutateActive { it.withFreeChildren(emptyList()) }
     }
 
-    /** 往全屏画布里添加一个按键或组件，自动落在第一个不重叠的位置。 */
+    /** 往自由画布里添加一个按键或组件，自动落在第一个不重叠的位置。 */
     fun appendFreeChild(kind: ItemKind, action: ButtonAction? = null, mode: Int = 0): Boolean {
         val page = _activePage.value
         if (!page.freeform) return false
@@ -1052,41 +977,43 @@ class SettingsStore(context: Context) {
         }
     }
 
-    /** 网格页触控板：是否显示右侧滚动条。 */
-    fun setItemShowScroll(itemId: String, showScroll: Boolean) {
+    /**
+     * 网格画布触控板：是否显示右侧滚动条。组件总尺寸不受滚动条影响（恒为 2×2 起步），
+     * 滚动条从组件内部右侧划出 0.5 格。打开时把 split 重置为「滚动条恰好 0.5 格」，
+     * 关闭时只切显隐、不改任何尺寸或位置。
+     */
+    fun setItemShowScroll(itemId: String, showScroll: Boolean, landscape: Boolean = false) {
         mutateActive { page ->
             page.withItems(
                 page.items.map {
-                    if (it.id == itemId && it.kind == ItemKind.TOUCHPAD) {
-                        it.copy(showScroll = showScroll)
+                    if (it.id == itemId && it.kind == ItemKind.TOUCHPAD && it.showScroll != showScroll) {
+                        // 宽度不超过 2.5 格不允许开启（关闭总是允许）；横屏宽度看逻辑高 h
+                        if (showScroll && !CanvasChild.canShowScroll(it.w, it.h, false, landscape)) it
+                        else {
+                            val nsplit = if (showScroll)
+                                CanvasChild.splitForMinScroll(it.w, freeform = false) else it.split
+                            it.copy(showScroll = showScroll, split = nsplit)
+                        }
                     } else it
                 }
             )
         }
     }
 
-    /** 全屏画布子项：调整触控板内部的分隔位置（按子项下标定位）。 */
-    fun setFreeChildSplit(index: Int, split: Float) {
+    /** 自由画布子项：触控板是否显示右侧滚动条。组件总尺寸不变，滚动条从内部右侧划出，打开时重置 split。 */
+    fun setFreeChildShowScroll(index: Int, showScroll: Boolean, landscape: Boolean = false) {
         mutateActive { page ->
             if (index !in page.freeChildren.indices) return@mutateActive page
             page.withFreeChildren(
                 page.freeChildren.mapIndexed { i, c ->
-                    if (i == index && c.kind == ItemKind.TOUCHPAD) {
-                        c.copy(split = split.coerceIn(0.2f, 0.95f))
-                    } else c
-                }
-            )
-        }
-    }
-
-    /** 全屏画布子项：触控板是否显示右侧滚动条（按子项下标定位）。 */
-    fun setFreeChildShowScroll(index: Int, showScroll: Boolean) {
-        mutateActive { page ->
-            if (index !in page.freeChildren.indices) return@mutateActive page
-            page.withFreeChildren(
-                page.freeChildren.mapIndexed { i, c ->
-                    if (i == index && c.kind == ItemKind.TOUCHPAD) {
-                        c.copy(showScroll = showScroll)
+                    if (i == index && c.kind == ItemKind.TOUCHPAD && c.showScroll != showScroll) {
+                        // 宽度不足 5 格不允许开启（关闭总是允许）；横屏宽度看逻辑高 h
+                        if (showScroll && !CanvasChild.canShowScroll(c.w, c.h, true, landscape)) c
+                        else {
+                            val nsplit = if (showScroll)
+                                CanvasChild.splitForMinScroll(c.w, freeform = true) else c.split
+                            c.copy(showScroll = showScroll, split = nsplit)
+                        }
                     } else c
                 }
             )
@@ -1101,26 +1028,28 @@ class SettingsStore(context: Context) {
         if (kind == ItemKind.KEY) return false
         // 滚动条已并入触控板，不再单独添加
         if (kind == ItemKind.SCROLL) return false
-        // 全屏画布是整页形态，不是画布里的组件：清空网格元素，整页切成自由摆放。
-        // 之前在全屏画布里摆过的按钮保留，方便临时切回去再切回来。
+        // 自由画布是整页形态，不是画布里的组件：清空网格元素，整页切成自由摆放。
+        // 之前在自由画布里摆过的按钮保留，方便临时切回去再切回来。
         if (kind == ItemKind.FULLCANVAS) {
             mutateActive { it.copy(freeform = true, items = emptyList()) }
             return true
         }
         val page = _activePage.value
         if (page.items.any { it.kind == kind }) return false
-        val cols = kind.defaultCols
-        val rows = kind.defaultRows
+        // 一律以最小形态落地，添加后由用户拖右下角放大；触控板默认不带滚动条，本体最小 2×2。
+        val (cols, rows) = ItemKind.defaultCells(kind)
         val (col, row) = firstFreeBlock(page, cols, rows)
             ?: if (allowOverflow) 0 to 0 else return false
+        val w = cols * PageGrid.CELL_W
+        val h = rows * PageGrid.CELL_H
         val item = PageItem(
             id = "widget_${kind.key}_${System.currentTimeMillis()}",
             kind = kind,
             action = null,
-            cx = PageGrid.cx(col, cols),
-            cy = PageGrid.cy(row, rows),
-            w = cols * PageGrid.CELL_W,
-            h = rows * PageGrid.CELL_H
+            cx = col * PageGrid.CELL_W + w / 2f,
+            cy = row * PageGrid.CELL_H + h / 2f,
+            w = w,
+            h = h
         )
         mutateActive { it.withItems(it.items + item) }
         return true
@@ -1170,14 +1099,17 @@ class SettingsStore(context: Context) {
         return bestX to bestY
     }
 
-    /** 第一块能放下 cols×rows 的空白区域；放不下时返回 null。 */
-    private fun firstFreeBlock(page: ControlPage, cols: Int, rows: Int): Pair<Int, Int>? {
+    /** 第一块能放下 cols×rows 格（可含 0.5 格）的空白区域；放不下时返回 null。 */
+    private fun firstFreeBlock(page: ControlPage, cols: Float, rows: Float): Pair<Int, Int>? {
         val blockW = cols * PageGrid.CELL_W
         val blockH = rows * PageGrid.CELL_H
-        for (row in 0..(PageGrid.ROWS - rows)) {
-            for (col in 0..(PageGrid.COLS - cols)) {
-                val cx = PageGrid.cx(col, cols)
-                val cy = PageGrid.cy(row, rows)
+        // 起始列 / 行必须让整块（含半格）仍落在画布内：col + cols <= COLS
+        val maxCol = (PageGrid.COLS - cols).toInt()
+        val maxRow = (PageGrid.ROWS - rows).toInt()
+        for (row in 0..maxRow) {
+            for (col in 0..maxCol) {
+                val cx = col * PageGrid.CELL_W + blockW / 2f
+                val cy = row * PageGrid.CELL_H + blockH / 2f
                 if (!PageLayout.isOccupied(page.items, null, cx, cy, blockW, blockH)) return col to row
             }
         }
@@ -1201,7 +1133,6 @@ class SettingsStore(context: Context) {
         save { putFloat("scrollSpeed", fixed) }
     }
     fun setNaturalScroll(v: Boolean) { _naturalScroll.value = v; save { putBoolean("naturalScroll", v) } }
-    fun setScrollStripWidth(v: Float) { _scrollStripWidth.value = v; save { putFloat("scrollStripWidth", v) } }
     fun setScrollHaptic(v: Boolean) { _scrollHaptic.value = v; save { putBoolean("scrollHapticOn", v) } }
     fun setAirMouse(v: Boolean) { _airMouse.value = v; save { putBoolean("airMouse", v) } }
     fun setAirMouseSensitivity(v: Float) { _airMouseSensitivity.value = v; save { putFloat("airMouseSensPct", v) } }
@@ -1227,7 +1158,7 @@ class SettingsStore(context: Context) {
         save {
             putBoolean("vibrateOnTap", true); putFloat("pointerSpeed", 80f); putFloat("scrollSpeed", 80f)
             putBoolean("pointerInertia", true)
-            putBoolean("naturalScroll", false); putFloat("scrollStripWidth", 65f); putBoolean("scrollHapticOn", true)
+            putBoolean("naturalScroll", false); putBoolean("scrollHapticOn", true)
             putBoolean("airMouse", false); putFloat("airMouseSensPct", 80f)
             putBoolean("airMouseInvertX", false); putBoolean("airMouseInvertY", false)
             putBoolean("keyVibrate", true)
@@ -1236,15 +1167,12 @@ class SettingsStore(context: Context) {
             putBoolean("allowRotation", true); putBoolean("startFullscreen", true)
             putBoolean("reconnectOnStart", true)
             putBoolean("keepAwake", false); putBoolean("burnSafe", false)
-            // 横屏三栏顺序 / 宽度一并恢复默认（提示中已明确会清除布局）
-            putString("landscapeOrder", LandscapeZone.DEFAULT_ORDER.joinToString(","))
-            putString("landscapeWeights", "1.0,1.0,1.5")
             remove(PAGES_KEY)
             remove(ACTIVE_PAGE_KEY)
         }
         _vibrateOnTap.value = true; _pointerSpeed.value = 80f; _scrollSpeed.value = 80f
         _pointerInertia.value = true
-        _naturalScroll.value = false; _scrollStripWidth.value = 65f; _scrollHaptic.value = true
+        _naturalScroll.value = false; _scrollHaptic.value = true
         _airMouse.value = false; _airMouseSensitivity.value = 80f
         _airMouseInvertX.value = false; _airMouseInvertY.value = false
         _keyVibrate.value = true
@@ -1253,8 +1181,6 @@ class SettingsStore(context: Context) {
         _allowRotation.value = true; _startFullscreen.value = true
         _reconnectOnStart.value = true
         _keepAwake.value = false; _burnSafe.value = false
-        _landscapeOrder.value = LandscapeZone.DEFAULT_ORDER
-        _landscapeWeights.value = listOf(1f, 1f, 1.5f)
         _pages.value = ControlPage.BUILT_IN
         _activePageId.value = ControlPage.PC.id
         _activePage.value = ControlPage.PC

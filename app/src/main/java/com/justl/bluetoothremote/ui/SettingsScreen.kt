@@ -137,7 +137,6 @@ fun SettingsScreen(settings: SettingsStore) {
                     Text(
                         "• 自建页面全部删除，内置页面还原为初始模板\n" +
                         "• 每个按键与组件的位置、大小恢复到默认布局\n" +
-                        "• 横屏三栏的顺序与宽度恢复默认\n" +
                         "• 所有速度、灵敏度与开关回到初始状态",
                         color = TextSecondary, fontSize = 13.sp
                     )
@@ -534,6 +533,7 @@ private fun saveQrToGallery(context: Context): Boolean {
         val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             ?: return false
         val ok = context.contentResolver.openOutputStream(uri)?.use { out ->
+            @Suppress("ResourceType") // 同一图片还需供 painterResource 使用，不能移到 raw
             context.resources.openRawResource(R.drawable.donate_qr).use { it.copyTo(out) }
             true
         } ?: false

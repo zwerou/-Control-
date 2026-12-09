@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.justl.bluetoothremote.ButtonAction
+import com.justl.bluetoothremote.CanvasChild
 import com.justl.bluetoothremote.ControlPage
 import com.justl.bluetoothremote.HidConstants
 import com.justl.bluetoothremote.HidRemoteManager
@@ -145,18 +146,20 @@ internal fun resizeBox(
     val curCols = (item.w / PageGrid.CELL_W).coerceAtLeast(0.5f)
     val curRows = (item.h / PageGrid.CELL_H).coerceAtLeast(0.5f)
 
-    // 各类组件的最小尺寸：方向键盘 2×2，触控板整体至少 3×2（内部再保证触控板 2 格、滚动条半格）。
+    // 各类组件的最小尺寸：方向键盘 2×2。
+    // 触控板不开滚动条最小 2×2；打开后下限 2.5×2.5（开启门槛「> 2.5 格」与下限自洽：
+    // 先在大于 2.5 格时开启，之后仍可缩回 2.5 这个下限形态）。
     // 音量条只要求「容积 ≥ 3 格」而不按当前形态锁方向：横条(3×1)与竖条(1×3)可以
     // 直接沿对角线拖动互相切换，中途允许 2×1 这类临时小尺寸，松手时再补足到 3 格。
     val minCols = when {
-        item.kind.isDpad || item.kind.isStick -> 2
-        item.kind == ItemKind.TOUCHPAD -> 3
-        else -> 1
+        item.kind.isDpad || item.kind.isStick -> 2f
+        item.kind == ItemKind.TOUCHPAD -> if (item.showScroll) 2.5f else 2f
+        else -> 1f
     }
     val minRows = when {
-        item.kind.isDpad || item.kind.isStick -> 2
-        item.kind == ItemKind.TOUCHPAD -> 2
-        else -> 1
+        item.kind.isDpad || item.kind.isStick -> 2f
+        item.kind == ItemKind.TOUCHPAD -> if (item.showScroll) 2.5f else 2f
+        else -> 1f
     }
 
     // 手指位移换算成格数变化
@@ -218,16 +221,20 @@ internal fun resizeBox(
     // 但后半段轻微回拖让累计位移变成负数，就会被 floor 成 2 格——
     // 表现就是「明明停在 3×2，松手却吸成 2×2」。
     if (snap) {
-        fun snapAxis(v: Float, d: Float, lo: Int): Float {
+        fun snapAxis(v: Float, d: Float, lo: Float): Float {
+            // 恒定整格吸附：只有 1、2、3… 才是吸附档位。
+            // 早期按下限含半格（触控板 2.5）把粒度降成 0.5，结果 3.3 格会被吸到 3.5
+            // 这类非整格位置——「不是整格也会吸附」。半格只保留为下限保底：吸附到整格后
+            // 再由 coerceAtLeast(lo) 抬回 2.5，保证带滚动条的触控板最小形态不被吞掉。
             val base = floor(v)
             val frac = v - base
             val n = when {
-                frac >= 0.65f -> base + 1f      // 已明显进入下一格，直接进位
-                frac <= 0.35f -> base           // 明显不足一格，退回
+                frac >= 0.65f -> base + 1f      // 已明显进入下一档，直接进位
+                frac <= 0.35f -> base           // 明显不足一档，退回
                 d >= 0f -> base + 1f            // 正中间才看拖动方向
                 else -> base
             }
-            return n.coerceAtLeast(lo.toFloat())
+            return n.coerceAtLeast(lo)
         }
         var c: Float
         var r: Float
@@ -318,9 +325,9 @@ internal fun Modifier.splitHandle(
                 val cell = latestCell
                 if (w <= 0f || cell <= 0f) return@awaitEachGesture
 
-                // 触控板至少 2 格、滚动条至少半格
-                val lo = (2f * cell / w).coerceIn(0.05f, 0.92f)
-                val hi = (1f - 0.5f * cell / w).coerceIn(lo, 0.95f)
+                // 与 TouchpadGroup 共用同一套约束：按「内容层实际宽度像素 ÷ 一格像素」算跨度，
+                // 触控板至少 2 格、滚动条精确 0.5 格，横竖屏一致。
+                val (lo, hi) = CanvasChild.padRatioRange(w, cell, freeform = false)
                 val startRatio = (if (drag.splitId == cur.id) drag.splitRatio else cur.split)
                     .coerceIn(lo, hi)
                 drag.beginSplit(cur.id, startRatio)
@@ -445,7 +452,7 @@ internal class ResizeGesture {
 }
 
 /**
- * 右下角缩放把手 —— 与全屏画布的编辑手柄统一样式：
+ * 右下角缩放把手 —— 与自由画布的编辑手柄统一样式：
  * 15dp 圆角方块（5dp 圆角）+ 强调色 85% 实底 + 白色半透明描边，不画箭头，尽量不遮挡内容。
  * 拖动手势由调用方通过 [modifier]（[resizeHandle]）注入。
  */

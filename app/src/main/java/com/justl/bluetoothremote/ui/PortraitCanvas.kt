@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.justl.bluetoothremote.ButtonAction
+import com.justl.bluetoothremote.CanvasChild
 import com.justl.bluetoothremote.ControlPage
 import com.justl.bluetoothremote.HidConstants
 import com.justl.bluetoothremote.HidRemoteManager
@@ -100,7 +101,7 @@ internal fun PortraitCanvas(
     // 横屏时铺满整个可用区域：行列数、归一化坐标都不变，只是格子按宽高各自计算（不再强制正方形）
     stretch: Boolean = false
 ) {
-    // 全屏画布页：整页脱离 5×10 网格，直接铺满并自由摆放
+    // 自由画布页：整页脱离 5×10 网格，直接铺满并自由摆放
     if (page.freeform) {
         FreeformCanvas(
             page = page,
@@ -140,7 +141,10 @@ internal fun PortraitCanvas(
             val canvasHDp = with(LocalDensity.current) { gridH.toDp() }
 
             if (edit != null) {
-                EditBackdrop(originX, originY, cellW, cellH, cols, rows, Modifier.matchParentSize())
+                EditBackdrop(
+                    originX, originY, cellW, cellH,
+                    modifier = Modifier.matchParentSize(), cols = cols, rows = rows
+                )
             }
 
             // 空白页给一句引导，避免新建后面对整屏网格不知道下一步
@@ -296,7 +300,8 @@ internal fun ItemHost(
     val dx = if (dragging) drag!!.dx else 0f
     val dy = if (dragging) drag!!.dy else 0f
     // 吸附后的落点状态：空位 / 可与压住的元素互换 / 放不下，描边颜色跟着变
-    val dropState = if (dragging && canvasW > 0f && canvasH > 0f) {        val targetLeft = snapToCellX(item.cx - item.w / 2f + dx / canvasW)
+    val dropState = if (dragging && canvasW > 0f && canvasH > 0f) {
+        val targetLeft = snapToCellX(item.cx - item.w / 2f + dx / canvasW)
             .coerceIn(0f, 1f - item.w)
         val targetTop = snapToCellY(item.cy - item.h / 2f + dy / canvasH)
             .coerceIn(0f, 1f - item.h)
@@ -332,12 +337,25 @@ internal fun ItemHost(
     val liftScaleX = if (dragging) (1f + liftInset / wDp).coerceAtMost(1.07f) else 1f
     val liftScaleY = if (dragging) (1f + liftInset / hDp).coerceAtMost(1.07f) else 1f
 
+    // 统一基线：外框始终跟随画布旋转，内容层 +90° 补偿并保持正立。
+    // 带滚动条触控板的下限是正方形（网格 2.5×2.5 / 画布 5×5 格），横屏旋转后宽高交换仍是同尺寸，
+    // 内容层补偿后滚动条自然落在屏幕右侧——不再需要单独的旋转抵消 hack（那正是历史 bug 的根源）。
+    val outerRotation = LocalCanvasRotation.current
+    val frameRot = 0f
+    val innerRot = if (contentRotation != 0f) contentRotation else -outerRotation
+    // 内容层尺寸：竖屏不交换；横屏交换宽高后配合内容补偿，视觉恢复正立。
+    val contentW = if (innerRot == 0f) wDp else hDp
+    val contentH = if (innerRot == 0f) hDp else wDp
+    // 拖动 / 缩放位移植到 leftPx/topPx（逻辑画布坐标），只取决于画布角 outerRotation。
+    // 只给「内容层」传净旋转（画布 + 内容补偿），供触控板光标 / 分隔条按正立方向换算。
+    val contentRotationNet = outerRotation + frameRot + innerRot
     Box(
         Modifier
             .offset { IntOffset((leftPx + dx).roundToInt(), (topPx + dy).roundToInt()) }
             .size(wDp, hDp)
             .zIndex(if (dragging || resizing) 100f else 0f)
             .graphicsLayer {
+                rotationZ = frameRot
                 scaleX = liftScaleX
                 scaleY = liftScaleY
                 alpha = if (dragging) 0.97f else 1f
@@ -345,27 +363,16 @@ internal fun ItemHost(
             .canvasEdit(item, edit, canvasW, canvasH),
         contentAlignment = Alignment.Center
     ) {
-        // 外框位置/大小不动，内容反向补偿外层旋转，使图标与文字在屏幕上保持正立。
-        // 外层转了 -90° 后，外框在屏幕上的宽高本身是交换过的，所以内容层也要按交换后的
-        // 宽高布局，再转 +90°，净旋转为 0 时才与外框严丝合缝。
-        // 必须用 requiredSize：交换后的宽常大于父约束，用 size 会被压小，
-        // 表现为组件缩在框中间、上下（或左右）各空一块。
-        val outerRotation = LocalCanvasRotation.current
-        val rot = if (contentRotation != 0f) contentRotation else -outerRotation
-        val contentW = if (rot == 0f) wDp else hDp
-        val contentH = if (rot == 0f) hDp else wDp
-        val contentWPx = with(density) { contentW.toPx() }
-        // 内容层的旋转与外层抵消，净旋转为 0：分隔条等用物理坐标的手势必须按「净角度」换算
-        CompositionLocalProvider(
-            LocalCanvasRotation provides outerRotation + rot
-        ) {
+        // 内容层净旋转 = 画布 + 外框抵消 + 内容补偿 = 屏幕实际角度（恒 0°，正立）。
+        // 触控板的光标与分隔条手势都在这个正立坐标里，按净旋转换算。
+        CompositionLocalProvider(LocalCanvasRotation provides contentRotationNet) {
             Box(
                 Modifier
                     .requiredSize(contentW, contentH)
-                    .graphicsLayer { rotationZ = rot },
+                    .graphicsLayer { rotationZ = innerRot },
                 contentAlignment = Alignment.Center
             ) {
-        when (item.kind) {
+                when (item.kind) {
             ItemKind.KEY -> item.action?.let { action ->
                 KeyTile(
                     action = action,
@@ -398,42 +405,28 @@ internal fun ItemHost(
                 stickKeys = item.stickKeys
             )
 
-            // 全屏画布是页面形态，不会作为网格元素出现
+            // 自由画布是页面形态，不会作为网格元素出现
             ItemKind.FULLCANVAS -> Unit
 
             ItemKind.TOUCHPAD -> {
-                // 触控板 + 滚动条合并成一个组件：左侧触控板，右侧滚动条，
-                // 中间的分隔线只在编辑态出现，可以拖动改变两者占比。
-                val minPad = 2f * PageGrid.CELL_W / itemW
-                val maxPad = 1f - 0.5f * PageGrid.CELL_W / itemW
-                val rawSplit = if (drag?.splitId == item.id) drag!!.splitRatio else item.split
-                val splitFrac = rawSplit.coerceIn(minPad.coerceAtMost(maxPad), maxPad)
-
-                // 排列始终是「左触控板 · 右滚动条」：横屏只是整块画布转 90°、内容再转回来，
-                // 净旋转为 0，视觉左右与竖屏一致，不需要调换顺序。
-                //
-                // 滚动条的绝对宽度必须和竖屏一致：竖屏内容层宽 = wDp，横屏被换成 hDp，
-                // 直接按比例分会让滚动条跟着变粗。这里把「占竖屏宽度的比例」换算成
-                // 「占当前内容宽度的比例」再布局，两种方向下滚动条像素宽度就一样了。
-                val gapDp = 2.dp
-                val widthScale = if (wDp.value > 0f) contentW.value / wDp.value else 1f
-                val toContentRatio = { s: Float -> 1f - (1f - s) / widthScale }
-                val toSplitRatio = { r: Float -> 1f - (1f - r) * widthScale }
-
-                // 触控板至少 2 格、滚动条最多半格。格子边长要按「内容层宽轴」取：
-                // 横屏时内容层宽度对应的是竖屏的高度方向，边长是 CELL_H 而不是 CELL_W，
-                // 沿用竖屏比例算出来的下限会偏小，能把触控板一路拖到不足 2 格。
-                val cellPx = with(density) {
-                    val cell = if (outerRotation == 0f) canvasWDp * PageGrid.CELL_W
-                    else canvasHDp * PageGrid.CELL_H
-                    cell.toPx()
+                // 比例约束按「内容层实际宽度像素 ÷ 一格边长」算跨度。
+                // 横屏时内容层交换宽高，contentW 对应的是逻辑「高」方向，用逻辑宽去换算
+                // 会把跨度算大 / 算小，触控板 2 格的最小宽度就守不住了。这里统一用真实像素，
+                // 横竖屏得到的触控板 / 滚动条物理宽度完全一致。
+                val contentWPx = with(density) { contentW.toPx() }
+                val unitPx = with(density) {
+                    minOf(
+                        canvasWDp / PageGrid.COLS.toFloat(),
+                        canvasHDp / PageGrid.ROWS.toFloat()
+                    ).toPx()
                 }
-                val minContentRatio = (2f * cellPx / contentWPx).coerceIn(0.05f, 0.92f)
-                val maxContentRatio = (1f - 0.5f * cellPx / contentWPx)
-                    .coerceIn(minContentRatio, 0.95f)
-                // 横屏换算后再夹一次：宁可滚动条窄一点，也不让触控板小于 2 格
-                val padWeight = toContentRatio(splitFrac).coerceIn(minContentRatio, maxContentRatio)
+                val (minRatio, maxRatio) = CanvasChild.padRatioRange(
+                    contentWPx, unitPx, freeform = false
+                )
+                val rawSplit = if (drag?.splitId == item.id) drag!!.splitRatio else item.split
+                val padWeight = rawSplit.coerceIn(minRatio, maxRatio)
 
+                // 排列始终是「左触控板 · 右滚动条」：内容层净旋转为 0，视觉左右与竖屏一致。
                 TouchpadGroup(
                     settings = settings,
                     padRatio = padWeight,
@@ -442,18 +435,11 @@ internal fun ItemHost(
                     onTap = onTap,
                     airActive = airActive,
                     onAirActiveChange = onAirActiveChange,
-                    minRatio = minContentRatio,
-                    maxRatio = maxContentRatio,
-                    gapDp = gapDp,
-                    onStart = { drag?.beginSplit(item.id, splitFrac) },
-                    // 共用组件回传的是「当前内容坐标系」比例，换算回存储比例再交给 drag 预览 / 落库
-                    onPreview = { drag?.updateSplit(toSplitRatio(it)) },
-                    onCommit = {
-                        edit!!.onCommitSplit(
-                            item,
-                            toSplitRatio(it).coerceIn(minPad.coerceAtMost(maxPad), maxPad)
-                        )
-                    },
+                    minRatio = minRatio,
+                    maxRatio = maxRatio,
+                    onStart = { drag?.beginSplit(item.id, padWeight) },
+                    onPreview = { drag?.updateSplit(it) },
+                    onCommit = { edit!!.onCommitSplit(item, it.coerceIn(minRatio, maxRatio)) },
                     onFinish = { drag?.endSplit() }
                 )
             }

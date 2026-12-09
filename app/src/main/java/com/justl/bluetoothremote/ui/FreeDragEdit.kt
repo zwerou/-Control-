@@ -62,10 +62,6 @@ enum class EditMode { OFF, EDIT }
 /** 长按判定时长：比系统默认的 500ms 短一点，编辑时更跟手。 */
 internal const val LONG_PRESS_MS = 320L
 
-/** 元素最小尺寸：一格。 */
-internal const val MIN_ITEM_W = PageGrid.CELL_W
-internal const val MIN_ITEM_H = PageGrid.CELL_H
-
 /** 吸附到最近一条网格线（左 / 上边缘用）。 */
 internal fun snapToCellX(v: Float): Float =
     (v / PageGrid.CELL_W).roundToInt() * PageGrid.CELL_W
@@ -202,9 +198,9 @@ class EditSession(
     val onRemove: (String) -> Unit,
     /** 打开详情说明（元素左上角的 ? 圆按钮） */
     val onDetail: (PageItem) -> Unit,
-    /** 全屏画布里的按钮要换功能：index 是画布子项下标（这些按钮不在 page.items 里）。 */
+    /** 自由画布里的按钮要换功能：index 是画布子项下标（这些按钮不在 page.items 里）。 */
     val onReplaceFree: (Int, ButtonAction?) -> Unit = { _, _ -> },
-    /** 全屏画布里的按钮轻点：打开详情页，index 是画布子项下标。 */
+    /** 自由画布里的按钮轻点：打开详情页，index 是画布子项下标。 */
     val onDetailFree: (Int) -> Unit = {},
     /** 松手落位：回调新的归一化中心点（已做边界收敛与网格吸附）。目标格被占用时尝试互换。 */
     val onCommitMove: (PageItem, Float, Float) -> DropResult,
@@ -232,65 +228,35 @@ private fun vibratorOf(context: Context): Vibrator? =
 internal fun editLiftHaptic(context: Context) {
     val vib = vibratorOf(context) ?: return
     if (!vib.hasVibrator()) return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 26, 46, 34), -1))
-    } else {
-        @Suppress("DEPRECATION") vib.vibrate(longArrayOf(0, 26, 46, 34), -1)
-    }
+    vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 26, 46, 34), -1))
 }
 
 /** 「放下」反馈：一记很轻的确认脉冲。 */
 internal fun editDropHaptic(context: Context) {
     val vib = vibratorOf(context) ?: return
     if (!vib.hasVibrator()) return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        vib.vibrate(VibrationEffect.createOneShot(14L, 120))
-    } else {
-        @Suppress("DEPRECATION") vib.vibrate(14L)
-    }
+    vib.vibrate(VibrationEffect.createOneShot(14L, 120))
 }
 
-/** 「拒绝」反馈：两声急促短脉冲，提示这个位置已被别的元素占用。 */
 /** 互换成功：两记短脉冲，和普通落位区分开。 */
 internal fun editSwapHaptic(context: Context) {
     val vib = vibratorOf(context) ?: return
     if (!vib.hasVibrator()) return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 20, 40, 26), -1))
-    } else {
-        @Suppress("DEPRECATION") vib.vibrate(longArrayOf(0, 20, 40, 26), -1)
-    }
+    vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 20, 40, 26), -1))
 }
 
+/** 「拒绝」反馈：两声急促短脉冲，提示这个位置已被别的元素占用。 */
 internal fun editBlockedHaptic(context: Context) {
     val vib = vibratorOf(context) ?: return
     if (!vib.hasVibrator()) return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 18, 52, 22), -1))
-    } else {
-        @Suppress("DEPRECATION") vib.vibrate(longArrayOf(0, 18, 52, 22), -1)
-    }
+    vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 18, 52, 22), -1))
 }
 
 /** 「移除」反馈：稍重一点，避免误删后没有感觉。 */
-internal fun editRemoveHaptic(context: Context) {    val vib = vibratorOf(context) ?: return
-    if (!vib.hasVibrator()) return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        vib.vibrate(VibrationEffect.createOneShot(36L, 200))
-    } else {
-        @Suppress("DEPRECATION") vib.vibrate(36L)
-    }
-}
-
-/** 吸附到网格时的轻点反馈，让"对齐了"这件事可感知。 */
-internal fun editSnapHaptic(context: Context) {
+internal fun editRemoveHaptic(context: Context) {
     val vib = vibratorOf(context) ?: return
     if (!vib.hasVibrator()) return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        vib.vibrate(VibrationEffect.createOneShot(8L, 80))
-    } else {
-        @Suppress("DEPRECATION") vib.vibrate(8L)
-    }
+    vib.vibrate(VibrationEffect.createOneShot(36L, 200))
 }
 
 // ==================== 拖动 / 缩放手势 ====================
@@ -439,9 +405,9 @@ internal fun EditBackdrop(
     originY: Float,
     cellW: Float,
     cellH: Float,
+    modifier: Modifier = Modifier,
     cols: Int = PageGrid.COLS,
-    rows: Int = PageGrid.ROWS,
-    modifier: Modifier = Modifier
+    rows: Int = PageGrid.ROWS
 ) {
     Box(
         modifier

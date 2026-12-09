@@ -15,7 +15,6 @@ private data class Palette(
     val bgSurface: Color,
     val bgSurface2: Color,
     val bgElevated: Color,
-    val bgButton: Color,
     val textPrimary: Color,
     val textSecondary: Color,
     val textTertiary: Color,
@@ -34,7 +33,6 @@ private val NormalPalette = Palette(
     bgSurface = Color(0xFF10141C),
     bgSurface2 = Color(0xFF171C27),
     bgElevated = Color(0xFF222938),
-    bgButton = Color(0xFF1C2230),
     textPrimary = Color(0xFFEDF1FA),
     textSecondary = Color(0xFF8B94A9),
     textTertiary = Color(0xFF5A6275),
@@ -57,7 +55,6 @@ private val BurnSafePalette = Palette(
     bgSurface = Color(0xFF10141C),
     bgSurface2 = Color(0xFF171C27),
     bgElevated = Color(0xFF222938),
-    bgButton = Color(0xFF1C2230),
     textPrimary = Color(0xFF6B7280),
     textSecondary = Color(0xFF4E5566),
     textTertiary = Color(0xFF3A404E),
@@ -83,7 +80,6 @@ val BgBase: Color get() = current.bgBase
 val BgSurface: Color get() = current.bgSurface
 val BgSurface2: Color get() = current.bgSurface2
 val BgElevated: Color get() = current.bgElevated
-val BgButton: Color get() = current.bgButton
 
 val TextPrimary: Color get() = current.textPrimary
 val TextSecondary: Color get() = current.textSecondary

@@ -5,16 +5,20 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.flow.collect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +43,34 @@ internal fun vibrateFeedback(context: Context, enabled: Boolean, ms: Long = 12) 
         @Suppress("DEPRECATION") context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
     vib?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+}
+
+/**
+ * 单击类按键的点击：按下瞬间振动、松手才触发点击（发键）。
+ *
+ * Compose 的 clickable 回调在 ACTION_UP 才执行，若把振动写进回调就变成"松手振动"，
+ * 手感滞后。这里改用 interactionSource 监听 PressInteraction.Press（按下那一刻）振动，
+ * 点击回调仍照常发键，按下与松手各司其职。
+ */
+@Composable
+private fun Modifier.pressVibrateClickable(
+    context: Context,
+    enabled: Boolean,
+    onClick: () -> Unit
+): Modifier {
+    val source = remember { MutableInteractionSource() }
+    LaunchedEffect(source, enabled) {
+        source.interactions.collect { interaction ->
+            if (interaction is PressInteraction.Press) {
+                vibrateFeedback(context, enabled, 10)
+            }
+        }
+    }
+    return clickable(
+        interactionSource = source,
+        indication = LocalIndication.current,
+        onClick = onClick
+    )
 }
 
 /**
@@ -155,7 +187,7 @@ fun FloatingKeyboardPanel(settings: SettingsStore, onDismiss: () -> Unit) {
     val rowGap = if (compactKeys) 4.dp else 6.dp
 
     fun press(mod: Int, code: Int) {
-        vibrateFeedback(context, keyVibrate, 10)
+        // 振动已由 pressVibrateClickable 在按下瞬间触发，这里只负责发键
         HidRemoteManager.sendKeyPress(mod, code)
     }
 
@@ -172,14 +204,14 @@ fun FloatingKeyboardPanel(settings: SettingsStore, onDismiss: () -> Unit) {
     PanelScaffold(title = "键盘", onDismiss = onDismiss) {
         // 修饰键
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ModKey("Ctrl", stickyMod and HidReportBuilder.MOD_LEFT_CTRL != 0, Modifier.weight(1f), modH) {
+            ModKey("Ctrl", stickyMod and HidReportBuilder.MOD_LEFT_CTRL != 0, Modifier.weight(1f), modH, context, keyVibrate) {
                 stickyMod = stickyMod xor HidReportBuilder.MOD_LEFT_CTRL
             }
-            ModKey("Shift", shiftOn, Modifier.weight(1f), modH) { shiftOn = !shiftOn }
-            ModKey("Alt", stickyMod and HidReportBuilder.MOD_LEFT_ALT != 0, Modifier.weight(1f), modH) {
+            ModKey("Shift", shiftOn, Modifier.weight(1f), modH, context, keyVibrate) { shiftOn = !shiftOn }
+            ModKey("Alt", stickyMod and HidReportBuilder.MOD_LEFT_ALT != 0, Modifier.weight(1f), modH, context, keyVibrate) {
                 stickyMod = stickyMod xor HidReportBuilder.MOD_LEFT_ALT
             }
-            ModKey("Win", stickyMod and HidReportBuilder.MOD_LEFT_GUI != 0, Modifier.weight(1f), modH) {
+            ModKey("Win", stickyMod and HidReportBuilder.MOD_LEFT_GUI != 0, Modifier.weight(1f), modH, context, keyVibrate) {
                 stickyMod = stickyMod xor HidReportBuilder.MOD_LEFT_GUI
             }
         }
@@ -230,7 +262,7 @@ fun FloatingKeyboardPanel(settings: SettingsStore, onDismiss: () -> Unit) {
                                 onUp = { code?.let { HidRemoteManager.sendKeyUp(it) } }
                             )
                         } else {
-                            KeyCap(label, Modifier.weight(1f), keyH) {
+                            KeyCap(label, Modifier.weight(1f), keyH, context, keyVibrate) {
                                 code?.let { press(mod, it) }
                             }
                         }
@@ -239,15 +271,15 @@ fun FloatingKeyboardPanel(settings: SettingsStore, onDismiss: () -> Unit) {
             }
             // 功能键两行
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                KeyCap("Esc", Modifier.weight(1.2f), keyH) { press(0, HidReportBuilder.KEY_ESC) }
-                KeyCap("Tab", Modifier.weight(1f), keyH) { press(stickyMod, HidReportBuilder.KEY_TAB) }
+                KeyCap("Esc", Modifier.weight(1.2f), keyH, context, keyVibrate) { press(0, HidReportBuilder.KEY_ESC) }
+                KeyCap("Tab", Modifier.weight(1f), keyH, context, keyVibrate) { press(stickyMod, HidReportBuilder.KEY_TAB) }
                 HoldKeyCap("Space", Modifier.weight(3.6f), keyH,
                     onDown = { pressDown(stickyMod, HidReportBuilder.KEY_SPACE) },
                     onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_SPACE) })
                 HoldKeyCap("⌫", Modifier.weight(1.2f), keyH,
                     onDown = { pressDown(stickyMod, HidReportBuilder.KEY_BACKSPACE) },
                     onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_BACKSPACE) })
-                KeyCap("Enter", Modifier.weight(1.4f), keyH) { press(stickyMod, HidReportBuilder.KEY_ENTER) }
+                KeyCap("Enter", Modifier.weight(1.4f), keyH, context, keyVibrate) { press(stickyMod, HidReportBuilder.KEY_ENTER) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 HoldKeyCap("←", Modifier.weight(1f), arrowH,
@@ -327,6 +359,8 @@ private fun KeyCap(
     label: String,
     modifier: Modifier = Modifier,
     height: androidx.compose.ui.unit.Dp = 46.dp,
+    context: Context,
+    keyVibrate: Boolean,
     onClick: () -> Unit
 ) {
     Box(
@@ -334,7 +368,7 @@ private fun KeyCap(
             .height(height)
             .clip(RoundedCornerShape(10.dp))
             .background(BgSurface2)
-            .clickable(onClick = onClick),
+            .pressVibrateClickable(context, keyVibrate, onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -351,6 +385,8 @@ private fun ModKey(
     active: Boolean,
     modifier: Modifier = Modifier,
     height: androidx.compose.ui.unit.Dp = 38.dp,
+    context: Context,
+    keyVibrate: Boolean,
     onClick: () -> Unit
 ) {
     Box(
@@ -358,7 +394,7 @@ private fun ModKey(
             .height(height)
             .clip(RoundedCornerShape(height / 2))
             .background(if (active) Accent else BgSurface2)
-            .clickable(onClick = onClick),
+            .pressVibrateClickable(context, keyVibrate, onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -386,7 +422,7 @@ fun FloatingShortcutPanel(settings: SettingsStore, onDismiss: () -> Unit) {
     val keyVibrate by settings.keyVibrate.collectAsState()
 
     fun press(mod: Int, code: Int) {
-        vibrateFeedback(context, keyVibrate, 10)
+        // 振动已由 pressVibrateClickable 在按下瞬间触发，这里只负责发键
         HidRemoteManager.sendKeyPress(mod, code)
     }
 
@@ -435,7 +471,7 @@ fun FloatingShortcutPanel(settings: SettingsStore, onDismiss: () -> Unit) {
         fKeys.chunked(6).forEachIndexed { rowIndex, row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 row.forEachIndexed { col, code ->
-                    KeyCap("F${rowIndex * 6 + col + 1}", Modifier.weight(1f), fKeyH) {
+                    KeyCap("F${rowIndex * 6 + col + 1}", Modifier.weight(1f), fKeyH, context, keyVibrate) {
                         press(0, code)
                     }
                 }
@@ -447,12 +483,12 @@ fun FloatingShortcutPanel(settings: SettingsStore, onDismiss: () -> Unit) {
         shortcuts.chunked(cols).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
                 row.forEach { sc ->
-                    ShortcutKey(sc.label, sc.combo, Modifier.weight(1f), compactF) {
+                    ShortcutKey(sc.label, sc.combo, Modifier.weight(1f), compactF, context, keyVibrate) {
                         when (sc.semantic) {
-                            "back" -> { vibrateFeedback(context, keyVibrate, 10); HidRemoteManager.sendBack() }
-                            "home" -> { vibrateFeedback(context, keyVibrate, 10); HidRemoteManager.sendHome() }
+                            // 振动已由 pressVibrateClickable 在按下瞬间触发，这里只负责发键
+                            "back" -> HidRemoteManager.sendBack()
+                            "home" -> HidRemoteManager.sendHome()
                             else -> if (sc.key == 0) {
-                                vibrateFeedback(context, keyVibrate, 10)
                                 HidRemoteManager.sendGuiKey()
                             } else {
                                 press(sc.modifier, sc.key)
@@ -472,6 +508,8 @@ private fun ShortcutKey(
     combo: String,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    context: Context,
+    keyVibrate: Boolean,
     onClick: () -> Unit
 ) {
     Column(
@@ -479,7 +517,7 @@ private fun ShortcutKey(
             .height(if (compact) 42.dp else 52.dp)
             .clip(RoundedCornerShape(if (compact) 10.dp else 12.dp))
             .background(BgSurface2)
-            .clickable(onClick = onClick)
+            .pressVibrateClickable(context, keyVibrate, onClick)
             .padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center

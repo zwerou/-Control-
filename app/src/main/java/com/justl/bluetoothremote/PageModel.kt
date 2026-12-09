@@ -451,11 +451,11 @@ enum class ItemKind(val key: String, val label: String) {
     STATUS("status", "状态"),
 
     /**
-     * 全屏画布：不是画布里的组件，而是**整页**的形态。
+     * 自由画布：不是画布里的组件，而是**整页**的形态。
      * 添加后整页铺满、脱离 5×10 网格，内部按钮按相对坐标自由摆放；
      * 画布本身不可移动 / 缩放、没有详情页，只通过顶栏「＋」往里加按钮。
      */
-    FULLCANVAS("fullcanvas", "全屏画布");
+    FULLCANVAS("fullcanvas", "自由画布");
 
     /** 摇杆类组件（左右手柄摇杆 + 按键摇杆）。 */
     val isStick: Boolean
@@ -467,36 +467,21 @@ enum class ItemKind(val key: String, val label: String) {
     /** 方向键盘与所有摇杆强制等比（2×2、3×3…）；按键可以自由宽高，如 2×1、1×2、3×2。 */
     val uniform: Boolean get() = isDpad || isStick
 
-    /**
-     * 新建时的宽度格数：一律用最小形态落地，添加后再拖右下角放大。
-     * 方向键盘最小 2×2，触控板最小 3×2（内部触控板 2 格 + 滚动条半格），音量条 1×3。
-     */
-    val defaultCols: Int
-        get() = when (this) {
-            KEY -> 1
-            FULLCANVAS -> 5
-            DPAD, DPAD_HAT -> 2
-            JOYSTICK, JOYSTICK_R, STICK_DIR -> 2
-            TOUCHPAD -> 3
-            SCROLL -> 1
-            VOLUME -> 1
-            STATUS -> 1
-        }
-
-    /** 新建时的高度格数：与 [defaultCols] 一起构成最小形态。 */
-    val defaultRows: Int
-        get() = when (this) {
-            KEY -> 1
-            FULLCANVAS -> 9
-            DPAD, DPAD_HAT -> 2
-            JOYSTICK, JOYSTICK_R, STICK_DIR -> 2
-            TOUCHPAD -> 2
-            SCROLL -> 3
-            VOLUME -> 3
-            STATUS -> 1
-        }
-
     companion object {
+        /**
+         * 网格画布新建时占用的格数：一律按该组件的最小形态落地，
+         * 方向键盘 / 摇杆 / 触控板 2×2，其余 1×1。用户添加后再拖右下角放大。
+         * 触控板新建时默认不带滚动条，滚动条由详情页开关开启。
+         */
+        fun defaultCells(kind: ItemKind): Pair<Float, Float> = when (kind) {
+            KEY, STATUS -> 1f to 1f
+            FULLCANVAS -> PageGrid.COLS.toFloat() to PageGrid.ROWS.toFloat()
+            DPAD, DPAD_HAT, JOYSTICK, JOYSTICK_R, STICK_DIR -> 2f to 2f
+            TOUCHPAD -> 2f to 2f
+            SCROLL -> 1f to 3f
+            VOLUME -> 1f to 3f
+        }
+
         /** 旧版的 stick_wasd 统一并入按键摇杆（默认键就是 WASD）。 */
         fun fromKey(k: String?): ItemKind {
             if (k == "stick_wasd") return STICK_DIR
@@ -548,7 +533,7 @@ fun isPinnedItem(item: PageItem): Boolean =
  * @param h  高度，0..1，通常是 1/10 的整数倍
  */
 /**
- * 画布页（全屏画布）里的一个子按钮。
+ * 画布页（自由画布）里的一个子按钮。
  *
  * 坐标与尺寸都是**相对父画布的百分比**（0..1），不吸附网格：
  * 这样画布整体缩放、横竖屏旋转时，内部布局按比例跟随，不依赖屏幕尺寸。
@@ -573,8 +558,8 @@ data class CanvasChild(
     val stickKeys: List<Int> = DEFAULT_STICK_KEYS,
     /** 触控板内部：左侧触控板占总宽度的比例，右侧为滚动条。其他类型忽略。 */
     val split: Float = 0.8f,
-    /** 触控板是否显示右侧滚动条。关闭后整块都是触控板。其他类型忽略。 */
-    val showScroll: Boolean = true
+    /** 触控板是否显示右侧滚动条。默认关闭；打开时滚动条作为右侧区域附加，不改组件尺寸。其他类型忽略。 */
+    val showScroll: Boolean = false
 ) {
     /** 子项在页面上的显示名。 */
     val label: String get() = action?.label ?: kind.label
@@ -595,34 +580,99 @@ data class CanvasChild(
     }
 
     companion object {
-        /** 新建时的尺寸（占画布宽 / 高的比例），接近竖屏网格里的一格。 */
-        fun defaultSize(kind: ItemKind): Pair<Float, Float> = when (kind) {
-            ItemKind.KEY -> 0.17f to 0.09f
-            ItemKind.DPAD, ItemKind.DPAD_HAT, ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
-            ItemKind.STICK_DIR ->
-                PageGrid.CELL_W * 2f to PageGrid.CELL_H * 2f
-            ItemKind.TOUCHPAD -> 0.64f to 0.42f
-            ItemKind.SCROLL -> 0.10f to 0.40f
-            ItemKind.VOLUME -> 0.18f to 0.30f
-            ItemKind.STATUS -> 0.30f to 0.09f
-            ItemKind.FULLCANVAS -> 0.6f to 0.4f
-        }
+        /**
+         * 自由画布的「格」单位：把背景点阵的点连成线，四个点围成的方格 = 1 格，
+         * 横向相邻两点的间距就是 1 格。自由画布 2×2 共 4 格的面积 = 网格画布 1 格，
+         * 即线性上一格网格 = [CELLS_PER_GRID] 个自由格。
+         * 画布相当于 10 格宽 × 20 格高；在 1:2 画布上，N×N 格就是正方形。
+         * 点距写死为画布宽 / 10（= 网格格 / 2），与网格模式同一套换算，方便统一调整组件比例。
+         * 由此：触控板 4 自由格 = 网格 2 格，开滚动条 5 格 = 网格 2.5 格，滚动条 1 格 = 网格 0.5 格。
+         */
+        private const val CELLS_PER_GRID = 2f
+        private fun gridSize(w: Float, h: Float): Pair<Float, Float> =
+            (w * PageGrid.CELL_W / CELLS_PER_GRID) to (h * PageGrid.CELL_H / CELLS_PER_GRID)
 
         /**
-         * 缩放时的最小尺寸（相对画布的宽 / 高）。
-         * 触控板、方向键盘这类组件低于这个尺寸就没法正常操作了，必须保住。
+         * 新建时的尺寸（占画布宽 / 高的比例）：一律用该组件的最小形态落地，
+         * 添加后由用户拖右下角放大，避免一添加就占一大块。与 [minSize] 保持一致。
          */
-        fun minSize(kind: ItemKind): Pair<Float, Float> = when (kind) {
-            ItemKind.KEY -> 0.085f to 0.05f
-            // 方向键盘 / 摇杆：与网格页一致的最小 2×2 格（共 4 格），内部箭头和中心圆才排得开
+        fun defaultSize(kind: ItemKind, showScroll: Boolean = false): Pair<Float, Float> =
+            minSize(kind, showScroll)
+
+        /**
+         * 缩放时的最小尺寸（相对画布的宽 / 高），以自由画布背景点阵的「格」为单位：
+         * 普通按键保持原逻辑；方向键盘 / 摇杆是 5×5 格正方形。
+         * 触控板本体关闭滚动条 4×4 格；打开滚动条后整体下限 5×5 格
+         * （本体 4 格 + 右侧滚动条 1 格）。门槛（自由 > 5 格 / 网格 > 2.5 格）≥ 下限，
+         * 所以打开时无需改尺寸，打开后不允许再缩回去。
+         */
+        fun minSize(kind: ItemKind, showScroll: Boolean = false): Pair<Float, Float> = when (kind) {
+            ItemKind.KEY -> 0.085f to 0.05f         // 普通按键保持原逻辑
             ItemKind.DPAD, ItemKind.DPAD_HAT, ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
-            ItemKind.STICK_DIR ->
-                PageGrid.CELL_W * 2f to PageGrid.CELL_H * 2f
-            ItemKind.TOUCHPAD -> 0.42f to 0.26f
+            ItemKind.STICK_DIR -> gridSize(5f, 5f)
+            // 触控板：本体 4×4 格；打开滚动条后整体 5×5 格
+            ItemKind.TOUCHPAD -> if (showScroll) gridSize(5f, 5f) else gridSize(4f, 4f)
             ItemKind.SCROLL -> 0.07f to 0.24f
             ItemKind.VOLUME -> 0.11f to 0.20f
             ItemKind.STATUS -> 0.18f to 0.06f
             ItemKind.FULLCANVAS -> 0.3f to 0.2f
+        }
+
+        /**
+         * 是否允许开启滚动条：网格画布宽度需 > 2.5 格，自由画布需 > 5 格（本体 4 + 滚动条 1）。
+         *
+         * 宽度要取「当前屏幕方向上的那一维」：竖屏屏幕宽度对应逻辑宽 w、一格 = CELL_W；
+         * 横屏时整块画布旋转 90°，屏幕宽度对应逻辑高 h、一格 = CELL_H。
+         * 旧实现只看 w，横屏下宽度明明够了却判定为开不了，正是此处所致。
+         */
+        fun canShowScroll(w: Float, h: Float, freeform: Boolean, landscape: Boolean): Boolean {
+            val cell = if (landscape) PageGrid.CELL_H else PageGrid.CELL_W
+            val spanW = if (landscape) h else w
+            val total = if (freeform) spanW * CELLS_PER_GRID / cell else spanW / cell
+            val threshold = if (freeform) 5f else 2.5f
+            return total > threshold + 1e-4f
+        }
+
+        /**
+         * 触控板占「内容层实际宽度」的比例区间 —— 网格画布 / 自由画布、横屏 / 竖屏共用唯一实现。
+         *
+         * [contentWidthPx] 是内容层在屏幕上的实际宽度像素，[unitPx] 是一个单位的像素宽
+         * （网格 = 一格边长，自由画布 = 画布宽 / 10 的点阵间距）。用「实际像素 ÷ 单位像素」得到
+         * 内容层宽度方向跨越的单位数 span，再据此约束：
+         *  - 网格：触控板 ≥ 2 格、滚动条 ≥ 0.5 格
+         *  - 自由画布：触控板 ≥ 4 格、滚动条 ≥ 1 格
+         *
+         * 关键：横屏时外框整块旋转、内容层交换宽高，内容宽对应的是「逻辑高」而不是逻辑宽。
+         * 早期版本用组件逻辑宽比例换算跨度，横屏下跨度算错，minRatio/maxRatio 形同虚设，
+         * 分隔条能把触控板压成窄条、滚动条拉得过宽。改用实际像素后横竖屏自动一致，
+         * 且滚动条最小宽度精确等于 minScroll 个单位。
+         */
+        fun padRatioRange(contentWidthPx: Float, unitPx: Float, freeform: Boolean): Pair<Float, Float> {
+            val span = (contentWidthPx / unitPx.coerceAtLeast(1f)).coerceAtLeast(0.5f)
+            val minPad = if (freeform) 4f else 2f
+            val minScroll = if (freeform) 1f else 0.5f
+            // 滚动条固定占 minScroll 个单位 → 触控板占比的上限（硬约束）。
+            // 用真实 span，不再 coerce 到 minPad+minScroll，否则空间不足时比例是按放不下的
+            // 假尺寸算的，滚动条会被算成不是 minScroll 个单位（比 1 格宽 / 窄）。
+            val maxR = (1f - minScroll / span).coerceIn(0.05f, 0.98f)
+            // 触控板至少 minPad 个单位 → 占比下限。空间不足时下限让位给上限，
+            // 优先保证滚动条精确等于 minScroll，触控板吃下剩余。
+            val minR = (minPad / span).coerceIn(0.05f, maxR)
+            return minR to maxR
+        }
+
+        /**
+         * 让滚动条恰好占最小宽度时的触控板比例：滚动条固定 0.5 格 / 1 格，
+         * 触控板吃掉剩余。打开滚动条时用这个值重置 split，保证「自动分出滚动条的最小宽度」。
+         * 数据层只有逻辑宽比例，用它与格 / 点换算；渲染层会再按实际像素 clamp 到
+         * [padRatioRange] 的区间，横竖屏下最终宽度仍精确等于最小单位。
+         */
+        fun splitForMinScroll(totalW: Float, freeform: Boolean): Float {
+            val total = if (freeform) totalW * CELLS_PER_GRID / PageGrid.CELL_W
+            else totalW / PageGrid.CELL_W
+            val minScroll = if (freeform) 1f else 0.5f
+            val t = total.coerceAtLeast(minScroll * 2f)
+            return ((t - minScroll) / t).coerceIn(0.05f, 0.98f)
         }
 
         fun fromJson(o: JSONObject): CanvasChild? {
@@ -638,13 +688,13 @@ data class CanvasChild(
             if (kind == ItemKind.DPAD && mode == 1) { kind = ItemKind.DPAD_HAT; mode = 0 }
             val action = ButtonAction.fromId(o.optString("a", ""))
             if (kind == ItemKind.KEY && action == null) return null
-            val (minW, minH) = minSize(kind)
+            val showScroll = o.optBoolean("ss", false)
+            val (minW, minH) = minSize(kind, showScroll)
             val w = o.optDouble("w", 0.3).toFloat().coerceIn(minW, 1f)
             val h = o.optDouble("h", 0.3).toFloat().coerceIn(minH, 1f)
             val x = o.optDouble("x", 0.5).toFloat().coerceIn(w / 2f, 1f - w / 2f)
             val y = o.optDouble("y", 0.5).toFloat().coerceIn(h / 2f, 1f - h / 2f)
             val split = o.optDouble("s", 0.8).toFloat().coerceIn(0.2f, 0.92f)
-            val showScroll = o.optBoolean("ss", true)
             return CanvasChild(action, x, y, w, h, kind, mode, stickKeys, split, showScroll)
         }
     }
@@ -664,11 +714,10 @@ data class PageItem(
     val mode: Int = 0,
     /** 按键摇杆的四向键（上/左/下/右，HID usage）。其他类型忽略。 */
     val stickKeys: List<Int> = DEFAULT_STICK_KEYS,
-    /** 触控板是否显示右侧滚动条。关闭后整块都是触控板。其他类型忽略。 */
-    val showScroll: Boolean = true
+    /** 触控板是否显示右侧滚动条。默认关闭；打开时滚动条作为右侧区域附加，不改组件尺寸。其他类型忽略。 */
+    val showScroll: Boolean = false
 ) {
     fun moved(nx: Float, ny: Float) = copy(cx = nx, cy = ny)
-    fun resized(nw: Float, nh: Float) = copy(w = nw, h = nh)
     fun withAction(a: ButtonAction) = copy(action = a)
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -718,6 +767,13 @@ data class PageItem(
             }
             var w = wRaw
             var h = hRaw.coerceIn(0.04f, 1f)
+            val showScroll = o.optBoolean("ss", false)
+            // 兼容旧存档：带滚动条的触控板下限是 2.5×2.5 格（本体 2 + 滚动条 0.5），
+            // 老数据可能只有 2 格，补到下限，否则滚动条没有空间。
+            if (kind == ItemKind.TOUCHPAD && showScroll) {
+                w = w.coerceAtLeast(2.5f * PageGrid.CELL_W)
+                h = h.coerceAtLeast(2.5f * PageGrid.CELL_H)
+            }
             var cx = o.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f)
             var cy = o.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f)
 
@@ -752,7 +808,7 @@ data class PageItem(
                 w = w,
                 h = h,
                 split = o.optDouble("s", 0.8).toFloat().coerceIn(0.2f, 0.92f),
-                showScroll = o.optBoolean("ss", true),
+                showScroll = showScroll,
                 mode = mode,
                 stickKeys = stickKeys
             )
@@ -1029,11 +1085,11 @@ data class ControlPage(
     val preset: Preset,
     val items: List<PageItem>,
     /**
-     * 全屏画布页：整页脱离 5×10 网格，铺满整个遥控器区域，
+     * 自由画布页：整页脱离 5×10 网格，铺满整个遥控器区域，
      * 内容全部来自 [freeChildren]，[items] 不再参与渲染。
      */
     val freeform: Boolean = false,
-    /** 全屏画布里的按钮 / 组件，坐标是相对整页的百分比（0..1）。 */
+    /** 自由画布里的按钮 / 组件，坐标是相对整页的百分比（0..1）。 */
     val freeChildren: List<CanvasChild> = emptyList()
 ) {
     enum class Preset(val key: String, val label: String) {
@@ -1051,7 +1107,6 @@ data class ControlPage(
         }
     }
 
-    fun renamed(newName: String) = copy(name = newName)
     fun withItems(list: List<PageItem>) = copy(items = list)
     fun withFreeChildren(list: List<CanvasChild>) = copy(freeChildren = list)
 
@@ -1266,12 +1321,12 @@ data class ControlPage(
         }
 
         /**
-         * 游戏：**全屏画布页**，按真实手柄的排布重构——
+         * 游戏：**自由画布页**，按真实手柄的排布重构——
          * 左上 LT / LB、右上 RT / RB 肩键；左摇杆 + 下方十字键；右侧 ABXY + 下方右摇杆；
          * 中间 Select / Start；底部三行电脑辅助键（Esc/Tab/空格/回车、音量、鼠标键、系统键）。
          */
         /**
-         * 游戏：**横屏为主的手柄布局**（全屏画布页）。
+         * 游戏：**横屏为主的手柄布局**（自由画布页）。
          *
          * 坐标按**横屏视角**排布（X 沿长边、Y 沿短边），[hKey] / [hComp] 负责转成
          * 竖屏中心坐标；竖屏自动转 90°，变成「左列辅助键 + 中间三摇杆 + 右侧按键」。
@@ -1360,13 +1415,6 @@ data class ControlPage(
             items = pinnedItems()
         )
 
-        fun customFrom(base: ControlPage, id: String, name: String): ControlPage = base.copy(
-            id = id,
-            name = name,
-            preset = Preset.CUSTOM,
-            items = base.items.mapIndexed { i, item -> item.copy(id = "c${i}_${item.id}") }
-        )
-
         // ==================== 反序列化（含旧版迁移） ====================
 
         /**
@@ -1390,7 +1438,8 @@ data class ControlPage(
                 pad.copy(
                     cx = padLeft + newW / 2f,
                     w = newW,
-                    split = (pad.w / newW).coerceIn(0.3f, 0.9f)
+                    split = (pad.w / newW).coerceIn(0.3f, 0.9f),
+                    showScroll = true   // 老布局本来带独立滚动条，合并后要把滚动条显示出来
                 )
             } else pad
             return items

@@ -147,7 +147,7 @@ fun RemoteScreen(
         onSettings = onSettings
     )
 
-    BoxWithConstraints(
+    Box(
         modifier
             .background(BgBase)
             .fillMaxSize()
@@ -529,13 +529,13 @@ internal fun actionIcon(key: String): ImageVector? = when (key) {
     "find" -> Icons.Filled.Search
     "print" -> Icons.Filled.Print
     // ---- 浏览器标签页 ----
-    "new_tab" -> Icons.Filled.NoteAdd
+    "new_tab" -> Icons.AutoMirrored.Filled.NoteAdd
     "close_tab" -> Icons.Filled.Close
     "reopen_tab" -> Icons.Filled.Restore
     "next_tab" -> Icons.AutoMirrored.Filled.KeyboardTab
     "prev_tab" -> Icons.AutoMirrored.Filled.KeyboardArrowLeft
     // ---- 窗口 / 系统 ----
-    "task_mgr" -> Icons.Filled.FactCheck
+    "task_mgr" -> Icons.AutoMirrored.Filled.FactCheck
     "close_window" -> Icons.Filled.CancelPresentation
     "folder" -> Icons.Filled.Folder
     "run" -> Icons.Filled.PlayArrow
@@ -555,8 +555,8 @@ internal fun actionIcon(key: String): ImageVector? = when (key) {
     "bookmark" -> Icons.Filled.Star
     // ---- 光标 / 编辑键 ----
     "line_home" -> Icons.Filled.FirstPage
-    "line_end" -> Icons.Filled.LastPage
-    "insert" -> Icons.Filled.Input
+    "line_end" -> Icons.AutoMirrored.Filled.LastPage
+    "insert" -> Icons.AutoMirrored.Filled.Input
     "caps_lock" -> Icons.Filled.KeyboardCapslock
     // ---- 媒体 / 工具（原先声明了 key 但没有映射）----
     "email" -> Icons.Filled.Email
@@ -1371,7 +1371,7 @@ internal fun VolBtn(
     icon: ImageVector,
     desc: String,
     interactive: Boolean,
-    modifier: Modifier = Modifier.size(40.dp),
+    modifier: Modifier = Modifier,
     repeatable: Boolean = false,
     onRepeat: () -> Unit = {},
     onClick: () -> Unit

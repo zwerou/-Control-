@@ -56,13 +56,13 @@ private sealed interface PickerState {
     data class Action(val itemId: String?, val current: ButtonAction?) : PickerState
     /** 点「详情说明」，查看这个按钮到底做什么 */
     data class Detail(val itemId: String) : PickerState
-    /** 全屏画布页：添加按钮 / 组件到画布上 */
+    /** 自由画布页：添加按钮 / 组件到画布上 */
     object FreeChild : PickerState
-    /** 全屏画布里的按钮换功能（按画布子项下标定位，不在 page.items 里） */
+    /** 自由画布里的按钮换功能（按画布子项下标定位，不在 page.items 里） */
     data class FreeAction(val index: Int, val current: ButtonAction?) : PickerState
-    /** 全屏画布里的按钮详情页（老样式，可更换 / 删除） */
+    /** 自由画布里的按钮详情页（老样式，可更换 / 删除） */
     data class FreeDetail(val index: Int) : PickerState
-    /** 按键摇杆的四向键选择：itemId 非空为网格页，freeIndex >= 0 为画布子项 */
+    /** 按键摇杆的四向键选择：itemId 非空为网格画布，freeIndex >= 0 为画布子项 */
     data class StickKey(
         val itemId: String?,
         val freeIndex: Int,
@@ -200,7 +200,10 @@ fun AppRoot(settings: SettingsStore) {
         )
     } else null
 
-    Box(Modifier.fillMaxSize().background(BgBase)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(BgBase)) {
+        // 与下方遥控器画布用完全相同的横屏判定，供详情页滚动条开关的宽度门槛换算复用。
+        // 详情页覆盖层不在画布的旋转 Provider 内，拿不到 LocalCanvasRotation，只能在这里统一算。
+        val landscape = maxWidth > maxHeight * 1.12f
         // 顶栏是独立于网格的固定组件：编辑 / 设备 / 设置 / 状态+页面切换。
         // 状态信息通过 CompositionLocal 提供给顶栏状态组件，避免层层透传。
         CompositionLocalProvider(
@@ -370,7 +373,7 @@ fun AppRoot(settings: SettingsStore) {
                     title = "添加按钮",
                     current = null,
                     showWidgets = true,
-                    // 已经在全屏画布里，组件仍可添加
+                    // 已经在自由画布里，组件仍可添加
                     onPickAction = { id ->
                         if (!settings.addAction(id)) {
                             Toast.makeText(context, "添加失败，请重试", Toast.LENGTH_SHORT).show()
@@ -464,7 +467,11 @@ fun AppRoot(settings: SettingsStore) {
                             }
                         } else null,
                         onToggleScroll = if (child.kind == ItemKind.TOUCHPAD) {
-                            { show -> settings.setFreeChildShowScroll(ps.index, show) }
+                            { show ->
+                                if (show && !com.justl.bluetoothremote.CanvasChild.canShowScroll(child.w, child.h, true, landscape)) {
+                                    Toast.makeText(context, "触控板宽度需超过 5 格才能开启滚动条", Toast.LENGTH_SHORT).show()
+                                } else settings.setFreeChildShowScroll(ps.index, show, landscape)
+                            }
                         } else null
                     )
                 }
@@ -495,7 +502,11 @@ fun AppRoot(settings: SettingsStore) {
                             }
                         } else null,
                         onToggleScroll = if (item.kind == ItemKind.TOUCHPAD) {
-                            { show -> settings.setItemShowScroll(item.id, show) }
+                            { show ->
+                                if (show && !com.justl.bluetoothremote.CanvasChild.canShowScroll(item.w, item.h, false, landscape)) {
+                                    Toast.makeText(context, "触控板宽度需超过 2.5 格才能开启滚动条", Toast.LENGTH_SHORT).show()
+                                } else settings.setItemShowScroll(item.id, show, landscape)
+                            }
                         } else null
                     )
                 }

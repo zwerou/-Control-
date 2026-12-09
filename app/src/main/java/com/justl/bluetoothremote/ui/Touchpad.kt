@@ -101,6 +101,10 @@ internal fun TouchpadPanel(
     val airSens by settings.airMouseSensitivity.collectAsState()
     val invX by settings.airMouseInvertX.collectAsState()
     val invY by settings.airMouseInvertY.collectAsState()
+    // 双指滚动复用滚动条的设置：速度 / 自然滚动 / 触感振动，行为保持一致
+    val scrollSpeed by settings.scrollSpeed.collectAsState()
+    val naturalScroll by settings.naturalScroll.collectAsState()
+    val scrollHaptic by settings.scrollHaptic.collectAsState()
 
     // 长按后是否进入拖动由两条来源共同决定：
     // 手指在触控板上滑动，或陀螺仪产生了大范围净位移。手持微抖不算。
@@ -123,9 +127,12 @@ internal fun TouchpadPanel(
             airMouseActive = airActive,
             airHold = airHold,
             interactive = interactive,
+            scrollSpeed = scrollSpeed,
+            naturalScroll = naturalScroll,
+            scrollHaptic = scrollHaptic,
             hint = if (airActive) "转动手机 → 光标跟随移动"
-            else if (interactive) "滑动移动光标\n轻点左键 · 长按拖动\n松手右键 · 双指中键"
-            else "轻点左键 · 长按拖动\n松手右键 · 双指中键",
+            else if (interactive) "滑动移动光标\n轻点左键 · 长按拖动\n松手右键 · 双指滚动"
+            else "轻点左键 · 长按拖动\n松手右键 · 双指滚动",
             onTap = onTap
         )
         if (!interactive) {
@@ -208,9 +215,20 @@ internal fun TouchSurface(
     airMouseActive: Boolean,
     airHold: AirHoldState,
     interactive: Boolean,
+    scrollSpeed: Float,
+    naturalScroll: Boolean,
+    scrollHaptic: Boolean,
     hint: String,
     onTap: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scrollGate = remember { longArrayOf(0L) }
+    val hapticOn by rememberUpdatedState(scrollHaptic)
+    // 双指滚动：与滚动条同一套换算（速度 40~100% → 系数，方向取自然滚动），
+    // 累计像素不足 1 格时留在 carry，跨帧累加，松手不丢零头。
+    val scrollSign = if (naturalScroll) 1f else -1f
+    val density = LocalDensity.current.density.coerceAtLeast(1f)
+    val scrollDragScale = 0.30f * (scrollSpeed / 100f) / density
     // 惯性滑行任务：新手势按下时立即终止
     var flingJob by remember { mutableStateOf<Job?>(null) }
     // 拖动收尾时按键的释放被推迟到滑行结束，这里记录"还欠一次松开"的键（0=无）
@@ -345,6 +363,11 @@ internal fun TouchSurface(
                         var velX = 0f
                         var velY = 0f
                         var lastT = System.currentTimeMillis()
+                        // 双指滚动状态：carry 累计像素零头，scrolled 标记本次手势是否真的滚过
+                        // （用于收尾时区分「双指轻点 = 中键」与「双指滑动 = 滚动」，两者不共存）。
+                        var scrCarryX = 0f
+                        var scrCarryY = 0f
+                        var scrolled = false
 
                         // 两个来源（手指滑动 / 陀螺仪大范围移动）共用 dragging 标志，
                         // 谁先到谁按下，避免重复按下。
@@ -448,7 +471,44 @@ internal fun TouchSurface(
                                 }
                                 dragJustStarted = false
                             } else {
-                                ev.changes.forEach { it.consume() }
+                                // 双指 / 多指：取所有按下手指的平均位移作为滚动量。
+                                // 两指同向滑动时平均位移即手指位移，不会因指数目翻倍而滚两倍。
+                                var sumDx = 0f
+                                var sumDy = 0f
+                                var cnt = 0
+                                ev.changes.forEach { c ->
+                                    if (c.pressed) {
+                                        val (dx, dy) = rotateDelta(
+                                            c.position.x - c.previousPosition.x,
+                                            c.position.y - c.previousPosition.y,
+                                            -localRotation
+                                        )
+                                        sumDx += dx
+                                        sumDy += dy
+                                        cnt++
+                                    }
+                                    c.consume()
+                                }
+                                if (cnt > 0) {
+                                    val dx = sumDx / cnt
+                                    val dy = sumDy / cnt
+                                    // 与滚动条一致的换算：像素 → 格数，不足 1 格留到下一帧
+                                    scrCarryY += dy * scrollDragScale * scrollSign
+                                    scrCarryX -= dx * scrollDragScale * scrollSign
+                                    val v = scrCarryY.toInt()
+                                    val h = scrCarryX.toInt()
+                                    scrCarryY -= v
+                                    scrCarryX -= h
+                                    if (v != 0 || h != 0) {
+                                        scrolled = true
+                                        HidRemoteManager.sendScroll2(v, h)
+                                        val now = System.nanoTime() / 1_000_000L
+                                        if (hapticOn && now - scrollGate[0] >= 22L) {
+                                            scrollGate[0] = now
+                                            scrollTick(context, true, abs(dy).coerceAtLeast(abs(dx)))
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -473,7 +533,8 @@ internal fun TouchSurface(
                                 onTap()
                                 HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_RIGHT)
                             }
-                            maxPointers >= 2 && !moved -> {
+                            maxPointers >= 2 && !moved && !scrolled -> {
+                                // 双指轻点且没滚动过 = 中键；双指滑动滚动后松手不再误发中键
                                 HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_MIDDLE)
                             }
                             !moved -> {
@@ -520,16 +581,12 @@ internal fun scrollTick(context: Context, enabled: Boolean, speedPx: Float) {
     if (vib == null || !vib.hasVibrator()) return
     val boost = (speedPx / 40f).coerceIn(0f, 1f)
     val amp = ((0.30f + 0.22f * boost) * 255f).toInt().coerceIn(1, 255)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        val effect = if (vib.hasAmplitudeControl()) {
-            VibrationEffect.createOneShot(5L, amp)
-        } else {
-            VibrationEffect.createOneShot(5L, VibrationEffect.DEFAULT_AMPLITUDE)
-        }
-        vib.vibrate(effect)
+    val effect = if (vib.hasAmplitudeControl()) {
+        VibrationEffect.createOneShot(5L, amp)
     } else {
-        @Suppress("DEPRECATION") vib.vibrate(6L)
+        VibrationEffect.createOneShot(5L, VibrationEffect.DEFAULT_AMPLITUDE)
     }
+    vib.vibrate(effect)
 }
 
 /** 滚动条：中间上下滑动滚页面、左右滑动横向平移；上下三角支持长按连续滚动。 */
@@ -659,9 +716,9 @@ internal fun RepeatScrollArrow(
 }
 
 /**
- * 单个组件的内容渲染 —— 竖屏网格 / 全屏画布 / 横屏共用。
+ * 单个组件的内容渲染 —— 竖屏网格 / 自由画布 / 横屏共用。
  *
- * 三处原本各自维护一份 `when(kind)` 分发，导致行为漂移（最典型：触控板分隔条只在网格页有）。
+ * 三处原本各自维护一份 `when(kind)` 分发，导致行为漂移（最典型：触控板分隔条只在网格画布有）。
  * 现在非触控板组件全部收敛到这里；触控板因为三处的比例换算与持久化各不相同，
  * 通过 [touchpad] lambda 注入内容，但 lambda 内部都应调用共用的 [TouchpadGroup]。
  *
@@ -716,7 +773,7 @@ internal fun ItemContent(
             pageName = settings.activePage.collectAsState().value.name,
             onTap = onTap
         )
-        // 全屏画布是页面形态，不作为网格 / 画布元素渲染
+        // 自由画布是页面形态，不作为网格 / 画布元素渲染
         ItemKind.FULLCANVAS -> Unit
     }
 }

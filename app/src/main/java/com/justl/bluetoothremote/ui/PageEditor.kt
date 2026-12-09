@@ -145,7 +145,7 @@ fun PageMenuOverlay(
 
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "点卡片直接切换页面。新建时可选「网格页」或「全屏画布页」：" +
+                    "点卡片直接切换页面。新建时可选「网格画布」或「自由画布页」：" +
                         "后者整页不受 5×10 网格限制，进编辑后点顶栏「＋」自由添加按键和组件，位置、大小随意调。",
                     color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp
                 )
@@ -246,8 +246,9 @@ fun ActionPickerOverlay(
     onDismiss: () -> Unit
 ) {
     var help by remember { mutableStateOf<HelpInfo?>(null) }
-    // 添加模式：点击按键先打开与编辑页相同的详情页，底部按钮为「添加」
+    // 添加模式：长按按键 / 组件打开详情页，底部按钮为「添加」；点按一律直接添加
     var detailAction by remember { mutableStateOf<ButtonAction?>(null) }
+    var detailKind by remember { mutableStateOf<ItemKind?>(null) }
     val addingMode = current == null
     var query by remember { mutableStateOf("") }
 
@@ -270,13 +271,15 @@ fun ActionPickerOverlay(
             addAll(ButtonAction.entries)
         }.distinct()
     }
-    // 添加模式：点击按键打开统一详情页；更换/编辑模式保持点击即选中
-    val pickOrDetail: (String) -> Unit = { id ->
-        if (addingMode) {
-            ButtonAction.fromId(id)?.let { detailAction = it } ?: onPickAction(id)
-        } else {
-            onPickAction(id)
-        }
+    // 所有按键一律点按直接添加 / 选中，不再先弹详情页。
+    val pickOrDetail: (String) -> Unit = { id -> onPickAction(id) }
+    // 添加模式：长按按键打开统一详情页（底部「添加」按钮）；更换/编辑模式长按看说明。
+    val longPressAction: (ButtonAction) -> Unit = { a ->
+        if (addingMode) detailAction = a else help = actionHelp(a)
+    }
+    // 组件长按：添加模式打开组件详情页；更换/编辑模式看说明
+    val longPressWidget: (ItemKind) -> Unit = { k ->
+        if (addingMode) detailKind = k else help = widgetHelp(k, k.label)
     }
     val results = remember(query) {
         val q = query.trim()
@@ -351,7 +354,7 @@ fun ActionPickerOverlay(
                                     current = current,
                                     showHint = true,
                                     onPick = pickOrDetail,
-                                    onHelp = { help = actionHelp(it) }
+                                    onHelp = longPressAction
                                 )
                             }
                         }
@@ -361,7 +364,7 @@ fun ActionPickerOverlay(
                             if (showWidgets) {
                                 WidgetGrid(
                                     onPick = onPickWidget,
-                                    onHelp = { help = widgetHelp(it, it.label) }
+                                    onHelp = longPressWidget
                                 )
                                 Spacer(Modifier.height(14.dp))
                             }
@@ -375,13 +378,13 @@ fun ActionPickerOverlay(
                                 group = PickerGroup("", allActions, cols = 3),
                                 current = current,
                                 onPick = pickOrDetail,
-                                onHelp = { help = actionHelp(it) }
+                                onHelp = longPressAction
                             )
                         }
 
                         tab == widgetTab -> WidgetGrid(
                             onPick = onPickWidget,
-                            onHelp = { help = widgetHelp(it, it.label) }
+                            onHelp = longPressWidget
                         )
 
                         else -> {
@@ -391,7 +394,7 @@ fun ActionPickerOverlay(
                                     group = group,
                                     current = current,
                                     onPick = pickOrDetail,
-                                    onHelp = { help = actionHelp(it) }
+                                    onHelp = longPressAction
                                 )
                             }
                         }
@@ -399,8 +402,8 @@ fun ActionPickerOverlay(
 
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        if (addingMode) "点一下查看按钮详情并添加 · 长按快速看说明"
-                        else "点一下更换为此功能 · 长按看说明",
+                        if (addingMode) "点按直接添加 · 长按查看按钮详情"
+                        else "点按更换为此功能 · 长按看说明",
                         color = TextTertiary, fontSize = 11.sp
                     )
                 }
@@ -409,7 +412,7 @@ fun ActionPickerOverlay(
 
         help?.let { info -> HelpOverlay(info) { help = null } }
 
-        // 添加模式：点击按键 → 与编辑页相同的详情页，底部按钮改为「添加」
+        // 添加模式：长按按键 → 与编辑页相同的详情页，底部按钮改为「添加」
         detailAction?.let { act ->
             val tempItem = PageItem(
                 id = "pending_${act.id}",
@@ -426,6 +429,28 @@ fun ActionPickerOverlay(
                     detailAction = null
                 },
                 onDismiss = { detailAction = null },
+                primaryIsAdd = true
+            )
+        }
+
+        // 添加模式：长按组件 → 组件详情页，底部「＋ 添加」直接添加
+        detailKind?.let { kind ->
+            val (cols, rows) = ItemKind.defaultCells(kind)
+            val tempItem = PageItem(
+                id = "pending_${kind.key}",
+                kind = kind,
+                action = null,
+                cx = 0.5f, cy = 0.5f,
+                w = cols * PageGrid.CELL_W, h = rows * PageGrid.CELL_H
+            )
+            ItemDetailOverlay(
+                item = tempItem,
+                onReplace = {},
+                onRemove = {
+                    onPickWidget(kind)
+                    detailKind = null
+                },
+                onDismiss = { detailKind = null },
                 primaryIsAdd = true
             )
         }
@@ -596,7 +621,7 @@ private fun WidgetGrid(
 ) {
     Text("组件", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(8.dp))
-    // 全屏画布是页面类型，不在这里
+    // 自由画布是页面类型，不在这里
     val widgets = buildList {
         add(ItemKind.JOYSTICK to "左摇杆")
         add(ItemKind.JOYSTICK_R to "右摇杆")
@@ -622,8 +647,8 @@ private fun WidgetGrid(
     }
     Spacer(Modifier.height(12.dp))
     Text(
-        "同类组件每页只放一个，会自动找空位落座；长按卡片查看用法。" +
-            "想做整页自由布局，新建页面时选「全屏画布页」。",
+        "点按卡片直接添加，长按查看组件详情；同类组件每页只放一个，会自动找空位落座。" +
+            "想做整页自由布局，新建页面时选「自由画布页」。",
         color = TextTertiary, fontSize = 11.sp, lineHeight = 16.sp
     )
 }
@@ -850,14 +875,9 @@ private fun PanelHeader(title: String, onDismiss: () -> Unit) {
     }
 }
 
-@Composable
-private fun Label(title: String) {
-    Text(title, color = TextTertiary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-}
-
-/** 页面摘要：全屏画布页统计画布里的按钮，网格页统计按键与组件。 */
+/** 页面摘要：自由画布页统计画布里的按钮，网格画布页统计按键与组件。 */
 private fun pageSummary(page: ControlPage): String = if (page.freeform) {
-    "全屏画布 · ${page.freeChildren.size} 个按钮"
+    "自由画布 · ${page.freeChildren.size} 个按钮"
 } else {
     "${page.items.count { it.kind == ItemKind.KEY }} 键 · " +
         "${page.items.count { it.kind != ItemKind.KEY }} 组件"
@@ -869,7 +889,7 @@ private fun NewPageDialog(
     onDismiss: () -> Unit
 ) {
     var name by remember { mutableStateOf("") }
-    // false = 5×10 网格页；true = 全屏画布页（整页自由摆放，不受网格限制）
+    // false = 5×10 网格画布；true = 自由画布页（整页自由摆放，不受网格限制）
     var fullCanvas by remember { mutableStateOf(false) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
@@ -892,13 +912,13 @@ private fun NewPageDialog(
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PageTypeCard(
-                        title = "网格页",
+                        title = "网格画布",
                         desc = "5×10 网格\n自动对齐",
                         selected = !fullCanvas,
                         modifier = Modifier.weight(1f)
                     ) { fullCanvas = false }
                     PageTypeCard(
-                        title = "全屏画布页",
+                        title = "自由画布页",
                         desc = "整页自由摆放\n不受网格限制",
                         selected = fullCanvas,
                         modifier = Modifier.weight(1f)
@@ -969,7 +989,7 @@ internal fun ItemDetailOverlay(
     primaryIsAdd: Boolean = false,
     /** 必备组件：不显示更换/移除，只提示不可删除。 */
     pinned: Boolean = false,
-    /** 全屏画布页：页面不受网格约束，底部提示换一种说法。 */
+    /** 自由画布页：页面不受网格约束，底部提示换一种说法。 */
     freeLayout: Boolean = false,
     /** 按键摇杆：编辑四个方向绑定的按键（dir：0 上 / 1 左 / 2 下 / 3 右）。 */
     onEditStickKey: ((Int) -> Unit)? = null,
@@ -1271,7 +1291,7 @@ private fun widgetDescription(kind: ItemKind): String = when (kind) {
             "推动摇杆头即持续按住对应方向（对角同时按两个键），松手或回到中心松开。" +
             "点下方四个按钮可以改成任意键盘键，例如方向键、IJKL 或数字键。"
     ItemKind.FULLCANVAS ->
-        "全屏画布：整页铺满、完全脱离 5×10 网格，画布本身不能拖动和缩放。" +
+        "自由画布：整页铺满、完全脱离 5×10 网格，画布本身不能拖动和缩放。" +
             "编辑模式下点顶栏「＋」添加按键或组件，添加后拖动摆放、按右下角小方块缩放，" +
             "轻点可更换或删除。触控板、方向键盘等组件保留最小尺寸限制。"
     ItemKind.TOUCHPAD ->
@@ -1285,9 +1305,4 @@ private fun widgetDescription(kind: ItemKind): String = when (kind) {
     ItemKind.VOLUME -> "旧版音量条组件（已停用，升级后自动拆成三个独立按键）。音量加、静音、音量减可从「＋ → 音量」单独添加。"
     ItemKind.STATUS -> "旧版系统状态组件：绿色圆点表示已连接，下方显示当前页面名。新版已并入顶部固定导航栏（点击可切页），无需单独添加。"
     ItemKind.KEY -> "功能按键。"
-}
-
-@Composable
-private fun Divider() {
-    Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.06f)))
 }

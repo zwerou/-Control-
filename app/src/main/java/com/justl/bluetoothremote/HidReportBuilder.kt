@@ -195,8 +195,6 @@ object HidReportBuilder {
         ((usage shr 8) and 0xFF).toByte()
     )
 
-    fun clampByte(v: Int): Byte = v.coerceIn(-127, 127).toByte()
-
     /** 指针整体增益：设置值仍为 40%–100%，实际位移在此基础上再放大 50%。 */
     private const val POINTER_GAIN = 1.5f
 
