@@ -99,25 +99,27 @@ object HidConstants {
         0xC0,                       // End Collection
 
         // ---------- Game Pad (Report ID 4) ----------
-        // 采用 **Xbox 360 有线手柄的字段顺序**，这是 PC / 模拟器（SDL）识别率最高的排法：
-        //   1) 四个摇杆轴：X、Y（左摇杆）→ Z、Rz（右摇杆）
-        //   2) 十字键 Hat（0..7 顺时针，超出范围 = Null 居中）
-        //   3) 16 个按钮：A / B / X / Y / LB / RB / LT / RT / View / Menu / L3 / R3 / Guide
-        //   4) 两个扳机轴：Rx（LT）、Ry（RT）
+        // 9 字节报告，字段顺序针对**主机的实际读取位置**做了对齐（见下表）：
         //
-        // 为什么轴放最前面：SDL / 模拟器默认按「前 4 个轴 = 左右摇杆」建映射，
-        // 把按钮或 Hat 插在轴中间时，第二个摇杆会被错认成 Hat 或按钮位 ——
-        // 这正是「右摇杆左右变成上下」「十字键整块失效」的根源。
-        // 为什么用 0..7 + Null：这是 Xbox 实机的 Hat 编码，0 = 上，7 = 左上，
-        // 超出范围（发 15）表示居中。1..8 的写法在部分主机上会被整体忽略。
-        // 为什么按钮声明 16 个：主机对前 13 位有硬编码的 Xbox 语义，
-        // 多声明几位不影响，反而避免「按钮数不足导致后续按键被丢弃」。
+        //   [0] 左摇杆 X      [1] 左摇杆 Y
+        //   [2] 右摇杆 X      [3] 右摇杆 Y
+        //   [4] Hat（标准位置）
+        //   [5] 按钮 1-8      A / B / X / Y / LB / RB / LT / RT
+        //   [6] Hat（重复一份）—— 部分主机把 Hat 读在这一字节
+        //   [7] 右摇杆 Y（重复一份）—— 部分主机把右 Y 读在这一字节
+        //   [8] 按钮 9-16     View / Menu / L3 / R3 / Guide
         //
-        // 报告 9 字节：[0..3] 四轴、[4] Hat、[5..6] 按钮、[7..8] 扳机。
+        // 为什么要重复：不同主机（Windows HID / Android TV / 模拟器自带解析）
+        // 对同一个描述符的字段落点理解不一致，实测出现过「Hat 读在 [6]」
+        // 「右摇杆 Y 读在 [7]」的情况。同一份状态写到两个位置，两种读法都能拿到。
+        //
+        // 扳机只走按钮位（bit6 / bit7），不再发轴值 —— 之前 LT 发到 [7]，
+        // 被主机当作右摇杆 Y，一按 LT 右摇杆就掉到底，松手又一直顶在上边。
         0x05, 0x01,                 // Usage Page (Generic Desktop)
         0x09, 0x05,                 // Usage (Game Pad)
         0xA1, 0x01,                 // Collection (Application)
         0x85, 0x04,                 //   Report ID (4)
+        // ---- 四个摇杆轴 ----
         0x05, 0x01,                 //   Usage Page (Generic Desktop)
         0x09, 0x30,                 //   Usage (X)  - 左摇杆 X
         0x09, 0x31,                 //   Usage (Y)  - 左摇杆 Y
@@ -127,7 +129,8 @@ object HidConstants {
         0x26, 0xFF, 0x00,           //   Logical Maximum (255)
         0x75, 0x08,                 //   Report Size (8)
         0x95, 0x04,                 //   Report Count (4)
-        0x81, 0x02,                 //   Input (Data,Var,Abs) - 4 摇杆轴
+        0x81, 0x02,                 //   Input - [0..3]
+        // ---- Hat（标准位置）----
         0x09, 0x39,                 //   Usage (Hat switch)
         0x15, 0x00,                 //   Logical Minimum (0)
         0x25, 0x07,                 //   Logical Maximum (7)
@@ -140,23 +143,44 @@ object HidConstants {
         0x65, 0x00,                 //   Unit (None)
         0x75, 0x04,                 //   Report Size (4)
         0x95, 0x01,                 //   Report Count (1)
-        0x81, 0x03,                 //   Input (Const) - Hat 高 4 位
+        0x81, 0x03,                 //   Input (Const) - [4]
+        // ---- 按钮 1-8 ----
         0x05, 0x09,                 //   Usage Page (Button)
         0x19, 0x01,                 //   Usage Minimum (Button 1)
+        0x29, 0x08,                 //   Usage Maximum (Button 8)
+        0x15, 0x00,                 //   Logical Minimum (0)
+        0x25, 0x01,                 //   Logical Maximum (1)
+        0x75, 0x01,                 //   Report Size (1)
+        0x95, 0x08,                 //   Report Count (8)
+        0x81, 0x02,                 //   Input - [5]
+        // ---- Hat 副本 ----
+        0x05, 0x01,                 //   Usage Page (Generic Desktop)
+        0x09, 0x39,                 //   Usage (Hat switch)
+        0x15, 0x00,                 //   Logical Minimum (0)
+        0x25, 0x07,                 //   Logical Maximum (7)
+        0x75, 0x04,                 //   Report Size (4)
+        0x95, 0x01,                 //   Report Count (1)
+        0x81, 0x42,                 //   Input (Data,Var,Abs,Null State)
+        0x75, 0x04,                 //   Report Size (4)
+        0x95, 0x01,                 //   Report Count (1)
+        0x81, 0x03,                 //   Input (Const) - [6]
+        // ---- 右摇杆 Y 副本（声明成 Rx，主机若按轴读也能取到同一值）----
+        0x05, 0x01,                 //   Usage Page (Generic Desktop)
+        0x09, 0x33,                 //   Usage (Rx)
+        0x15, 0x00,                 //   Logical Minimum (0)
+        0x26, 0xFF, 0x00,           //   Logical Maximum (255)
+        0x75, 0x08,                 //   Report Size (8)
+        0x95, 0x01,                 //   Report Count (1)
+        0x81, 0x02,                 //   Input - [7]
+        // ---- 按钮 9-16 ----
+        0x05, 0x09,                 //   Usage Page (Button)
+        0x19, 0x09,                 //   Usage Minimum (Button 9)
         0x29, 0x10,                 //   Usage Maximum (Button 16)
         0x15, 0x00,                 //   Logical Minimum (0)
         0x25, 0x01,                 //   Logical Maximum (1)
         0x75, 0x01,                 //   Report Size (1)
-        0x95, 0x10,                 //   Report Count (16)
-        0x81, 0x02,                 //   Input (Data,Var,Abs) - 16 按钮
-        0x05, 0x01,                 //   Usage Page (Generic Desktop)
-        0x09, 0x33,                 //   Usage (Rx) - 左扳机 LT
-        0x09, 0x34,                 //   Usage (Ry) - 右扳机 RT
-        0x15, 0x00,                 //   Logical Minimum (0)
-        0x26, 0xFF, 0x00,           //   Logical Maximum (255)
-        0x75, 0x08,                 //   Report Size (8)
-        0x95, 0x02,                 //   Report Count (2)
-        0x81, 0x02,                 //   Input (Data,Var,Abs) - 双扳机轴
+        0x95, 0x08,                 //   Report Count (8)
+        0x81, 0x02,                 //   Input - [8]
         0xC0                        // End Collection
     ).map { it.toByte() }.toByteArray()
 

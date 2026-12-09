@@ -556,8 +556,7 @@ object HidRemoteManager {
                 // 主机在这中间查询时应该看到最新摇杆/按钮，而不是上一帧。
                 HidConstants.REPORT_ID_GAMEPAD -> HidReportBuilder.gamepadReport(
                     buttons = gpButtons.get(), hat = gpHat,
-                    lx = gpLX, ly = gpLY, rx = gpRX, ry = gpRY,
-                    lt = gpZ, rt = gpRz
+                    lx = gpLX, ly = gpLY, rx = gpRX, ry = gpRY
                 )
                 else -> null
             }
@@ -1231,8 +1230,7 @@ object HidRemoteManager {
             HidConstants.REPORT_ID_GAMEPAD,
             HidReportBuilder.gamepadReport(
                 buttons = b, hat = h,
-                lx = lx, ly = ly, rx = rx, ry = ry,
-                lt = z, rt = rz
+                lx = lx, ly = ly, rx = rx, ry = ry
             )
         )
         if (ok) {

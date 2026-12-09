@@ -77,14 +77,13 @@ object HidReportBuilder {
     const val MOUSE_MIDDLE = 0x04
 
     /**
-     * 手柄报告（9 字节），字节顺序与描述符严格一致（Xbox 360 字段顺序）：
-     * [0..1] 左摇杆 X/Y、[2..3] 右摇杆 X/Y、[4] Hat、
-     * [5..6] 16 位按钮、[7] LT、[8] RT。
-     * 轴全部 0..255，摇杆中心 128，扳机 0 = 松开。
+     * 手柄报告（9 字节），字节位置与描述符严格一致：
+     * [0] 左摇杆 X、[1] 左摇杆 Y、[2] 右摇杆 X、[3] 右摇杆 Y、
+     * [4] Hat、[5] 按钮 1-8、[6] Hat 副本、[7] 右摇杆 Y 副本、[8] 按钮 9-16。
      *
-     * 注意：轴必须排在按钮前面。SDL 按「前 4 个轴 = 左右摇杆」建映射，
-     * 把按钮或 Hat 插在中间会让右摇杆被错认成 Hat / 按钮，表现为上下不动、
-     * 左右却在上下方向乱跳。
+     * 两个副本是刻意写的：主机对字段落点的理解不一致，实测出现过
+     * 「十字键读 [6]」「右摇杆 Y 读 [7]」的机器，重复写一份两种读法都能用。
+     * 扳机不进轴槽位 —— 它只占按钮位，避免被当成右摇杆 Y 拖着走。
      */
     fun gamepadReport(
         buttons: Int,
@@ -92,20 +91,22 @@ object HidReportBuilder {
         lx: Int = 128,
         ly: Int = 128,
         rx: Int = 128,
-        ry: Int = 128,
-        lt: Int = 0,
-        rt: Int = 0
-    ): ByteArray = byteArrayOf(
-        lx.coerceIn(0, 255).toByte(),
-        ly.coerceIn(0, 255).toByte(),
-        rx.coerceIn(0, 255).toByte(),
-        ry.coerceIn(0, 255).toByte(),
-        (hat and 0x0F).toByte(),
-        (buttons and 0xFF).toByte(),
-        ((buttons shr 8) and 0xFF).toByte(),
-        lt.coerceIn(0, 255).toByte(),
-        rt.coerceIn(0, 255).toByte()
-    )
+        ry: Int = 128
+    ): ByteArray {
+        val h = if (hat >= HAT_CENTER) HAT_CENTER else hat.coerceIn(0, 7)
+        val ryv = ry.coerceIn(0, 255)
+        return byteArrayOf(
+            lx.coerceIn(0, 255).toByte(),
+            ly.coerceIn(0, 255).toByte(),
+            rx.coerceIn(0, 255).toByte(),
+            ryv.toByte(),
+            (h and 0x0F).toByte(),
+            (buttons and 0xFF).toByte(),
+            (h and 0x0F).toByte(),
+            ryv.toByte(),
+            ((buttons shr 8) and 0xFF).toByte()
+        )
+    }
 
     /** Hat 居中：描述符 Logical Max = 7 且声明 Null State，超出范围即居中。 */
     private const val HAT_CENTER = 15
