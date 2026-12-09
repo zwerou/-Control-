@@ -1113,18 +1113,14 @@ object HidRemoteManager {
     private val GP_FRAME_MS = 16L
     /**
      * Hat 居中值：描述符 Logical Min 1 / Max 8，0 落在范围外 = Null。
-     * 方向用 1 上、3 右、5 下、7 左 —— 这是 Xbox / DS4 实机手柄的通用编码，
-     * 主机与游戏对这种写法有硬编码预期，换成 0..7 反而会把「上」当成居中。
+     * 方向用 1 上、3 右、5 下、7 左（2/4/6/8 为四个斜向）—— 这是实机手柄的通用编码，
+     * 主机与游戏对这种写法有硬编码预期。
      */
-    /**
-     * Hat 居中值：描述符声明 Logical Min 0 / Max 7 并带 Null State，
-     * 超出范围的值一律表示「居中」。Xbox 实机同样用 15。
-     */
-    private const val HAT_CENTER = 15
+    private const val HAT_CENTER = 0
     private val padPushScheduled = AtomicBoolean(false)
     private val padDirty = AtomicBoolean(false)
     private val gpButtons = AtomicInteger(0)
-    /** 十字键 Hat：0 上、2 右、4 下、6 左，15 = 居中（Null）。 */
+    /** 十字键 Hat：1 上、3 右、5 下、7 左，0 = 居中（Null）。 */
     @Volatile private var gpHat = HAT_CENTER
     @Volatile private var gpLX = 128
     @Volatile private var gpLY = 128
@@ -1158,7 +1154,7 @@ object HidRemoteManager {
 
     /** 十字键方向：1 上、2 右上、3 右、4 右下、5 下、6 左下、7 左、8 左上；0 = 居中。 */
     fun gamepadHat(direction: Int) {
-        val next = if (direction >= HAT_CENTER) HAT_CENTER else direction.coerceIn(0, 7)
+        val next = direction.coerceIn(HAT_CENTER, 8)
         if (next == gpHat) return
         gpHat = next
         sendGamepadNow()
