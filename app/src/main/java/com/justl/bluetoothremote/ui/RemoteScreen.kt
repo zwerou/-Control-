@@ -32,9 +32,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -580,13 +582,18 @@ internal fun Modifier.actionPress(
     onTap: () -> Unit,
     nav: NavActions
 ): Modifier = when {
-    // 手柄扳机：按住把 Z / Rz 推到底，松手归零（0..255 绝对轴）
+    // 手柄扳机：按住把 Z / Rz 推到底，同时按下对应按钮位。
+    // 主机差异很大——Xbox 布局的主机只看按钮位，模拟量游戏只看 Z / Rz 轴，双发两边都认。
     action.triggerIndex >= 0 -> this.holdPress(
         onDown = {
             onTap()
             HidRemoteManager.gamepadTrigger(action.triggerIndex, 255)
+            if (action.padBit >= 0) HidRemoteManager.gamepadButton(action.padBit, true)
         },
-        onUp = { HidRemoteManager.gamepadTrigger(action.triggerIndex, 0) }
+        onUp = {
+            HidRemoteManager.gamepadTrigger(action.triggerIndex, 0)
+            if (action.padBit >= 0) HidRemoteManager.gamepadButton(action.padBit, false)
+        }
     )
     // 手柄按钮：按下保持 bit，松手释放；轴值由摇杆组件单独发送
     action.padBit >= 0 -> this.holdPress(
@@ -852,9 +859,9 @@ internal fun DpadSection(
 // ==================== 十字键盘（十字四键，Hat） ====================
 
 /**
- * 十字键盘：四个独立键帽按十字排列，外观和手柄十字键一致。
- * 按下发 HID Report 4 的 Hat 方向（1 上 / 3 右 / 5 下 / 7 左），松手回 0；
- * 手指在四块区域间滑动会即时切换方向，不会残留上一个方向。
+ * 十字键盘：整体是一块连通的十字键帽（不是四个分开的方块），四个方向仍然是
+ * 独立的触摸区域。按下即发 HID Report 4 的 Hat 方向（1 上 / 3 右 / 5 下 / 7 左），
+ * 松手回 0；手指在四块区域间滑动会即时切换方向，不会残留上一个方向。
  * 中心留空，不触发任何按键（不同于键盘方向键盘的中心回车）。
  */
 @Composable
@@ -874,13 +881,19 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
         }
     }
 
+    /** 方位 → Hat 值：0 上、2 右、4 下、6 左；15 = 居中（Null）。 */
     fun hatOf(dir: Int): Int = when (dir) {
-        1 -> 1   // 上
-        2 -> 5   // 下
-        3 -> 7   // 左
-        4 -> 3   // 右
-        else -> 0
+        1 -> 0   // 上
+        2 -> 4   // 下
+        3 -> 6   // 左
+        4 -> 2   // 右
+        else -> 15
     }
+
+    // 键帽外形：竖臂 ∪ 横臂 = 一块完整的十字，四臂在中心自然连通。
+    val armW = px * 0.38f
+    val crossPath = remember(px) { buildCrossPath(px, armW) }
+    val armPaths = remember(px) { (1..4).map { buildCrossArmPath(px, armW, crossPath, it) } }
 
     Box(
         Modifier
@@ -908,7 +921,7 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
                                 hold(hitTest(ch.position))
                             }
                         } finally {
-                            HidRemoteManager.gamepadHat(0)
+                            HidRemoteManager.gamepadHat(15)
                             pressed = 0
                         }
                     }
@@ -916,37 +929,61 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
             ),
         contentAlignment = Alignment.Center
     ) {
-        val cap = size * 0.40f
-        val off = size * 0.285f
-        HatCap(cap, Modifier.offset(y = -off), pressed == 1, AppIcons.KeyboardArrowUp)
-        HatCap(cap, Modifier.offset(y = off), pressed == 2, AppIcons.KeyboardArrowDown)
-        HatCap(cap, Modifier.offset(x = -off), pressed == 3, AppIcons.KeyboardArrowLeft)
-        HatCap(cap, Modifier.offset(x = off), pressed == 4, AppIcons.KeyboardArrowRight)
+        Canvas(Modifier.fillMaxSize()) {
+            drawPath(crossPath, BgSurface2)
+            drawPath(crossPath, Color.White.copy(alpha = 0.12f), style = Stroke(1.dp.toPx()))
+            // 按下的那一条臂点亮（与键帽取交集，边缘完全贴合）
+            if (pressed in 1..4) drawPath(armPaths[pressed - 1], Accent.copy(alpha = 0.55f))
+            // 中心轴心：视觉上把四条臂收在一起，触控上对应中心死区
+            val centerR = armW * 0.24f
+            drawCircle(BgSurface, centerR, center)
+            drawCircle(
+                Color.White.copy(alpha = 0.10f), centerR, center,
+                style = Stroke(1.dp.toPx())
+            )
+        }
+
+        // 四向箭头落在各臂中心
+        val iconSize = size * 0.17f
+        val off = size * 0.30f
+        val tint = Accent.copy(alpha = 0.92f)
+        Icon(AppIcons.KeyboardArrowUp, null,
+            tint = if (pressed == 1) Color.White else tint,
+            modifier = Modifier.size(iconSize).offset(y = -off))
+        Icon(AppIcons.KeyboardArrowDown, null,
+            tint = if (pressed == 2) Color.White else tint,
+            modifier = Modifier.size(iconSize).offset(y = off))
+        Icon(AppIcons.KeyboardArrowLeft, null,
+            tint = if (pressed == 3) Color.White else tint,
+            modifier = Modifier.size(iconSize).offset(x = -off))
+        Icon(AppIcons.KeyboardArrowRight, null,
+            tint = if (pressed == 4) Color.White else tint,
+            modifier = Modifier.size(iconSize).offset(x = off))
     }
 }
 
-/** 手柄十字键的单颗键帽。 */
-@Composable
-private fun HatCap(size: Dp, modifier: Modifier, pressed: Boolean, icon: ImageVector) {
-    val shape = RoundedCornerShape(size * 0.26f)
-    Box(
-        modifier
-            .size(size)
-            .clip(shape)
-            .background(if (pressed) Accent.copy(alpha = 0.55f) else BgSurface2)
-            .border(
-                1.dp,
-                if (pressed) Accent else Color.White.copy(alpha = 0.10f),
-                shape
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            icon, null,
-            tint = if (pressed) Color.White else Accent.copy(alpha = 0.9f),
-            modifier = Modifier.size(size * 0.62f)
-        )
+/** 连通十字键帽的外形：竖臂 ∪ 横臂，转角带圆角。 */
+private fun buildCrossPath(s: Float, armW: Float): Path {
+    val h = armW / 2f
+    val c = s / 2f
+    val r = CornerRadius(armW * 0.22f)
+    val vertical = Path().apply { addRoundRect(RoundRect(c - h, 0f, c + h, s, r)) }
+    val horizontal = Path().apply { addRoundRect(RoundRect(0f, c - h, s, c + h, r)) }
+    return Path().apply { op(vertical, horizontal, PathOperation.Union) }
+}
+
+/** 某个方向的单条臂：与十字外形取交集，点亮区域边缘与键帽严丝合缝。 */
+private fun buildCrossArmPath(s: Float, armW: Float, cross: Path, dir: Int): Path {
+    val h = armW / 2f
+    val c = s / 2f
+    val rect = when (dir) {
+        1 -> Rect(c - h, 0f, c + h, c)      // 上
+        2 -> Rect(c - h, c, c + h, s)      // 下
+        3 -> Rect(0f, c - h, c, c + h)     // 左
+        else -> Rect(c, c - h, s, c + h)   // 右
     }
+    val arm = Path().apply { addRect(rect) }
+    return Path().apply { op(arm, cross, PathOperation.Intersect) }
 }
 
 // ==================== 摇杆（八向，对角双键） ====================

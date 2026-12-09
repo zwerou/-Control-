@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
@@ -133,6 +134,10 @@ object HidRemoteManager {
     // 让其中的等待不再拖慢鼠标移动与滚动。
     private val keyThread = HandlerThread("HID-Key").also { it.start() }
     private val keyHandler = Handler(keyThread.looper)
+    // 手柄单独一条线程：摇杆拖动是高频报告，之前和键盘共用一条队列，
+    // 一次拖动就能堆几百条报告排在键盘按键前面 —— 表现就是「整个手柄/键盘卡死」。
+    private val padThread = HandlerThread("HID-Pad").also { it.start() }
+    private val padHandler = Handler(padThread.looper)
 
     // 鼠标按键位：飞鼠的传感器线程与 UI 线程会同时按下 / 松开，
     // 用原子读改写，避免两个线程互相覆盖导致某个键「按下去再也松不开」。
@@ -486,6 +491,11 @@ object HidRemoteManager {
                     lastSendTimeMs = System.currentTimeMillis()
                     sendFailCount.set(0)
                     connectFailedAt.clear()
+                    // 新连接从「全部松开、摇杆居中」开始，避免主机第一次 GET_REPORT
+                    // 读到上一条连接遗留的按键 / 摇杆值（表现就是一连上就自己乱动）。
+                    lastKeyboardReport = ByteArray(8)
+                    lastMouseReport = ByteArray(5)
+                    lastGamepadReport = HidReportBuilder.gamepadReport(0)
                     if (::prefs.isInitialized) {
                         prefs.edit().putString(PREF_LAST_DEVICE, device.address).apply()
                     }
@@ -496,15 +506,29 @@ object HidRemoteManager {
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     connectedDevice = null
                     currentButtons = 0
+                    // 断开即清空上一次连接遗留的「按住」状态，断线期间主机若来查询
+                    // 也只能读到全松开 / 摇杆居中，不会重连后继承一个卡住的键。
+                    lastKeyboardReport = ByteArray(8)
+                    lastMouseReport = ByteArray(5)
+                    lastGamepadReport = HidReportBuilder.gamepadReport(0)
                     // 断开时清空所有"按住"状态：重连后不能把上一次的按键/摇杆原样带回去
                     keyHandler.post {
                         heldKeys.clear()
                         heldKeyMods.clear()
                         heldModifier = 0
-                        gpHat = 0
-                        gpButtons = 0
+                        kbResendPending = false
+                        kbResendDelayMs = 30L
+                    }
+                    padHandler.post {
+                        gpButtons.set(0)
+                        gpHat = HAT_CENTER
                         gpLX = 128; gpLY = 128; gpRX = 128; gpRY = 128
                         gpZ = 0; gpRz = 0
+                        // 重置"已发送"快照：重连后第一帧一定发一条完整居中状态
+                        sentGpButtons = -1; sentGpHat = -1
+                        sentGpLX = -1; sentGpLY = -1; sentGpRX = -1; sentGpRY = -1
+                        sentGpZ = -1; sentGpRz = -1
+                        padDirty.set(false)
                     }
                     _state.value = HidState.Registered
                     // 切换设备：旧设备断开后，立刻连上用户新点的设备（无需手动先断开）
@@ -528,9 +552,13 @@ object HidRemoteManager {
                 // 鼠标报告为 5 字节：buttons + X + Y + Wheel + Pan，长度必须与描述符一致
                 HidConstants.REPORT_ID_MOUSE -> lastMouseReport
                 HidConstants.REPORT_ID_CONSUMER -> ByteArray(2)
-                // 手柄报告 9 字节：2 按钮 + Hat + 左右摇杆 + 双扳机。
-                // 漏掉这一项时主机的 GET_REPORT 会被拒，直接把设备判定成异常手柄、忽略全部输入。
-                HidConstants.REPORT_ID_GAMEPAD -> lastGamepadReport
+                // 手柄按实时状态应答，不用发送缓存：合并发送最多晚 16ms，
+                // 主机在这中间查询时应该看到最新摇杆/按钮，而不是上一帧。
+                HidConstants.REPORT_ID_GAMEPAD -> HidReportBuilder.gamepadReport(
+                    buttons = gpButtons.get(), hat = gpHat,
+                    x = gpLX, y = gpLY, z = gpZ, rz = gpRz,
+                    rx = gpRX, ry = gpRY
+                )
                 else -> null
             }
             if (reply != null) hidDevice?.replyReport(device, type, id, reply)
@@ -724,27 +752,28 @@ object HidRemoteManager {
     // 不会补发，按键就永久卡住了。
     @Volatile private var lastKeyboardReport: ByteArray = ByteArray(8)
     @Volatile private var lastMouseReport: ByteArray = ByteArray(5)
-    @Volatile private var lastGamepadReport: ByteArray = ByteArray(9)
+    // 手柄的初始应答必须是「居中」而不是全 0：全 0 在主机看来是两颗摇杆都推到左上极限、
+    // 扳机到底。Windows 一连上就会读一次输入报告，于是进游戏角色自己往左上跑/镜头乱转，
+    // 看起来就像手柄信号卡死。9 字节：按钮 0、Hat 0、四轴 128、扳机 0。
+    @Volatile private var lastGamepadReport: ByteArray = HidReportBuilder.gamepadReport(0)
 
-    private fun rawSend(reportId: Int, report: ByteArray) {
-        val hid = hidDevice ?: return
-        val device = connectedDevice ?: return
+    /**
+     * 发一条报告，返回是否真的交给系统。
+     *
+     * 这里绝不做 Thread.sleep 重试：它跑在发送线程上，sleep 会把排在后面的按键、
+     * 摇杆报告全部堵住 —— 这正是此前「按一下整个手柄就卡死」的直接原因。
+     * 失败交给各调用方做「最新状态延迟补发」，既不阻塞队列，也不丢最终状态。
+     */
+    private fun rawSend(reportId: Int, report: ByteArray): Boolean {
+        val hid = hidDevice ?: return false
+        val device = connectedDevice ?: return false
         when (reportId) {
             HidConstants.REPORT_ID_KEYBOARD -> lastKeyboardReport = report
             HidConstants.REPORT_ID_MOUSE -> lastMouseReport = report
             HidConstants.REPORT_ID_GAMEPAD -> lastGamepadReport = report
         }
-        try {
-            // sendReport 返回 false 表示主机侧这次没收下（缓冲区忙、主机休眠瞬间等）。
-            // 「抬起」报告一旦丢了，主机会一直认为键还按着 —— 表现就是按键卡死。
-            // 失败时短暂重试几次，绝大多数瞬时失败都能补上。
-            var ok = hid.sendReport(device, reportId, report)
-            var retry = 0
-            while (!ok && retry < 3) {
-                retry++
-                Thread.sleep(4)
-                ok = hid.sendReport(device, reportId, report)
-            }
+        return try {
+            val ok = hid.sendReport(device, reportId, report)
             if (!ok) {
                 val n = sendFailCount.incrementAndGet()
                 val now = System.currentTimeMillis()
@@ -753,6 +782,7 @@ object HidRemoteManager {
                     android.util.Log.w("HidRemote", "sendReport 返回 false（累计 $n 次，reportId=$reportId）")
                 }
             }
+            ok
         } catch (e: Exception) {
             val n = sendFailCount.incrementAndGet()
             // 只在首次和每隔一段时间记录一次，既不吞掉失败，也不刷屏/频繁重组
@@ -763,6 +793,7 @@ object HidRemoteManager {
                 android.util.Log.w("HidRemote", "sendReport 失败（累计 $n 次，reportId=$reportId）: $detail")
                 _lastMessage.value = "报告发送失败（累计 $n 次）：$detail"
             }
+            false
         }
     }
 
@@ -860,17 +891,31 @@ object HidRemoteManager {
             wakeIfIdle()
             val dx = accumDx.getAndSet(0)
             val dy = accumDy.getAndSet(0)
-            sendMouseDelta(next, dx, dy)
+            if (dx != 0 || dy != 0) sendMouseDelta(next, dx, dy)
+            // 再发一条纯按钮状态：即使上面带位移的报告全部失败（缓冲满），
+            // 按下 / 抬起也一定能送到主机，不会出现“鼠标键按下去松不开”。
+            sendMouseStateReliable(next)
+        }
+    }
+
+    /** 纯按钮状态的可靠发送：失败时用同一状态补发几次（必须在 sendHandler 线程）。 */
+    private fun sendMouseStateReliable(buttons: Int, attempt: Int = 0) {
+        val ok = rawSend(
+            HidConstants.REPORT_ID_MOUSE,
+            HidReportBuilder.mouseReport(buttons, 0, 0, 0)
+        )
+        if (!ok && connectedDevice != null && attempt < 6) {
+            sendHandler.postDelayed({ sendMouseStateReliable(buttons, attempt + 1) }, 20)
         }
     }
 
     fun sendMouseClick(button: Int) {
         sendHandler.post {
             wakeIfIdle()
-            rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons or button, 0, 0, 0))
+            sendMouseStateReliable(currentButtons or button)
             // 不能 sleep：sendHandler 同时负责光标位移，阻塞 50ms 会让点击时光标明显卡顿
             sendHandler.postDelayed({
-                rawSend(HidConstants.REPORT_ID_MOUSE, HidReportBuilder.mouseReport(currentButtons, 0, 0, 0))
+                sendMouseStateReliable(currentButtons)
             }, 50)
         }
     }
@@ -938,6 +983,9 @@ object HidRemoteManager {
     /** 每个按住键各自的 modifier（组合键长按用），松开时按剩余键重算。 */
     private val heldKeyMods = HashMap<Int, Int>()
     private var heldModifier = 0
+    /** 键盘报告补发：一次只排一个，避免失败时堆出一串重复任务。 */
+    private var kbResendPending = false
+    private var kbResendDelayMs = 30L
 
     private fun recomputeModifierLocked() {
         var m = 0
@@ -945,12 +993,28 @@ object HidRemoteManager {
         heldModifier = m
     }
 
-    /** 按当前完整状态发一条键盘报告（必须在 keyHandler 线程调用）。 */
+    /** 按当前完整状态发一条键盘报告（必须在 keyHandler 线程调用）。失败自动补发最新状态。 */
     private fun pushKeyboardLocked() {
-        rawSend(
+        val ok = rawSend(
             HidConstants.REPORT_ID_KEYBOARD,
             HidReportBuilder.keyboardReport(heldModifier, *heldKeys.toIntArray())
         )
+        if (ok) {
+            kbResendPending = false
+            kbResendDelayMs = 30L
+            return
+        }
+        // 主机缓冲满时这一条会被丢掉：若丢的是「抬起」，主机就永远认为键还按着。
+        // 不阻塞线程，隔一小段用最新状态补发；间隔逐次加倍（封顶 250ms），
+        // 主机长期不收也不会高频空转，但状态一旦能发就会立刻补上。
+        if (connectedDevice == null || kbResendPending) return
+        kbResendPending = true
+        val delay = kbResendDelayMs
+        kbResendDelayMs = (kbResendDelayMs * 2).coerceAtMost(250L)
+        keyHandler.postDelayed({
+            kbResendPending = false
+            if (connectedDevice != null) pushKeyboardLocked()
+        }, delay)
     }
 
     /** 单击：短暂按下后抬起。不会打断其它正按住的键。 */
@@ -1020,28 +1084,62 @@ object HidRemoteManager {
     fun sendConsumer(usage: Int) {
         keyHandler.post {
             wakeIfIdle()
-            rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(usage))
-            // 异步抬起：sleep 会卡住整条键盘 / 手柄发送队列
-            keyHandler.postDelayed({
-                rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(0))
-            }, 50)
+            sendConsumerReportLocked(usage)
+            // 异步抬起：sleep 会卡住整条键盘发送队列
+            keyHandler.postDelayed({ sendConsumerReportLocked(0) }, 50)
         }
     }
 
     /**
-     * 兜底释放全部按键与鼠标按钮。
-     * 用于拖动锁定中退到后台 / 切页 / 断开连接的场景，避免电脑端一直处于"按住"状态。
+     * 媒体键按下 / 抬起（必须在 keyHandler 线程调用）。
+     * 抬起报告丢了主机会一直认为音量键按着，所以失败时补发几次。
      */
+    private fun sendConsumerReportLocked(usage: Int, attempt: Int = 0) {
+        val ok = rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(usage))
+        if (!ok && connectedDevice != null && attempt < 6) {
+            keyHandler.postDelayed({ sendConsumerReportLocked(usage, attempt + 1) }, 25)
+        }
+    }
+
     // ---- 游戏手柄状态：多组件（左右摇杆 / 十字键 / 按钮）共享同一份 ----
-    private var gpButtons = 0
-    /** 十字键 Hat：0 = 居中，1..8 顺时针（1 上、3 右、5 下、7 左）。 */
-    private var gpHat = 0
-    private var gpLX = 128
-    private var gpLY = 128
-    private var gpRX = 128
-    private var gpRY = 128
-    private var gpZ = 0
-    private var gpRz = 0
+    /**
+     * 手柄报告合并策略：状态只保留最新一份，每 [GP_FRAME_MS] 最多发一次。
+     *
+     * 摇杆拖动时每个触摸事件都会调进来（最高 120Hz+）。旧实现每条都直接
+     * `sendReport`，一次拖动就能往蓝牙队列里塞几百条 9 字节报告，后面的按钮、
+     * 抬起报告全排在队尾甚至被丢掉 —— 表现就是「拖一下摇杆，整个手柄卡死十几秒」。
+     * 合并后无论触摸多密集，主机每帧只收一条最新状态，按钮/十字键也最多晚一帧（16ms），
+     * 操作上完全无感。
+     */
+    private val GP_FRAME_MS = 16L
+    /** Hat 居中值：描述符 Logical Max = 7，超出范围即 Null。 */
+    private const val HAT_CENTER = 15
+    private val padPushScheduled = AtomicBoolean(false)
+    private val padDirty = AtomicBoolean(false)
+    private val gpButtons = AtomicInteger(0)
+    /**
+     * 十字键 Hat：0..7 顺时针（0 上、2 右、4 下、6 左），15 = 居中（Null）。
+     * 不能用 1..8 + 0 居中：浏览器 / Android 的解析器会把 0 当成「上」，
+     * 于是十字键常态就是按住上，看起来完全失效。
+     */
+    @Volatile private var gpHat = HAT_CENTER
+    @Volatile private var gpLX = 128
+    @Volatile private var gpLY = 128
+    @Volatile private var gpRX = 128
+    @Volatile private var gpRY = 128
+    @Volatile private var gpZ = 0
+    @Volatile private var gpRz = 0
+    // 上一次成功发出的状态：状态没变化就不重复发，手指按住不动时不会空转。
+    private var sentGpButtons = -1
+    private var sentGpHat = -1
+    private var sentGpLX = -1
+    private var sentGpLY = -1
+    private var sentGpRX = -1
+    private var sentGpRY = -1
+    private var sentGpZ = -1
+    private var sentGpRz = -1
+    /** 发送失败后的补发间隔：成功后复位，连续失败时逐次加倍封顶 250ms。 */
+    private var padRetryDelayMs = 24L
 
     /**
      * 手柄按钮按下 / 松开。索引与描述符一致：
@@ -1050,64 +1148,110 @@ object HidRemoteManager {
      */
     fun gamepadButton(index: Int, pressed: Boolean) {
         if (index !in 0..15) return
-        keyHandler.post {
-            val bit = 1 shl index
-            val next = if (pressed) gpButtons or bit else gpButtons and bit.inv()
-            if (next == gpButtons) return@post
-            gpButtons = next
-            pushGamepad()
-        }
+        val bit = 1 shl index
+        gpButtons.updateAndGet { cur -> if (pressed) cur or bit else cur and bit.inv() }
+        sendGamepadNow()
     }
 
-    /** 十字键方向：0 松开，1 上、2 右上、3 右、4 右下、5 下、6 左下、7 左、8 左上。 */
+    /** 十字键方向：0 上、1 右上、2 右、3 右下、4 下、5 左下、6 左、7 左上；15 = 居中。 */
     fun gamepadHat(direction: Int) {
-        keyHandler.post {
-            val next = direction.coerceIn(0, 8)
-            if (next == gpHat) return@post
-            gpHat = next
-            pushGamepad()
-        }
+        val next = if (direction >= HAT_CENTER) HAT_CENTER else direction.coerceIn(0, 7)
+        if (next == gpHat) return
+        gpHat = next
+        sendGamepadNow()
     }
 
     /** 摇杆位置，0..255，中心 128。[left] = true 左摇杆（X/Y），false 右摇杆（Rx/Ry）。 */
     fun gamepadStick(left: Boolean, x: Int, y: Int) {
-        keyHandler.post {
-            val nx = x.coerceIn(0, 255)
-            val ny = y.coerceIn(0, 255)
-            if (left) {
-                if (nx == gpLX && ny == gpLY) return@post
-                gpLX = nx; gpLY = ny
-            } else {
-                if (nx == gpRX && ny == gpRY) return@post
-                gpRX = nx; gpRY = ny
-            }
-            pushGamepad()
+        val nx = x.coerceIn(0, 255)
+        val ny = y.coerceIn(0, 255)
+        if (left) {
+            if (nx == gpLX && ny == gpLY) return
+            gpLX = nx; gpLY = ny
+        } else {
+            if (nx == gpRX && ny == gpRY) return
+            gpRX = nx; gpRY = ny
         }
+        scheduleGamepad()
     }
 
     /** 扳机轴（0 = LT，1 = RT）。0..255，0 = 松开。 */
     fun gamepadTrigger(index: Int, value: Int) {
-        keyHandler.post {
-            val v = value.coerceIn(0, 255)
-            if (index == 0) {
-                if (v == gpZ) return@post
-                gpZ = v
-            } else {
-                if (v == gpRz) return@post
-                gpRz = v
+        val v = value.coerceIn(0, 255)
+        if (index == 0) {
+            if (v == gpZ) return
+            gpZ = v
+        } else {
+            if (v == gpRz) return
+            gpRz = v
+        }
+        sendGamepadNow()
+    }
+
+    /**
+     * 按钮 / 十字键 / 扳机：人手操作频率低，立即发一条，保证点按不会因为合并而丢帧。
+     * 不这里去重：即使已有一个摇杆任务在排队，也要再排一个，避免按钮状态被漏掉。
+     */
+    private fun sendGamepadNow() {
+        padDirty.set(true)
+        padHandler.post { flushGamepad() }
+    }
+
+    /** 摇杆：高频触摸，标记状态后合并到下一帧，保证同一时刻只有一个发送任务。 */
+    private fun scheduleGamepad(delayMs: Long = GP_FRAME_MS) {
+        padDirty.set(true)
+        if (!padPushScheduled.compareAndSet(false, true)) return
+        padHandler.postDelayed({ flushGamepad() }, delayMs)
+    }
+
+    /**
+     * 把当前最新状态发出去（必须在 padHandler 线程执行）。
+     * 失败时补发的是「最新」状态而不是旧报告：主机缓冲满时旧报告本来就没意义，
+     * 只有最新状态才能让它最终回到正确位置，不会留下一直按住的键。
+     */
+    private fun flushGamepad() {
+        padPushScheduled.set(false)
+        if (!padDirty.getAndSet(false)) return
+        val b = gpButtons.get()
+        val h = gpHat
+        val lx = gpLX; val ly = gpLY
+        val rx = gpRX; val ry = gpRY
+        val z = gpZ; val rz = gpRz
+        val same = b == sentGpButtons && h == sentGpHat &&
+            lx == sentGpLX && ly == sentGpLY &&
+            rx == sentGpRX && ry == sentGpRY &&
+            z == sentGpZ && rz == sentGpRz
+        if (same) return
+        wakeIfIdle()
+        val ok = rawSend(
+            HidConstants.REPORT_ID_GAMEPAD,
+            HidReportBuilder.gamepadReport(
+                buttons = b, hat = h,
+                x = lx, y = ly, z = z, rz = rz,
+                rx = rx, ry = ry
+            )
+        )
+        if (ok) {
+            padRetryDelayMs = 24L
+            sentGpButtons = b; sentGpHat = h
+            sentGpLX = lx; sentGpLY = ly; sentGpRX = rx; sentGpRY = ry
+            sentGpZ = z; sentGpRz = rz
+        } else if (connectedDevice != null) {
+            // 主机缓冲满 / 蓝牙瞬间拥塞：保持待发状态，用最新值再发。
+            // 间隔逐次加倍（封顶 250ms）：短时拥塞能快速补上，主机长期不收也不会高频空转。
+            padDirty.set(true)
+            if (padPushScheduled.compareAndSet(false, true)) {
+                val delay = padRetryDelayMs
+                padRetryDelayMs = (padRetryDelayMs * 2).coerceAtMost(250L)
+                padHandler.postDelayed({ flushGamepad() }, delay)
             }
-            pushGamepad()
         }
     }
 
-    private fun pushGamepad() {
-        wakeIfIdle()
-        rawSend(
-            HidConstants.REPORT_ID_GAMEPAD,
-            HidReportBuilder.gamepadReport(gpButtons, gpHat, gpLX, gpLY, gpRX, gpRY, gpZ, gpRz)
-        )
-    }
-
+    /**
+     * 兜底释放全部按键与鼠标按钮。
+     * 用于拖动锁定中退到后台 / 切页 / 断开连接的场景，避免电脑端一直处于"按住"状态。
+     */
     fun releaseAll() {
         currentButtons = 0
         sendHandler.post {
@@ -1118,11 +1262,18 @@ object HidRemoteManager {
             heldKeys.clear()
             heldKeyMods.clear()
             heldModifier = 0
+            kbResendPending = false
+            kbResendDelayMs = 30L
             rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
             rawSend(HidConstants.REPORT_ID_CONSUMER, HidReportBuilder.consumerReport(0))
-            gpButtons = 0; gpHat = 0
+        }
+        // 手柄在自己的线程复位，并强制发一条居中状态（忽略“与上次相同”的跳过逻辑）
+        padHandler.post {
+            gpButtons.set(0); gpHat = HAT_CENTER
             gpLX = 128; gpLY = 128; gpRX = 128; gpRY = 128; gpZ = 0; gpRz = 0
-            pushGamepad()
+            sentGpButtons = -1
+            padDirty.set(true)
+            flushGamepad()
         }
     }
 }

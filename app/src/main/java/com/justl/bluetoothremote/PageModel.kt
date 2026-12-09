@@ -114,21 +114,23 @@ enum class ButtonAction(
     ANDROID_MENU("android_menu", "菜单", "选项菜单", "menu", PressMode.CLICK),
 
     // ---- 游戏手柄按钮（HID Report 4，按住保持、松手释放）----
-    // 位序与描述符 / 主机识别顺序一致：A B X Y LB RB View Menu L3 R3 Guide
+    // 位序与描述符 / 主机识别顺序一致（Xbox 标准 13 键）：
+    //   A B X Y LB RB LT RT View Menu L3 R3 Guide
+    // LT / RT 必须占按钮位 7 / 8，否则后面的键会整体错位。
     PAD_A("pad_a", "手柄 A", "", "", PressMode.HOLD, keyFace = "A", padBit = 0),
     PAD_B("pad_b", "手柄 B", "", "", PressMode.HOLD, keyFace = "B", padBit = 1),
     PAD_X("pad_x", "手柄 X", "", "", PressMode.HOLD, keyFace = "X", padBit = 2),
     PAD_Y("pad_y", "手柄 Y", "", "", PressMode.HOLD, keyFace = "Y", padBit = 3),
     PAD_LB("pad_lb", "手柄 LB", "", "", PressMode.HOLD, keyFace = "LB", padBit = 4),
     PAD_RB("pad_rb", "手柄 RB", "", "", PressMode.HOLD, keyFace = "RB", padBit = 5),
-    PAD_SELECT("pad_select", "手柄 视图键", "View / Back", "", PressMode.HOLD, keyFace = "VIEW", padBit = 6),
-    PAD_START("pad_start", "手柄 菜单键", "Menu / Start", "", PressMode.HOLD, keyFace = "MENU", padBit = 7),
-    PAD_LS("pad_ls", "手柄 L3", "左摇杆按下", "", PressMode.HOLD, keyFace = "L3", padBit = 8),
-    PAD_RS("pad_rs", "手柄 R3", "右摇杆按下", "", PressMode.HOLD, keyFace = "R3", padBit = 9),
-    PAD_GUIDE("pad_guide", "手柄 Guide", "Xbox / 主页键", "", PressMode.HOLD, keyFace = "G", padBit = 10),
-    // 扳机只发 Z / Rz 轴，不占按钮位
-    PAD_LT("pad_lt", "手柄 LT", "左扳机", "", PressMode.HOLD, keyFace = "LT", triggerIndex = 0),
-    PAD_RT("pad_rt", "手柄 RT", "右扳机", "", PressMode.HOLD, keyFace = "RT", triggerIndex = 1),
+    PAD_SELECT("pad_select", "手柄 视图键", "View / Back", "", PressMode.HOLD, keyFace = "VIEW", padBit = 8),
+    PAD_START("pad_start", "手柄 菜单键", "Menu / Start", "", PressMode.HOLD, keyFace = "MENU", padBit = 9),
+    PAD_LS("pad_ls", "手柄 L3", "左摇杆按下", "", PressMode.HOLD, keyFace = "L3", padBit = 10),
+    PAD_RS("pad_rs", "手柄 R3", "右摇杆按下", "", PressMode.HOLD, keyFace = "R3", padBit = 11),
+    PAD_GUIDE("pad_guide", "手柄 Guide", "Xbox / 主页键", "", PressMode.HOLD, keyFace = "G", padBit = 12),
+    // 扳机：按钮位 + Z / Rz 轴双发 —— 有的主机读按钮，有的游戏读模拟量
+    PAD_LT("pad_lt", "手柄 LT", "左扳机", "", PressMode.HOLD, keyFace = "LT", padBit = 6, triggerIndex = 0),
+    PAD_RT("pad_rt", "手柄 RT", "右扳机", "", PressMode.HOLD, keyFace = "RT", padBit = 7, triggerIndex = 1),
 
     // ---- 鼠标：同一套鼠标外形，左 / 中 / 右键各自高亮对应位置 ----
     LEFT_CLICK("left_click", "左键", "", "mouse_left", PressMode.CLICK),

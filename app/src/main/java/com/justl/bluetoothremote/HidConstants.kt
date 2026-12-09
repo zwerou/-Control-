@@ -99,10 +99,15 @@ object HidConstants {
         0xC0,                       // End Collection
 
         // ---------- Game Pad (Report ID 4) ----------
-        // 通用手柄标准布局，主机（Windows / Android / SDL）按顺序识别：
-        //   按钮 1..11：A / B / X / Y / LB / RB / View / Menu / L3 / R3 / Guide
+        // Xbox 标准 13 按钮布局 + 3 个保留位（共 16 位，对齐到整字节），
+        // 主机（Windows 游戏控制器 / 浏览器 Gamepad API / Android）都按这个顺序识别：
+        //   1..13：A / B / X / Y / LB / RB / LT / RT / View / Menu / L3 / R3 / Guide
+        //   14..16：保留
         //   十字键 Hat（1..8，0 = 居中）
-        //   X/Y 左摇杆、Rx/Ry 右摇杆、Z/Rz 左右扳机（都是 0..255，摇杆中心 128）
+        //   轴按 Xbox / DirectInput 的固定槽位排列：X、Y（左摇杆）→ Z、Rz（左右扳机）
+        //   → Rx、Ry（右摇杆）。都是 0..255，摇杆中心 128，扳机 0 = 松开。
+        // 关键：LT / RT 必须占按钮位 7 / 8。少了这两位，后面所有按钮会整体前移两位，
+        // 主机上就会看到「视图键变成 LT、L3 变成视图键、Guide 变成 L3」这种错位。
         // 报告 9 字节：[0..1] 按钮位、[2] Hat、[3..8] 轴。
         0x05, 0x01,                 // Usage Page (Generic Desktop)
         0x09, 0x05,                 // Usage (Game Pad)
@@ -110,19 +115,16 @@ object HidConstants {
         0x85, 0x04,                 //   Report ID (4)
         0x05, 0x09,                 //   Usage Page (Button)
         0x19, 0x01,                 //   Usage Minimum (Button 1)
-        0x29, 0x0B,                 //   Usage Maximum (Button 11)
+        0x29, 0x10,                 //   Usage Maximum (Button 16)
         0x15, 0x00,                 //   Logical Minimum (0)
         0x25, 0x01,                 //   Logical Maximum (1)
         0x75, 0x01,                 //   Report Size (1)
-        0x95, 0x0B,                 //   Report Count (11)
-        0x81, 0x02,                 //   Input (Data,Var,Abs) - 11 buttons
-        0x75, 0x01,                 //   Report Size (1)
-        0x95, 0x05,                 //   Report Count (5)
-        0x81, 0x03,                 //   Input (Const) - padding 5 bit
+        0x95, 0x10,                 //   Report Count (16)
+        0x81, 0x02,                 //   Input (Data,Var,Abs) - 16 buttons
         0x05, 0x01,                 //   Usage Page (Generic Desktop)
         0x09, 0x39,                 //   Usage (Hat switch)
-        0x15, 0x01,                 //   Logical Minimum (1)
-        0x25, 0x08,                 //   Logical Maximum (8)
+        0x15, 0x00,                 //   Logical Minimum (0)
+        0x25, 0x07,                 //   Logical Maximum (7)
         0x35, 0x00,                 //   Physical Minimum (0)
         0x46, 0x3B, 0x01,           //   Physical Maximum (315)
         0x65, 0x14,                 //   Unit (Eng Rot: Degree)
@@ -135,19 +137,14 @@ object HidConstants {
         0x81, 0x03,                 //   Input (Const) - Hat padding
         0x09, 0x30,                 //   Usage (X)  - 左摇杆 X
         0x09, 0x31,                 //   Usage (Y)  - 左摇杆 Y
+        0x09, 0x32,                 //   Usage (Z)  - 左扳机 LT
+        0x09, 0x35,                 //   Usage (Rz) - 右扳机 RT
         0x09, 0x33,                 //   Usage (Rx) - 右摇杆 X
         0x09, 0x34,                 //   Usage (Ry) - 右摇杆 Y
         0x15, 0x00,                 //   Logical Minimum (0)
         0x26, 0xFF, 0x00,           //   Logical Maximum (255)
         0x75, 0x08,                 //   Report Size (8)
-        0x95, 0x04,                 //   Report Count (4)
-        0x81, 0x02,                 //   Input (Data,Var,Abs)
-        0x09, 0x32,                 //   Usage (Z)  - 左扳机
-        0x09, 0x35,                 //   Usage (Rz) - 右扳机
-        0x15, 0x00,                 //   Logical Minimum (0)
-        0x26, 0xFF, 0x00,           //   Logical Maximum (255)
-        0x75, 0x08,                 //   Report Size (8)
-        0x95, 0x02,                 //   Report Count (2)
+        0x95, 0x06,                 //   Report Count (6)
         0x81, 0x02,                 //   Input (Data,Var,Abs)
         0xC0                        // End Collection
     ).map { it.toByte() }.toByteArray()

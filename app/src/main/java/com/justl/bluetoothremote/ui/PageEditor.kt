@@ -1049,7 +1049,9 @@ internal fun ItemDetailOverlay(
                             val code = item.stickKeys.getOrElse(dir) { DEFAULT_STICK_KEYS[dir] }
                             DetailButton(
                                 "$name ${stickKeyLabel(code)}",
-                                BgSurface2,
+                                // 不能用 BgSurface2：深灰文字 + 深灰底几乎看不见。
+                                // 方向键是可点击的配置项，必须用强调色才读得出来。
+                                Accent,
                                 Modifier.weight(1f)
                             ) { onEditStickKey(dir) }
                         }
@@ -1116,12 +1118,14 @@ private fun DetailButton(label: String, color: Color, modifier: Modifier, onClic
         modifier
             .height(42.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(color.copy(alpha = 0.12f))
-            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            // 底色和边框都比旧版更实一点：详情页里这些按钮是可点的配置项，
+            // 之前 12% 底 + 35% 边在深色面板上几乎糊成一片。
+            .background(color.copy(alpha = 0.16f))
+            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -1208,7 +1212,8 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
     // 字母 / 数字 / 符号 / F 键 / 组合键共用一条说明，避免给 60 多个键逐个写分支
     else -> when {
         a.triggerIndex >= 0 ->
-            "发送手柄${if (a.triggerIndex == 0) "左" else "右"}扳机（HID Report 4 的 ${if (a.triggerIndex == 0) "Z" else "Rz"} 轴，0..255），按住推到底、松手归零。"
+            "发送手柄${if (a.triggerIndex == 0) "左" else "右"}扳机：Z / Rz 轴推到 255，" +
+                "同时按下按钮位 ${a.padBit + 1}，按住保持、松手归零。"
         a.padBit >= 0 ->
             "发送手柄按钮 ${a.keyFace}（HID Report 4 按钮 ${a.padBit + 1}），按住保持、松手释放。"
         a.hidKey != 0 && a.mod != 0 -> "发送组合键 ${a.hint}：${a.label}。"
@@ -1220,7 +1225,7 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
 private fun widgetDescription(kind: ItemKind): String = when (kind) {
     ItemKind.DPAD -> "方向键盘：四向扇形盘 + 中心确认键，发键盘方向键，中心键相当于回车。" +
         "适合菜单、演示、老游戏。要游戏手柄的十字键，请改用「十字键盘」。"
-    ItemKind.DPAD_HAT -> "十字键盘：上下左右四个独立键帽，按手柄十字键的样式十字排列，" +
+    ItemKind.DPAD_HAT -> "十字键盘：整块连通的十字键帽（四条臂在中心相连），四个方向仍是独立触摸区，" +
         "发标准手柄报告（Report 4）的 Hat 方向，游戏里识别为十字键。" +
         "按下即按住、松手回中，可在四块区域间滑动切换方向；中心留空，不触发按键。"
     ItemKind.JOYSTICK ->
