@@ -441,7 +441,8 @@ fun AppRoot(settings: SettingsStore) {
                         w = child.w,
                         h = child.h,
                         mode = child.mode,
-                        stickKeys = child.stickKeys
+                        stickKeys = child.stickKeys,
+                        showScroll = child.showScroll
                     )
                     ItemDetailOverlay(
                         item = temp,
@@ -461,6 +462,9 @@ fun AppRoot(settings: SettingsStore) {
                                     currentCode = child.stickKeys.getOrElse(dir) { DEFAULT_STICK_KEYS[dir] }
                                 )
                             }
+                        } else null,
+                        onToggleScroll = if (child.kind == ItemKind.TOUCHPAD) {
+                            { show -> settings.setFreeChildShowScroll(ps.index, show) }
                         } else null
                     )
                 }
@@ -489,6 +493,9 @@ fun AppRoot(settings: SettingsStore) {
                                     currentCode = item.stickKeys.getOrElse(dir) { DEFAULT_STICK_KEYS[dir] }
                                 )
                             }
+                        } else null,
+                        onToggleScroll = if (item.kind == ItemKind.TOUCHPAD) {
+                            { show -> settings.setItemShowScroll(item.id, show) }
                         } else null
                     )
                 }
