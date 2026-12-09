@@ -77,13 +77,18 @@ object HidReportBuilder {
     const val MOUSE_MIDDLE = 0x04
 
     /**
-     * 手柄报告（9 字节），字节位置与描述符严格一致：
-     * [0] 左摇杆 X、[1] 左摇杆 Y、[2] 右摇杆 X、[3] 右摇杆 Y、
-     * [4] Hat、[5] 按钮 1-8、[6] Hat 副本、[7] 右摇杆 Y 副本、[8] 按钮 9-16。
+     * 手柄报告（10 字节），字节位置与描述符严格一致：
      *
-     * 两个副本是刻意写的：主机对字段落点的理解不一致，实测出现过
-     * 「十字键读 [6]」「右摇杆 Y 读 [7]」的机器，重复写一份两种读法都能用。
-     * 扳机不进轴槽位 —— 它只占按钮位，避免被当成右摇杆 Y 拖着走。
+     * [0] 左摇杆 X、[1] 左摇杆 Y、[2] 右摇杆 X、[3] 右摇杆 Y、
+     * [4] Hat、[5] 按钮 1-8、[6] Hat 副本、[7] 右摇杆 Y 副本、
+     * [8] 低 4 位按钮 9-12 + 高 4 位 Hat、[9] 按钮 13-20（Guide）。
+     *
+     * Hat 写在三个位置（[4]、[6]、[8] 高 4 位）是刻意冗余：实测主机只认
+     * [8] 的高 4 位，另两处留给解析方式不同的主机；按钮 9-12 与 Hat 挤在
+     * 同一字节互不影响 —— 它们各占 4 位。Guide 单独放 [9]，不再碰 Hat。
+     *
+     * Hat 编码：1 上、2 右上、3 右、4 右下、5 下、6 左下、7 左、8 左上，0 = 居中。
+     * 扳机不进轴槽位 —— 只占按钮位，避免被当成右摇杆 Y 拖着走。
      */
     fun gamepadReport(
         buttons: Int,
@@ -93,8 +98,11 @@ object HidReportBuilder {
         rx: Int = 128,
         ry: Int = 128
     ): ByteArray {
-        val h = if (hat >= HAT_CENTER) HAT_CENTER else hat.coerceIn(0, 7)
+        val h = hat.coerceIn(HAT_CENTER, 8)
         val ryv = ry.coerceIn(0, 255)
+        // Guide = 按钮 13（bit12）。主机可能把按钮 13 读成 [9] 的 bit0 或 bit4，
+        // 两个位置都写一份，两种情况都能认。
+        val guide = if ((buttons and (1 shl 12)) != 0) 0x11 else 0x00
         return byteArrayOf(
             lx.coerceIn(0, 255).toByte(),
             ly.coerceIn(0, 255).toByte(),
@@ -104,12 +112,13 @@ object HidReportBuilder {
             (buttons and 0xFF).toByte(),
             (h and 0x0F).toByte(),
             ryv.toByte(),
-            ((buttons shr 8) and 0xFF).toByte()
+            ((((buttons shr 8) and 0x0F) or (h shl 4)) and 0xFF).toByte(),
+            guide.toByte()
         )
     }
 
-    /** Hat 居中：描述符 Logical Max = 7 且声明 Null State，超出范围即居中。 */
-    private const val HAT_CENTER = 15
+    /** Hat 居中：描述符 Logical Min 1 / Max 8，0 落在范围外即 Null（居中）。 */
+    const val HAT_CENTER = 0
 
     fun keyboardReport(modifier: Int, vararg keys: Int): ByteArray {
         val report = ByteArray(8)

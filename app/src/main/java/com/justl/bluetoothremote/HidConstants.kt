@@ -99,27 +99,31 @@ object HidConstants {
         0xC0,                       // End Collection
 
         // ---------- Game Pad (Report ID 4) ----------
-        // 9 字节报告，字段顺序针对**主机的实际读取位置**做了对齐（见下表）：
+        // 10 字节报告，字段按**主机实际的读取位置**对齐（多次实测反推得出）：
         //
         //   [0] 左摇杆 X      [1] 左摇杆 Y
         //   [2] 右摇杆 X      [3] 右摇杆 Y
-        //   [4] Hat（标准位置）
+        //   [4] Hat（标准位置，保险用）
         //   [5] 按钮 1-8      A / B / X / Y / LB / RB / LT / RT
-        //   [6] Hat（重复一份）—— 部分主机把 Hat 读在这一字节
-        //   [7] 右摇杆 Y（重复一份）—— 部分主机把右 Y 读在这一字节
-        //   [8] 按钮 9-16     View / Menu / L3 / R3 / Guide
+        //   [6] Hat 副本（保险用）
+        //   [7] 右摇杆 Y 副本
+        //   [8] 低 4 位 = 按钮 9-12（View / Menu / L3 / R3）
+        //       高 4 位 = **Hat（主机真正读十字键的位置）**
+        //   [9] 按钮 13-20    Guide 在 bit0 与 bit4 各写一份
         //
-        // 为什么要重复：不同主机（Windows HID / Android TV / 模拟器自带解析）
-        // 对同一个描述符的字段落点理解不一致，实测出现过「Hat 读在 [6]」
-        // 「右摇杆 Y 读在 [7]」的情况。同一份状态写到两个位置，两种读法都能拿到。
+        // 为什么 Hat 要写进 [8] 高 4 位：主机把这一字节拆成「低 4 位按钮 + 高 4 位 Hat」。
+        // 之前 Hat 写在 [4]/[6]，主机完全读不到，四个方向全部失效；而 Guide 原来占
+        // [8] 的 bit4（= 高 4 位的 1），一按 Guide 就等于把 Hat 写成 1（上），
+        // 于是出现「点 Guide 触发十字键上、Guide 自己还不生效」。把 Guide 挪到 [9] 后，
+        // 两个问题一起消失。
         //
-        // 扳机只走按钮位（bit6 / bit7），不再发轴值 —— 之前 LT 发到 [7]，
-        // 被主机当作右摇杆 Y，一按 LT 右摇杆就掉到底，松手又一直顶在上边。
+        // Hat 编码用实机手柄通用的 1..8：1 上、3 右、5 下、7 左（2/4/6/8 为四个斜向），
+        // 0 超出 Logical 范围 = Null 居中。
         0x05, 0x01,                 // Usage Page (Generic Desktop)
         0x09, 0x05,                 // Usage (Game Pad)
         0xA1, 0x01,                 // Collection (Application)
         0x85, 0x04,                 //   Report ID (4)
-        // ---- 四个摇杆轴 ----
+        // ---- 四个摇杆轴 [0..3] ----
         0x05, 0x01,                 //   Usage Page (Generic Desktop)
         0x09, 0x30,                 //   Usage (X)  - 左摇杆 X
         0x09, 0x31,                 //   Usage (Y)  - 左摇杆 Y
@@ -130,10 +134,10 @@ object HidConstants {
         0x75, 0x08,                 //   Report Size (8)
         0x95, 0x04,                 //   Report Count (4)
         0x81, 0x02,                 //   Input - [0..3]
-        // ---- Hat（标准位置）----
+        // ---- Hat（标准位置）[4] ----
         0x09, 0x39,                 //   Usage (Hat switch)
-        0x15, 0x00,                 //   Logical Minimum (0)
-        0x25, 0x07,                 //   Logical Maximum (7)
+        0x15, 0x01,                 //   Logical Minimum (1)
+        0x25, 0x08,                 //   Logical Maximum (8)
         0x35, 0x00,                 //   Physical Minimum (0)
         0x46, 0x3B, 0x01,           //   Physical Maximum (315)
         0x65, 0x14,                 //   Unit (Eng Rot: Degree)
@@ -144,7 +148,7 @@ object HidConstants {
         0x75, 0x04,                 //   Report Size (4)
         0x95, 0x01,                 //   Report Count (1)
         0x81, 0x03,                 //   Input (Const) - [4]
-        // ---- 按钮 1-8 ----
+        // ---- 按钮 1-8 [5] ----
         0x05, 0x09,                 //   Usage Page (Button)
         0x19, 0x01,                 //   Usage Minimum (Button 1)
         0x29, 0x08,                 //   Usage Maximum (Button 8)
@@ -153,18 +157,18 @@ object HidConstants {
         0x75, 0x01,                 //   Report Size (1)
         0x95, 0x08,                 //   Report Count (8)
         0x81, 0x02,                 //   Input - [5]
-        // ---- Hat 副本 ----
+        // ---- Hat 副本 [6] ----
         0x05, 0x01,                 //   Usage Page (Generic Desktop)
         0x09, 0x39,                 //   Usage (Hat switch)
-        0x15, 0x00,                 //   Logical Minimum (0)
-        0x25, 0x07,                 //   Logical Maximum (7)
+        0x15, 0x01,                 //   Logical Minimum (1)
+        0x25, 0x08,                 //   Logical Maximum (8)
         0x75, 0x04,                 //   Report Size (4)
         0x95, 0x01,                 //   Report Count (1)
         0x81, 0x42,                 //   Input (Data,Var,Abs,Null State)
         0x75, 0x04,                 //   Report Size (4)
         0x95, 0x01,                 //   Report Count (1)
         0x81, 0x03,                 //   Input (Const) - [6]
-        // ---- 右摇杆 Y 副本（声明成 Rx，主机若按轴读也能取到同一值）----
+        // ---- 右摇杆 Y 副本（声明成 Rx）[7] ----
         0x05, 0x01,                 //   Usage Page (Generic Desktop)
         0x09, 0x33,                 //   Usage (Rx)
         0x15, 0x00,                 //   Logical Minimum (0)
@@ -172,15 +176,35 @@ object HidConstants {
         0x75, 0x08,                 //   Report Size (8)
         0x95, 0x01,                 //   Report Count (1)
         0x81, 0x02,                 //   Input - [7]
-        // ---- 按钮 9-16 ----
+        // ---- [8] 低 4 位按钮 9-12 + 高 4 位 Hat（主机实际读法）----
         0x05, 0x09,                 //   Usage Page (Button)
         0x19, 0x09,                 //   Usage Minimum (Button 9)
-        0x29, 0x10,                 //   Usage Maximum (Button 16)
+        0x29, 0x0C,                 //   Usage Maximum (Button 12)
+        0x15, 0x00,                 //   Logical Minimum (0)
+        0x25, 0x01,                 //   Logical Maximum (1)
+        0x75, 0x01,                 //   Report Size (1)
+        0x95, 0x04,                 //   Report Count (4)
+        0x81, 0x02,                 //   Input - [8] 低 4 位
+        0x05, 0x01,                 //   Usage Page (Generic Desktop)
+        0x09, 0x39,                 //   Usage (Hat switch)
+        0x15, 0x01,                 //   Logical Minimum (1)
+        0x25, 0x08,                 //   Logical Maximum (8)
+        0x35, 0x00,                 //   Physical Minimum (0)
+        0x46, 0x3B, 0x01,           //   Physical Maximum (315)
+        0x65, 0x14,                 //   Unit (Eng Rot: Degree)
+        0x75, 0x04,                 //   Report Size (4)
+        0x95, 0x01,                 //   Report Count (1)
+        0x81, 0x42,                 //   Input (Data,Var,Abs,Null State) - [8] 高 4 位
+        0x65, 0x00,                 //   Unit (None)
+        // ---- 按钮 13-20 [9]，Guide = 按钮 13 ----
+        0x05, 0x09,                 //   Usage Page (Button)
+        0x19, 0x0D,                 //   Usage Minimum (Button 13)
+        0x29, 0x14,                 //   Usage Maximum (Button 20)
         0x15, 0x00,                 //   Logical Minimum (0)
         0x25, 0x01,                 //   Logical Maximum (1)
         0x75, 0x01,                 //   Report Size (1)
         0x95, 0x08,                 //   Report Count (8)
-        0x81, 0x02,                 //   Input - [8]
+        0x81, 0x02,                 //   Input - [9]
         0xC0                        // End Collection
     ).map { it.toByte() }.toByteArray()
 
