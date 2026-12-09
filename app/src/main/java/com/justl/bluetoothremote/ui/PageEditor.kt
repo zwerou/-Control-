@@ -13,7 +13,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -972,9 +971,7 @@ internal fun ItemDetailOverlay(
     /** 全屏画布页：页面不受网格约束，底部提示换一种说法。 */
     freeLayout: Boolean = false,
     /** 按键摇杆：编辑四个方向绑定的按键（dir：0 上 / 1 左 / 2 下 / 3 右）。 */
-    onEditStickKey: ((Int) -> Unit)? = null,
-    /** 触控板：切换右侧滚动条显隐；回调参数是切换后的目标值。非触控板为 null。 */
-    onToggleScroll: ((Boolean) -> Unit)? = null
+    onEditStickKey: ((Int) -> Unit)? = null
 ) {
     val action = item.action
     OverlayScaffold(onDismiss) {
@@ -1058,35 +1055,6 @@ internal fun ItemDetailOverlay(
                                 Modifier.weight(1f)
                             ) { onEditStickKey(dir) }
                         }
-                    }
-                }
-
-                // 触控板：右侧滚动条显隐开关。关闭后整块都是触控板。
-                if (item.kind == ItemKind.TOUCHPAD && onToggleScroll != null) {
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(BgSurface2)
-                            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp))
-                            .clickable { onToggleScroll(!item.showScroll) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("右侧滚动条", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                if (item.showScroll) "开：右侧滑动滚动页面，拖动分隔线可调宽度"
-                                else "关：整块都是触控板，不显示滚动条",
-                                color = TextTertiary, fontSize = 11.sp
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Switch(
-                            checked = item.showScroll,
-                            onCheckedChange = { onToggleScroll(it) }
-                        )
                     }
                 }
 
@@ -1244,8 +1212,8 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
     // 字母 / 数字 / 符号 / F 键 / 组合键共用一条说明，避免给 60 多个键逐个写分支
     else -> when {
         a.triggerIndex >= 0 ->
-            "发送手柄${if (a.triggerIndex == 0) "左" else "右"}扳机：按下按钮位 ${a.padBit + 1}，" +
-                "按住保持、松手释放（不写轴值，避免被当成右摇杆垂直移动）。"
+            "发送手柄${if (a.triggerIndex == 0) "左" else "右"}扳机：Z / Rz 轴推到 255，" +
+                "同时按下按钮位 ${a.padBit + 1}，按住保持、松手归零。"
         a.padBit >= 0 ->
             "发送手柄按钮 ${a.keyFace}（HID Report 4 按钮 ${a.padBit + 1}），按住保持、松手释放。"
         a.hidKey != 0 && a.mod != 0 -> "发送组合键 ${a.hint}：${a.label}。"
@@ -1258,13 +1226,13 @@ private fun widgetDescription(kind: ItemKind): String = when (kind) {
     ItemKind.DPAD -> "方向键盘：四向扇形盘 + 中心确认键，发键盘方向键，中心键相当于回车。" +
         "适合菜单、演示、老游戏。要游戏手柄的十字键，请改用「十字键盘」。"
     ItemKind.DPAD_HAT -> "十字键盘：整块连通的十字键帽（四条臂在中心相连），四个方向仍是独立触摸区，" +
-        "发标准手柄报告（Report 4）的 D-pad 按钮（上/下/左/右 = 按钮位 12/13/14/15），游戏里识别为十字键。" +
-        "按下即按住、松手释放，可在四块区域间滑动切换方向；中心留空，不触发按键。"
+        "发标准手柄报告（Report 4）的 Hat 方向，游戏里识别为十字键。" +
+        "按下即按住、松手回中，可在四块区域间滑动切换方向；中心留空，不触发按键。"
     ItemKind.JOYSTICK ->
         "左摇杆：推动时发标准手柄报告的 X/Y 轴（0..255，中心 128），松手回中。" +
             "组件中心标 L；适合移动、视角等需要模拟量的操作。"
     ItemKind.JOYSTICK_R ->
-        "右摇杆：推动时发标准手柄报告的 Z/Rz 轴（0..255，中心 128），松手回中。" +
+        "右摇杆：推动时发标准手柄报告的 Rx/Ry 轴（0..255，中心 128），松手回中。" +
             "组件中心标 R；和左摇杆互不影响，可同时放在一页里。"
     ItemKind.STICK_DIR ->
         "按键摇杆：八向，四个方向各绑定一个键盘按键，默认 上 W / 左 A / 下 S / 右 D。" +

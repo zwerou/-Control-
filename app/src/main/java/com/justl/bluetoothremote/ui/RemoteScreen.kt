@@ -529,13 +529,13 @@ internal fun actionIcon(key: String): ImageVector? = when (key) {
     "find" -> Icons.Filled.Search
     "print" -> Icons.Filled.Print
     // ---- 浏览器标签页 ----
-    "new_tab" -> Icons.AutoMirrored.Filled.NoteAdd
+    "new_tab" -> Icons.Filled.NoteAdd
     "close_tab" -> Icons.Filled.Close
     "reopen_tab" -> Icons.Filled.Restore
     "next_tab" -> Icons.AutoMirrored.Filled.KeyboardTab
     "prev_tab" -> Icons.AutoMirrored.Filled.KeyboardArrowLeft
     // ---- 窗口 / 系统 ----
-    "task_mgr" -> Icons.AutoMirrored.Filled.FactCheck
+    "task_mgr" -> Icons.Filled.FactCheck
     "close_window" -> Icons.Filled.CancelPresentation
     "folder" -> Icons.Filled.Folder
     "run" -> Icons.Filled.PlayArrow
@@ -555,8 +555,8 @@ internal fun actionIcon(key: String): ImageVector? = when (key) {
     "bookmark" -> Icons.Filled.Star
     // ---- 光标 / 编辑键 ----
     "line_home" -> Icons.Filled.FirstPage
-    "line_end" -> Icons.AutoMirrored.Filled.LastPage
-    "insert" -> Icons.AutoMirrored.Filled.Input
+    "line_end" -> Icons.Filled.LastPage
+    "insert" -> Icons.Filled.Input
     "caps_lock" -> Icons.Filled.KeyboardCapslock
     // ---- 媒体 / 工具（原先声明了 key 但没有映射）----
     "email" -> Icons.Filled.Email
@@ -582,8 +582,8 @@ internal fun Modifier.actionPress(
     onTap: () -> Unit,
     nav: NavActions
 ): Modifier = when {
-    // 手柄扳机：只按下对应按钮位（LT=bit6 / RT=bit7），按住保持、松手释放。
-    // 描述符里 Z / Rz 轴已分配给右摇杆，扳机不再写轴值，避免被主机当成右摇杆垂直移动。
+    // 手柄扳机：按住把 Z / Rz 推到底，同时按下对应按钮位。
+    // 主机差异很大——Xbox 布局的主机只看按钮位，模拟量游戏只看 Z / Rz 轴，双发两边都认。
     action.triggerIndex >= 0 -> this.holdPress(
         onDown = {
             onTap()
@@ -860,8 +860,8 @@ internal fun DpadSection(
 
 /**
  * 十字键盘：整体是一块连通的十字键帽（不是四个分开的方块），四个方向仍然是
- * 独立的触摸区域。按下即发 Gamepad API 标准 D-pad 按钮位（12 上 / 13 下 / 14 左 / 15 右），
- * 松手释放对应按钮；手指在四块区域间滑动会即时切换方向，不会残留上一个方向。
+ * 独立的触摸区域。按下即发 HID Report 4 的 Hat 方向（1 上 / 3 右 / 5 下 / 7 左），
+ * 松手回 0；手指在四块区域间滑动会即时切换方向，不会残留上一个方向。
  * 中心留空，不触发任何按键（不同于键盘方向键盘的中心回车）。
  */
 @Composable
@@ -881,13 +881,13 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
         }
     }
 
-    /** 方位 → Gamepad API D-pad 按钮位：12 上、13 下、14 左、15 右；0 = 无方向。 */
-    fun buttonOf(dir: Int): Int = when (dir) {
-        1 -> 12  // 上
-        2 -> 13  // 下
-        3 -> 14  // 左
-        4 -> 15  // 右
-        else -> -1
+    /** 方位 → Hat 值：0 上、2 右、4 下、6 左；15 = 居中（Null）。 */
+    fun hatOf(dir: Int): Int = when (dir) {
+        1 -> 0   // 上
+        2 -> 4   // 下
+        3 -> 6   // 左
+        4 -> 2   // 右
+        else -> 15
     }
 
     // 键帽外形：竖臂 ∪ 横臂 = 一块完整的十字，四臂在中心自然连通。
@@ -904,19 +904,12 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
                         val down = awaitFirstDown()
                         down.consume()
                         var held = 0
-                        // 十字键在标准映射里是普通按钮位 12-15（不是 Hat/POV）。
-                        // 切换方向时先松开旧方向再按下新方向，松手时释放当前方向，避免卡键。
                         fun hold(dir: Int) {
                             if (dir == held) return
-                            val oldBit = buttonOf(held)
-                            if (oldBit >= 0) HidRemoteManager.gamepadButton(oldBit, false)
                             held = dir
                             pressed = dir
-                            val newBit = buttonOf(dir)
-                            if (newBit >= 0) {
-                                onTap()
-                                HidRemoteManager.gamepadButton(newBit, true)
-                            }
+                            if (dir != 0) onTap()
+                            HidRemoteManager.gamepadHat(hatOf(dir))
                         }
                         hold(hitTest(down.position))
                         try {
@@ -928,9 +921,7 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
                                 hold(hitTest(ch.position))
                             }
                         } finally {
-                            val bit = buttonOf(held)
-                            if (bit >= 0) HidRemoteManager.gamepadButton(bit, false)
-                            held = 0
+                            HidRemoteManager.gamepadHat(15)
                             pressed = 0
                         }
                     }

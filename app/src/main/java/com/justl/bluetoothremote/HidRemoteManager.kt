@@ -556,7 +556,8 @@ object HidRemoteManager {
                 // 主机在这中间查询时应该看到最新摇杆/按钮，而不是上一帧。
                 HidConstants.REPORT_ID_GAMEPAD -> HidReportBuilder.gamepadReport(
                     buttons = gpButtons.get(), hat = gpHat,
-                    lx = gpLX, ly = gpLY, rx = gpRX, ry = gpRY
+                    x = gpLX, y = gpLY, z = gpZ, rz = gpRz,
+                    rx = gpRX, ry = gpRY
                 )
                 else -> null
             }
@@ -753,7 +754,7 @@ object HidRemoteManager {
     @Volatile private var lastMouseReport: ByteArray = ByteArray(5)
     // 手柄的初始应答必须是「居中」而不是全 0：全 0 在主机看来是两颗摇杆都推到左上极限、
     // 扳机到底。Windows 一连上就会读一次输入报告，于是进游戏角色自己往左上跑/镜头乱转，
-    // 看起来就像手柄信号卡死。10 字节：按钮 0、Hat 15(居中)、四轴 128、扳机位 0。
+    // 看起来就像手柄信号卡死。9 字节：按钮 0、Hat 0、四轴 128、扳机 0。
     @Volatile private var lastGamepadReport: ByteArray = HidReportBuilder.gamepadReport(0)
 
     /**
@@ -1105,23 +1106,22 @@ object HidRemoteManager {
      * 手柄报告合并策略：状态只保留最新一份，每 [GP_FRAME_MS] 最多发一次。
      *
      * 摇杆拖动时每个触摸事件都会调进来（最高 120Hz+）。旧实现每条都直接
-     * `sendReport`，一次拖动就能往蓝牙队列里塞几百条 10 字节报告，后面的按钮、
+     * `sendReport`，一次拖动就能往蓝牙队列里塞几百条 9 字节报告，后面的按钮、
      * 抬起报告全排在队尾甚至被丢掉 —— 表现就是「拖一下摇杆，整个手柄卡死十几秒」。
      * 合并后无论触摸多密集，主机每帧只收一条最新状态，按钮/十字键也最多晚一帧（16ms），
      * 操作上完全无感。
      */
     private val GP_FRAME_MS = 16L
-    /**
-     * Hat 居中值（Null State）：标准 HID D-pad 编码为 0..7（0上/2右/4下/6左，
-     * 1/3/5/7 斜向），15 落在范围外 = Null（居中）。
-     * 曾被误改为 1..8（0居中），导致「居中 0」被主机读成上键 —— 按 Guide 就串上、
-     * 四方向被读成斜向游戏不响应。恢复标准编码，四键有效且 Guide 不再串键。
-     */
+    /** Hat 居中值：描述符 Logical Max = 7，超出范围即 Null。 */
     private const val HAT_CENTER = 15
     private val padPushScheduled = AtomicBoolean(false)
     private val padDirty = AtomicBoolean(false)
     private val gpButtons = AtomicInteger(0)
-    /** 十字键 Hat：标准 D-pad 0 上、2 右、4 下、6 左，15 = 居中（Null）。 */
+    /**
+     * 十字键 Hat：0..7 顺时针（0 上、2 右、4 下、6 左），15 = 居中（Null）。
+     * 不能用 1..8 + 0 居中：浏览器 / Android 的解析器会把 0 当成「上」，
+     * 于是十字键常态就是按住上，看起来完全失效。
+     */
     @Volatile private var gpHat = HAT_CENTER
     @Volatile private var gpLX = 128
     @Volatile private var gpLY = 128
@@ -1142,28 +1142,26 @@ object HidRemoteManager {
     private var padRetryDelayMs = 24L
 
     /**
-     * 手柄按钮按下 / 松开。索引按 Gamepad API 标准映射（HID Button 编号 - 1）：
-     * 0 A、1 B、2 X、3 Y、4 LB、5 RB、6 LT、7 RT、8 View、9 Menu、10 L3、11 R3、
-     * 12 D-pad上、13 D-pad下、14 D-pad左、15 D-pad右、16 Guide。
-     * 扳机（LT=6 / RT=7）只走这里的按钮位；[gamepadTrigger] 仅作轴值状态记录，
-     * 不写入手柄报告（避免被主机当成右摇杆垂直轴），保持与描述符一致。
+     * 手柄按钮按下 / 松开。索引与描述符一致：
+     * 0 A、1 B、2 X、3 Y、4 LB、5 RB、6 View、7 Menu、8 L3、9 R3、10 Guide。
+     * 扳机不走按钮位，由 [gamepadTrigger] 单独发轴值。
      */
     fun gamepadButton(index: Int, pressed: Boolean) {
-        if (index !in 0..19) return
+        if (index !in 0..15) return
         val bit = 1 shl index
         gpButtons.updateAndGet { cur -> if (pressed) cur or bit else cur and bit.inv() }
         sendGamepadNow()
     }
 
-    /** 十字键方向（标准 HID D-pad）：0 上、2 右、4 下、6 左；1/3/5/7 斜向；15 = 居中。 */
+    /** 十字键方向：0 上、1 右上、2 右、3 右下、4 下、5 左下、6 左、7 左上；15 = 居中。 */
     fun gamepadHat(direction: Int) {
-        val next = direction.coerceIn(0, 15)
+        val next = if (direction >= HAT_CENTER) HAT_CENTER else direction.coerceIn(0, 7)
         if (next == gpHat) return
         gpHat = next
         sendGamepadNow()
     }
 
-    /** 摇杆位置，0..255，中心 128。[left] = true 左摇杆（X/Y），false 右摇杆（Z/Rz）。 */
+    /** 摇杆位置，0..255，中心 128。[left] = true 左摇杆（X/Y），false 右摇杆（Rx/Ry）。 */
     fun gamepadStick(left: Boolean, x: Int, y: Int) {
         val nx = x.coerceIn(0, 255)
         val ny = y.coerceIn(0, 255)
@@ -1177,12 +1175,7 @@ object HidRemoteManager {
         scheduleGamepad()
     }
 
-    /**
-     * 扳机轴状态记录（0 = LT，1 = RT）。0..255，0 = 松开。
-     * 注意：这些值不写入手柄报告 —— LT / RT 的按压只通过 [gamepadButton] 的按钮位 6 / 7 表达，
-     * 因为描述符里 Z / Rz 轴已分配给右摇杆；若把扳机也写成轴会被主机当成右摇杆垂直移动。
-     * 保留状态仅用于触发一次报告刷新与去重，报告内容由按钮位决定。
-     */
+    /** 扳机轴（0 = LT，1 = RT）。0..255，0 = 松开。 */
     fun gamepadTrigger(index: Int, value: Int) {
         val v = value.coerceIn(0, 255)
         if (index == 0) {
@@ -1234,7 +1227,8 @@ object HidRemoteManager {
             HidConstants.REPORT_ID_GAMEPAD,
             HidReportBuilder.gamepadReport(
                 buttons = b, hat = h,
-                lx = lx, ly = ly, rx = rx, ry = ry
+                x = lx, y = ly, z = z, rz = rz,
+                rx = rx, ry = ry
             )
         )
         if (ok) {

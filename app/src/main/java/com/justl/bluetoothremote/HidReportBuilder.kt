@@ -77,53 +77,36 @@ object HidReportBuilder {
     const val MOUSE_MIDDLE = 0x04
 
     /**
-     * 手柄报告（10 字节）。Windows / 浏览器手柄测试工具走 Gamepad API 标准映射，
-     * **按 HID Button 编号**（不是字节位置）把位映射成 buttons[0..]：
+     * 手柄报告（9 字节）：按钮位 + Hat 十字键 + 六轴。
+     * 布局与描述符严格一致，轴按 Xbox 360 / DirectInput 的固定槽位排列：
+     * [0..1] buttons（16 位，前 13 个为 A/B/X/Y/LB/RB/LT/RT/View/Menu/L3/R3/Guide）、
+     * [2] hat（0 上、2 右、4 下、6 左；15 = 居中）、
+     * [3..4] X/Y 左摇杆、[5..6] Z/Rz 左右扳机、[7..8] Rx/Ry 右摇杆。
+     * 轴全部 0..255，摇杆中心 128，扳机 0 = 松开。
      *
-     *   [5]     按钮 1-8   → buttons[0..7]   A B X Y LB RB LT RT
-     *   [8]低4位 按钮 9-12  → buttons[8..11]  View Menu L3 R3
-     *   [9]     按钮 13-20 → buttons[12..19]
-     *             13-16    → buttons[12..15] = D-pad 上/下/左/右
-     *             17       → buttons[16]     = Guide
-     *
-     * 位（buttons 参数，0 起）到 HID Button（1 起）的对应：
-     *   bit0-7→[5]，bit8-11→[8]低4位，bit12-19→[9] 整字节。
-     *   D-pad 四向 = bit 12/13/14/15，Guide = bit 16。
-     *
-     * 关键教训（试错多版才定位）：标准映射里 D-pad 是普通按钮位 12..15，
-     * 不是 Hat switch/POV。之前十字键走 Hat → Windows 测试工具不读 → 四键无效；
-     * Guide 放 bit12 → 被读成 buttons[12]=D-pad 上 → 按 Guide 串上键。
-     * 位 0..11 已实测正常，本版完全不动，只把四向放到 12-15、Guide 放到 16。
-     *
-     * Hat 字节 [4]/[6]/[8]高4位 仍按标准 0..7 写（0上/2右/4下/6左、15居中），
-     * 作为 POV 冗余保留给按 POV 轴读取 D-pad 的主机/游戏。
+     * 注意顺序：Z/Rz 放在 Rx/Ry 前面（X,Y,Z,Rz,Rx,Ry）。Windows 的游戏控制器
+     * 按这个固定槽位读轴，写成 X,Y,Rx,Ry,Z,Rz 会把右摇杆和扳机全部对调。
      */
     fun gamepadReport(
         buttons: Int,
-        hat: Int = HAT_CENTER,
-        lx: Int = 128,
-        ly: Int = 128,
+        hat: Int = 15,
+        x: Int = 128,
+        y: Int = 128,
+        z: Int = 0,
+        rz: Int = 0,
         rx: Int = 128,
         ry: Int = 128
-    ): ByteArray {
-        val h = hat.coerceIn(0, 15)
-        val ryv = ry.coerceIn(0, 255)
-        return byteArrayOf(
-            lx.coerceIn(0, 255).toByte(),
-            ly.coerceIn(0, 255).toByte(),
-            rx.coerceIn(0, 255).toByte(),
-            ryv.toByte(),
-            (h and 0x0F).toByte(),                              // [4] Hat/POV（冗余）
-            (buttons and 0xFF).toByte(),                        // [5] 按钮 1-8 → bit0-7
-            (h and 0x0F).toByte(),                              // [6] Hat 副本（冗余）
-            ryv.toByte(),                                       // [7] 右摇杆 Y 副本
-            (((buttons shr 8) and 0x0F) or (h shl 4)).toByte(), // [8] 低4位按钮9-12，高4位Hat副本
-            ((buttons shr 12) and 0xFF).toByte()                // [9] 按钮13-20：13-16=D-pad, 17=Guide
-        )
-    }
-
-    /** Hat 居中（Null State）：标准 0..7 范围外的值，15 = 全 1，主机稳定识别为居中。 */
-    const val HAT_CENTER = 15
+    ): ByteArray = byteArrayOf(
+        (buttons and 0xFF).toByte(),
+        ((buttons shr 8) and 0xFF).toByte(),
+        (hat and 0x0F).toByte(),
+        x.coerceIn(0, 255).toByte(),
+        y.coerceIn(0, 255).toByte(),
+        z.coerceIn(0, 255).toByte(),
+        rz.coerceIn(0, 255).toByte(),
+        rx.coerceIn(0, 255).toByte(),
+        ry.coerceIn(0, 255).toByte()
+    )
 
     fun keyboardReport(modifier: Int, vararg keys: Int): ByteArray {
         val report = ByteArray(8)
