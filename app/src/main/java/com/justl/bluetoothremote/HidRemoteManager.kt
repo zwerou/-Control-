@@ -1112,15 +1112,16 @@ object HidRemoteManager {
      */
     private val GP_FRAME_MS = 16L
     /**
-     * Hat 居中值：描述符 Logical Min 1 / Max 8，0 落在范围外 = Null。
-     * 方向用 1 上、3 右、5 下、7 左（2/4/6/8 为四个斜向）—— 这是实机手柄的通用编码，
-     * 主机与游戏对这种写法有硬编码预期。
+     * Hat 居中值（Null State）：标准 HID D-pad 编码为 0..7（0上/2右/4下/6左，
+     * 1/3/5/7 斜向），15 落在范围外 = Null（居中）。
+     * 曾被误改为 1..8（0居中），导致「居中 0」被主机读成上键 —— 按 Guide 就串上、
+     * 四方向被读成斜向游戏不响应。恢复标准编码，四键有效且 Guide 不再串键。
      */
-    private const val HAT_CENTER = 0
+    private const val HAT_CENTER = 15
     private val padPushScheduled = AtomicBoolean(false)
     private val padDirty = AtomicBoolean(false)
     private val gpButtons = AtomicInteger(0)
-    /** 十字键 Hat：1 上、3 右、5 下、7 左，0 = 居中（Null）。 */
+    /** 十字键 Hat：标准 D-pad 0 上、2 右、4 下、6 左，15 = 居中（Null）。 */
     @Volatile private var gpHat = HAT_CENTER
     @Volatile private var gpLX = 128
     @Volatile private var gpLY = 128
@@ -1152,9 +1153,9 @@ object HidRemoteManager {
         sendGamepadNow()
     }
 
-    /** 十字键方向：1 上、2 右上、3 右、4 右下、5 下、6 左下、7 左、8 左上；0 = 居中。 */
+    /** 十字键方向（标准 HID D-pad）：0 上、2 右、4 下、6 左；1/3/5/7 斜向；15 = 居中。 */
     fun gamepadHat(direction: Int) {
-        val next = direction.coerceIn(HAT_CENTER, 8)
+        val next = direction.coerceIn(0, 15)
         if (next == gpHat) return
         gpHat = next
         sendGamepadNow()

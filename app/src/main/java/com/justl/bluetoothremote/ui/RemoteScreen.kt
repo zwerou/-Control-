@@ -860,8 +860,8 @@ internal fun DpadSection(
 
 /**
  * 十字键盘：整体是一块连通的十字键帽（不是四个分开的方块），四个方向仍然是
- * 独立的触摸区域。按下即发 HID Report 4 的 Hat 方向（1 上 / 3 右 / 5 下 / 7 左），
- * 松手回 0；手指在四块区域间滑动会即时切换方向，不会残留上一个方向。
+ * 独立的触摸区域。按下即发 HID Report 4 的标准 Hat 方向（0 上 / 2 右 / 4 下 / 6 左），
+ * 松手回 15（Null 居中）；手指在四块区域间滑动会即时切换方向，不会残留上一个方向。
  * 中心留空，不触发任何按键（不同于键盘方向键盘的中心回车）。
  */
 @Composable
@@ -881,13 +881,13 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
         }
     }
 
-    /** 方位 → Hat 值：1 上、3 右、5 下、7 左；0 = 居中（Null）。 */
+    /** 方位 → 标准 HID D-pad Hat 值：0 上、2 右、4 下、6 左；15 = 居中（Null）。 */
     fun hatOf(dir: Int): Int = when (dir) {
-        1 -> 1   // 上
-        2 -> 5   // 下
-        3 -> 7   // 左
-        4 -> 3   // 右
-        else -> 0
+        1 -> 0   // 上
+        2 -> 4   // 下
+        3 -> 6   // 左
+        4 -> 2   // 右
+        else -> 15
     }
 
     // 键帽外形：竖臂 ∪ 横臂 = 一块完整的十字，四臂在中心自然连通。
@@ -921,7 +921,7 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
                                 hold(hitTest(ch.position))
                             }
                         } finally {
-                            HidRemoteManager.gamepadHat(0)
+                            HidRemoteManager.gamepadHat(HidReportBuilder.HAT_CENTER)
                             pressed = 0
                         }
                     }
