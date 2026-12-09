@@ -1142,12 +1142,13 @@ object HidRemoteManager {
     private var padRetryDelayMs = 24L
 
     /**
-     * 手柄按钮按下 / 松开。索引与描述符一致：
-     * 0 A、1 B、2 X、3 Y、4 LB、5 RB、6 LT、7 RT、8 View、9 Menu、10 L3、11 R3、12 Guide。
+     * 手柄按钮按下 / 松开。索引按 Gamepad API 标准映射（HID Button 编号 - 1）：
+     * 0 A、1 B、2 X、3 Y、4 LB、5 RB、6 LT、7 RT、8 View、9 Menu、10 L3、11 R3、
+     * 12 D-pad上、13 D-pad下、14 D-pad左、15 D-pad右、16 Guide。
      * 扳机除按钮位外，还会由 [gamepadTrigger] 同步发 Rx / Ry 轴值。
      */
     fun gamepadButton(index: Int, pressed: Boolean) {
-        if (index !in 0..15) return
+        if (index !in 0..19) return
         val bit = 1 shl index
         gpButtons.updateAndGet { cur -> if (pressed) cur or bit else cur and bit.inv() }
         sendGamepadNow()
