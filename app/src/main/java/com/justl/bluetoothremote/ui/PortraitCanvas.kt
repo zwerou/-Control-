@@ -409,10 +409,6 @@ internal fun ItemHost(
                 val rawSplit = if (drag?.splitId == item.id) drag!!.splitRatio else item.split
                 val splitFrac = rawSplit.coerceIn(minPad.coerceAtMost(maxPad), maxPad)
 
-                val scrollSpeed by settings.scrollSpeed.collectAsState()
-                val naturalScroll by settings.naturalScroll.collectAsState()
-                val scrollHaptic by settings.scrollHaptic.collectAsState()
-
                 // 排列始终是「左触控板 · 右滚动条」：横屏只是整块画布转 90°、内容再转回来，
                 // 净旋转为 0，视觉左右与竖屏一致，不需要调换顺序。
                 //
@@ -420,7 +416,6 @@ internal fun ItemHost(
                 // 直接按比例分会让滚动条跟着变粗。这里把「占竖屏宽度的比例」换算成
                 // 「占当前内容宽度的比例」再布局，两种方向下滚动条像素宽度就一样了。
                 val gapDp = 2.dp
-                val gapPx = with(density) { gapDp.toPx() }
                 val widthScale = if (wDp.value > 0f) contentW.value / wDp.value else 1f
                 val toContentRatio = { s: Float -> 1f - (1f - s) / widthScale }
                 val toSplitRatio = { r: Float -> 1f - (1f - r) * widthScale }
@@ -438,62 +433,29 @@ internal fun ItemHost(
                     .coerceIn(minContentRatio, 0.95f)
                 // 横屏换算后再夹一次：宁可滚动条窄一点，也不让触控板小于 2 格
                 val padWeight = toContentRatio(splitFrac).coerceIn(minContentRatio, maxContentRatio)
-                val stripWeight = 1f - padWeight
-                // Row 按 weight 分配的是「扣掉间隔后的宽度」，分隔线画在这段间隔的中心。
-                // 用整宽乘比例会让线落在实际分界右侧约一个间隔，横竖屏都看得出偏右。
-                val padWidthPx = (contentWPx - gapPx).coerceAtLeast(1f) * padWeight
-                val dividerPx = padWidthPx + gapPx / 2f
 
-                Box(Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxSize()) {
-                        TouchpadPanel(
-                            modifier = Modifier.weight(padWeight).fillMaxHeight(),
-                            settings = settings,
-                            onTap = onTap,
-                            airActive = airActive,
-                            onAirActiveChange = onAirActiveChange,
-                            interactive = !editing
+                TouchpadGroup(
+                    settings = settings,
+                    padRatio = padWeight,
+                    showScroll = item.showScroll,
+                    editing = editing,
+                    onTap = onTap,
+                    airActive = airActive,
+                    onAirActiveChange = onAirActiveChange,
+                    minRatio = minContentRatio,
+                    maxRatio = maxContentRatio,
+                    gapDp = gapDp,
+                    onStart = { drag?.beginSplit(item.id, splitFrac) },
+                    // 共用组件回传的是「当前内容坐标系」比例，换算回存储比例再交给 drag 预览 / 落库
+                    onPreview = { drag?.updateSplit(toSplitRatio(it)) },
+                    onCommit = {
+                        edit!!.onCommitSplit(
+                            item,
+                            toSplitRatio(it).coerceIn(minPad.coerceAtMost(maxPad), maxPad)
                         )
-                        Spacer(Modifier.width(gapDp))
-                        ScrollStrip(
-                            modifier = Modifier.weight(stripWeight).fillMaxHeight(),
-                            scrollSpeed = scrollSpeed,
-                            naturalScroll = naturalScroll,
-                            hapticEnabled = scrollHaptic,
-                            interactive = !editing
-                        )
-                    }
-
-                    if (editing) {
-                        PadSplitHandle(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .offset {
-                                    val half = 11.dp.toPx()
-                                    IntOffset((dividerPx - half).roundToInt(), 0)
-                                },
-                            startRatio = {
-                                if (drag?.splitId == item.id) {
-                                    toContentRatio(drag.splitRatio)
-                                        .coerceIn(minContentRatio, maxContentRatio)
-                                } else padWeight
-                            },
-                            // 拖动按「扣掉间隔后」的宽度换算，分隔线才会严格跟手
-                            widthPx = (contentWPx - gapPx).coerceAtLeast(1f),
-                            minRatio = minContentRatio,
-                            maxRatio = maxContentRatio,
-                            onStart = { drag?.beginSplit(item.id, splitFrac) },
-                            onPreview = { drag?.updateSplit(toSplitRatio(it)) },
-                            onCommit = {
-                                edit!!.onCommitSplit(
-                                    item,
-                                    toSplitRatio(it).coerceIn(minPad.coerceAtMost(maxPad), maxPad)
-                                )
-                            },
-                            onFinish = { drag?.endSplit() }
-                        )
-                    }
-                }
+                    },
+                    onFinish = { drag?.endSplit() }
+                )
             }
 
             ItemKind.SCROLL -> {
