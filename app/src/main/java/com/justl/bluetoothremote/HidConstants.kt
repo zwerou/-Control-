@@ -5,7 +5,7 @@ package com.justl.bluetoothremote
  *  - Report ID 1 : 键盘 (8 bytes)
  *  - Report ID 2 : 鼠标 (5 bytes: buttons, X, Y, wheel, pan-horizontal)
  *  - Report ID 3 : 消费者控制/媒体键 (2 bytes)
- *  - Report ID 4 : 游戏手柄 (9 bytes: 11 按钮 + Hat 十字键 + 双摇杆 + 双扳机)
+ *  - Report ID 4 : 游戏手柄 (10 bytes: 20 按钮位 + Hat/POV 冗余 + 双摇杆)
  *
  * 键盘与鼠标的布局与 Android 开源 HID 实现一致，Windows / Mac / Linux / Android TV 兼容性最好。
  */
