@@ -11,7 +11,14 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-/** 固定深色主题，简洁专注。调色板随防烧屏开关切换，此处在组合期读取以触发刷新。 */
+/**
+ * 固定深色主题，简洁专注。调色板随防烧屏开关切换，此处在组合期读取以触发刷新。
+ *
+ * statusBarColor / navigationBarColor 在 Java 层标记 deprecated（API 35 起），
+ * 官方推荐用 WindowInsetsController 控制明暗外观（下方已用），但「透明底色」仍只能靠这两个 setter；
+ * 功能不受影响，故在此局部抑制该弃用警告。
+ */
+@Suppress("DEPRECATION")
 @Composable
 fun RemoteTheme(content: @Composable () -> Unit) {
     val darkColors = darkColorScheme(

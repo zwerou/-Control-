@@ -1,8 +1,7 @@
 package com.justl.bluetoothremote.ui
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Brightness7
@@ -133,7 +132,7 @@ object AppIcons {
     val FastForward = Icons.Filled.FastForward
     val FastRewind = Icons.Filled.FastRewind
     val Fullscreen = Icons.Filled.Fullscreen
-    val HelpOutline = Icons.Filled.HelpOutline
+    val HelpOutline = Icons.AutoMirrored.Filled.HelpOutline
     val Highlight = Icons.Filled.Highlight
     val Keyboard = Icons.Filled.Keyboard
     val Mouse = Icons.Filled.Mouse
@@ -145,12 +144,12 @@ object AppIcons {
     val GridView = Icons.Filled.GridView
     val SportsEsports = Icons.Filled.SportsEsports
     val TextFields = Icons.Filled.TextFields
-    val VolumeOff = Icons.Filled.VolumeOff
-    val VolumeUp = Icons.Filled.VolumeUp
+    val VolumeOff = Icons.AutoMirrored.Filled.VolumeOff
+    val VolumeUp = Icons.AutoMirrored.Filled.VolumeUp
     val KeyboardArrowUp = Icons.Filled.KeyboardArrowUp
     val KeyboardArrowDown = Icons.Filled.KeyboardArrowDown
-    val KeyboardArrowLeft = Icons.Filled.KeyboardArrowLeft
-    val KeyboardArrowRight = Icons.Filled.KeyboardArrowRight
+    val KeyboardArrowLeft = Icons.AutoMirrored.Filled.KeyboardArrowLeft
+    val KeyboardArrowRight = Icons.AutoMirrored.Filled.KeyboardArrowRight
     val ArrowBack = Icons.AutoMirrored.Filled.ArrowBack
     val Check = Icons.Filled.Check
     /** 外链：跳转 GitHub 仓库 / Release 页面。 */
