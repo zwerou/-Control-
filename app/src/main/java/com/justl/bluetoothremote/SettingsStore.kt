@@ -915,6 +915,43 @@ class SettingsStore(context: Context) {
         return true
     }
 
+    /**
+     * 批量添加按键：一次算好所有落点，只写一次存档、只触发一次重组。
+     * 网格页按空位顺序逐个落座，空位不够时只添加放得下的部分；
+     * 自由画布逐个小按钮铺开。返回实际添加的数量。
+     */
+    fun addActions(actionIds: List<String>): Int {
+        val actions = actionIds.mapNotNull { ButtonAction.fromId(it) }
+        if (actions.isEmpty()) return 0
+        val page = _activePage.value
+        if (page.freeform) {
+            var children = page.freeChildren
+            actions.forEach { action ->
+                val (w, h) = CanvasChild.defaultSize(ItemKind.KEY)
+                val (x, y) = findFreeSpot(children, w, h)
+                children = children + CanvasChild(action, x, y, w, h, ItemKind.KEY, 0)
+            }
+            mutateActive { it.withFreeChildren(children) }
+            return actions.size
+        }
+        var items = page.items
+        var added = 0
+        actions.forEach { action ->
+            val (cx, cy) = firstFreeCell(page.copy(items = items)) ?: return@forEach
+            items = items + PageItem(
+                id = "add_${System.currentTimeMillis()}_${items.size}",
+                kind = ItemKind.KEY,
+                action = action,
+                cx = cx, cy = cy,
+                w = PageGrid.CELL_W,
+                h = PageGrid.CELL_H
+            )
+            added++
+        }
+        if (added > 0) mutateActive { it.withItems(items) }
+        return added
+    }
+
     /** 写回自由画布的全部子项（拖动 / 缩放 / 增删后调用）。 */
     fun setFreeChildren(children: List<CanvasChild>) {
         mutateActive { it.withFreeChildren(children) }

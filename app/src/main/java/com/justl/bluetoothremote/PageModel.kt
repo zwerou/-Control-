@@ -593,21 +593,24 @@ data class CanvasChild(
             (w * PageGrid.CELL_W / CELLS_PER_GRID) to (h * PageGrid.CELL_H / CELLS_PER_GRID)
 
         /**
-         * 新建时的尺寸（占画布宽 / 高的比例）：一律用该组件的最小形态落地，
-         * 添加后由用户拖右下角放大，避免一添加就占一大块。与 [minSize] 保持一致。
+         * 新建时的尺寸（占画布宽 / 高的比例）：普通按键 1.5×1.5 格，
+         * 其余组件仍用最小形态落地，添加后由用户拖右下角放大。
+         *
+         * 按键不能直接取 [minSize]：1×1 格的一格按键在手机屏上偏小、按不准，
+         * 落地给到 1.5 格（= 网格 0.75×0.75），要更小仍可手动缩到 1 格。
          */
         fun defaultSize(kind: ItemKind, showScroll: Boolean = false): Pair<Float, Float> =
-            minSize(kind, showScroll)
+            if (kind == ItemKind.KEY) gridSize(1.5f, 1.5f) else minSize(kind, showScroll)
 
         /**
          * 缩放时的最小尺寸（相对画布的宽 / 高），以自由画布背景点阵的「格」为单位：
-         * 普通按键保持原逻辑；方向键盘 / 十字键盘 / 摇杆是 3×3 格正方形（= 网格 1.5×1.5）。
+         * 普通按键 1×1 格；方向键盘 / 十字键盘 / 摇杆是 3×3 格正方形（= 网格 1.5×1.5）。
          * 触控板本体关闭滚动条 4×4 格；打开滚动条后整体下限 5×5 格
          * （本体 4 格 + 右侧滚动条 1 格）。门槛（自由 > 5 格 / 网格 > 2.5 格）≥ 下限，
          * 所以打开时无需改尺寸，打开后不允许再缩回去。
          */
         fun minSize(kind: ItemKind, showScroll: Boolean = false): Pair<Float, Float> = when (kind) {
-            ItemKind.KEY -> 0.085f to 0.05f         // 普通按键保持原逻辑
+            ItemKind.KEY -> gridSize(1f, 1f)        // 普通按键：1×1 格（= 网格 0.5×0.5）
             ItemKind.DPAD, ItemKind.DPAD_HAT, ItemKind.JOYSTICK, ItemKind.JOYSTICK_R,
             ItemKind.STICK_DIR -> gridSize(3f, 3f)
             // 触控板：本体 4×4 格；打开滚动条后整体 5×5 格

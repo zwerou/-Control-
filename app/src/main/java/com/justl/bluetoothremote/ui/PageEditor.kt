@@ -1,5 +1,6 @@
 package com.justl.bluetoothremote.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
@@ -244,7 +248,10 @@ fun ActionPickerOverlay(
     title: String,
     current: ButtonAction?,
     showWidgets: Boolean,
+    // 添加场景才开批量：多选一批按键后一次性落座
+    multiSelectable: Boolean = false,
     onPickAction: (String) -> Unit,
+    onPickActions: (List<String>) -> Unit = {},
     onPickWidget: (ItemKind) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -254,14 +261,19 @@ fun ActionPickerOverlay(
     var detailKind by remember { mutableStateOf<ItemKind?>(null) }
     val addingMode = current == null
     var query by remember { mutableStateOf("") }
+    // 批量添加：多选态 + 已选按键（按点选顺序，同一按键只留一次）
+    var multi by remember { mutableStateOf(false) }
+    val multiOn = multi && multiSelectable
+    val picked = remember { mutableStateListOf<String>() }
+    val togglePick: (String) -> Unit = { id -> if (!picked.remove(id)) picked.add(id) }
 
     val widgetTab = "组件"
     val allTab = "全部"
     // 第一栏固定「全部」，默认选中，一次看到所有按键，不用逐分类翻找
-    val tabs = remember(showWidgets) {
+    val tabs = remember(showWidgets, multiOn) {
         buildList {
             add(allTab)
-            if (showWidgets) add(widgetTab)
+            if (showWidgets && !multiOn) add(widgetTab)
             ButtonAction.PICKER_GROUPS.forEach { add(it.title) }
         }
     }
@@ -274,11 +286,15 @@ fun ActionPickerOverlay(
             addAll(ButtonAction.entries)
         }.distinct()
     }
-    // 所有按键一律点按直接添加 / 选中，不再先弹详情页。
-    val pickOrDetail: (String) -> Unit = { id -> onPickAction(id) }
+    // 所有按键一律点按直接添加 / 选中，不再先弹详情页；多选态下点按改为勾选
+    val pickOrDetail: (String) -> Unit = { id -> if (multiOn) togglePick(id) else onPickAction(id) }
     // 添加模式：长按按键打开统一详情页（底部「添加」按钮）；更换/编辑模式长按看说明。
     val longPressAction: (ButtonAction) -> Unit = { a ->
-        if (addingMode) detailAction = a else help = actionHelp(a)
+        when {
+            multiOn -> togglePick(a.id)
+            addingMode -> detailAction = a
+            else -> help = actionHelp(a)
+        }
     }
     // 组件长按：添加模式打开组件详情页；更换/编辑模式看说明
     val longPressWidget: (ItemKind) -> Unit = { k ->
@@ -294,12 +310,33 @@ fun ActionPickerOverlay(
         }
     }
     val searching = query.isNotBlank()
+    // 当前视图里可勾选的按键（多选态的「全选」按这里来）
+    val visibleActions: List<ButtonAction> = when {
+        searching -> results
+        tab == allTab -> allActions
+        tab == widgetTab -> emptyList()
+        else -> ButtonAction.PICKER_GROUPS.firstOrNull { it.title == tab }?.actions.orEmpty()
+    }
+    val allPicked = visibleActions.isNotEmpty() && visibleActions.all { it.id in picked }
 
     // 置顶：设置页里本弹窗声明在滚动 Column 之前，不加 zIndex 会被后绘制的设置内容盖住。
     Box(Modifier.fillMaxSize().zIndex(50f)) {
         OverlayScaffold(onDismiss) {
             Column(Modifier.fillMaxWidth()) {
-                PanelHeader(title, onDismiss)
+                PanelHeader(
+                    title = title,
+                    onDismiss = onDismiss,
+                    trailing = if (multiSelectable) {
+                        {
+                            BatchToggle(active = multiOn) {
+                                val next = !multiOn
+                                multi = next
+                                picked.clear()
+                                if (next && tab == widgetTab) tab = allTab
+                            }
+                        }
+                    } else null
+                )
 
                 // 搜索框：整行铺满，输入即时过滤
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -356,6 +393,7 @@ fun ActionPickerOverlay(
                                     group = PickerGroup("", results, cols = 3),
                                     current = current,
                                     showHint = true,
+                                    picked = if (multiOn) picked else null,
                                     onPick = pickOrDetail,
                                     onHelp = longPressAction
                                 )
@@ -364,7 +402,7 @@ fun ActionPickerOverlay(
 
                         tab == allTab -> {
                             // 「全部」同时展示组件与所有按键，新增组件不必先切到「组件」分类
-                            if (showWidgets) {
+                            if (showWidgets && !multiOn) {
                                 WidgetGrid(
                                     onPick = onPickWidget,
                                     onHelp = longPressWidget
@@ -380,6 +418,7 @@ fun ActionPickerOverlay(
                             ActionGrid(
                                 group = PickerGroup("", allActions, cols = 3),
                                 current = current,
+                                picked = if (multiOn) picked else null,
                                 onPick = pickOrDetail,
                                 onHelp = longPressAction
                             )
@@ -396,6 +435,7 @@ fun ActionPickerOverlay(
                                 ActionGrid(
                                     group = group,
                                     current = current,
+                                    picked = if (multiOn) picked else null,
                                     onPick = pickOrDetail,
                                     onHelp = longPressAction
                                 )
@@ -405,9 +445,31 @@ fun ActionPickerOverlay(
 
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        if (addingMode) "点按直接添加 · 长按查看按钮详情"
-                        else "点按更换为此功能 · 长按看说明",
+                        when {
+                            multiOn -> "点按勾选，可跨分类累积；再点一次取消"
+                            addingMode -> "点按直接添加 · 长按查看按钮详情"
+                            else -> "点按更换为此功能 · 长按看说明"
+                        },
                         color = TextTertiary, fontSize = 11.sp
+                    )
+                }
+
+                if (multiOn) {
+                    BatchBar(
+                        count = picked.size,
+                        allPicked = allPicked,
+                        canSelectAll = visibleActions.isNotEmpty(),
+                        onToggleAll = {
+                            if (allPicked) {
+                                picked.removeAll(visibleActions.map { it.id }.toSet())
+                            } else {
+                                visibleActions.forEach { if (it.id !in picked) picked.add(it.id) }
+                            }
+                        },
+                        onClear = { picked.clear() },
+                        onConfirm = {
+                            if (picked.isNotEmpty()) onPickActions(picked.toList())
+                        }
                     )
                 }
             }
@@ -548,6 +610,7 @@ private fun ActionGrid(
     group: PickerGroup,
     current: ButtonAction?,
     showHint: Boolean = false,
+    picked: List<String>? = null,
     onPick: (String) -> Unit,
     onHelp: (ButtonAction) -> Unit
 ) {
@@ -582,6 +645,7 @@ private fun ActionGrid(
                         ActionChip(
                             action = a, active = a == current, compact = group.compact,
                             subtitle = if (showHint) a.hint.ifBlank { a.keyFace } else "",
+                            checkIndex = picked?.indexOf(a.id)?.takeIf { it >= 0 }?.plus(1),
                             modifier = Modifier.weight(1f),
                             onLongClick = { onHelp(a) }
                         ) { onPick(a.id) }
@@ -604,6 +668,7 @@ private fun ActionGrid(
                     active = a == current,
                     compact = group.compact,
                     subtitle = if (showHint) a.hint.ifBlank { a.keyFace } else "",
+                    checkIndex = picked?.indexOf(a.id)?.takeIf { it >= 0 }?.plus(1),
                     modifier = Modifier.weight(1f),
                     onLongClick = { onHelp(a) }
                 ) { onPick(a.id) }
@@ -691,6 +756,7 @@ private fun ActionChip(
     active: Boolean,
     compact: Boolean = false,
     subtitle: String = "",
+    checkIndex: Int? = null,
     modifier: Modifier,
     onLongClick: () -> Unit,
     onClick: () -> Unit
@@ -698,46 +764,96 @@ private fun ActionChip(
     val icon: ImageVector? = actionIcon(action.icon)
     // 符号键 / 键名键以 keyFace 为主，其余用功能名
     val face = action.keyFace.ifBlank { actionGlyph(action) }
-    Column(
-        modifier
-            .height(if (compact) 44.dp else 58.dp)
-            .clip(RoundedCornerShape(if (compact) 9.dp else 11.dp))
-            .background(if (active) Accent.copy(alpha = 0.16f) else BgSurface2)
-            .border(
-                1.dp,
-                if (active) Accent else Color.White.copy(alpha = 0.05f),
-                RoundedCornerShape(if (compact) 9.dp else 11.dp)
-            )
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
-            .padding(horizontal = 2.dp, vertical = if (compact) 4.dp else 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        if (icon != null) {
-            Icon(icon, null, tint = Accent, modifier = Modifier.size(if (compact) 15.dp else 17.dp))
-        }
-        Text(
-            face,
-            color = Accent,
-            fontSize = if (compact) 15.sp else 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
-        // 普通键帽补一行说明：分类里是功能名，搜索结果是组合键 / 键名
-        val sub = subtitle.ifBlank { if (action.label != face) action.label else "" }
-        if (!compact && sub.isNotBlank() && sub != face) {
-            Spacer(Modifier.height(2.dp))
+    Box(modifier) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .height(if (compact) 44.dp else 58.dp)
+                .clip(RoundedCornerShape(if (compact) 9.dp else 11.dp))
+                .background(
+                    if (checkIndex != null) Accent.copy(alpha = 0.22f)
+                    else if (active) Accent.copy(alpha = 0.16f) else BgSurface2
+                )
+                .border(
+                    if (checkIndex != null) 1.5.dp else 1.dp,
+                    if (checkIndex != null || active) Accent else Color.White.copy(alpha = 0.05f),
+                    RoundedCornerShape(if (compact) 9.dp else 11.dp)
+                )
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .padding(horizontal = 2.dp, vertical = if (compact) 4.dp else 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            if (icon != null) {
+                Icon(icon, null, tint = Accent, modifier = Modifier.size(if (compact) 15.dp else 17.dp))
+            }
             Text(
-                sub,
-                color = TextSecondary,
-                fontSize = 9.sp,
+                face,
+                color = Accent,
+                fontSize = if (compact) 15.sp else 12.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            // 普通键帽补一行说明：分类里是功能名，搜索结果是组合键 / 键名
+            val sub = subtitle.ifBlank { if (action.label != face) action.label else "" }
+            if (!compact && sub.isNotBlank() && sub != face) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    sub,
+                    color = TextSecondary,
+                    fontSize = 9.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        // 多选态：右上角显示点选顺序，一眼看出会添加几个、按什么顺序落座
+        if (checkIndex != null) {
+            Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) {
+                PickBadge(checkIndex)
+            }
+        }
+    }
+}
+
+/**
+ * 多选序号徽标。
+ *
+ * 不用 Text 叠在圆上：文字行盒里 ascent / descent 的留白并不对称，短数字会被顶得偏上。
+ * 这里手绘圆 + 原生文本，按字形实际外框（getTextBounds）对圆心居中，几位数都一样正。
+ */
+@Composable
+private fun PickBadge(index: Int) {
+    val density = LocalDensity.current
+    val paint = remember(density) {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = android.graphics.Paint.Align.CENTER
+            // 用 dp 而非 sp：徽标是图形元素，跟随系统字体放大会撑出圆圈
+            textSize = with(density) { 9.dp.toPx() }
+            typeface = android.graphics.Typeface.create(
+                android.graphics.Typeface.DEFAULT,
+                android.graphics.Typeface.BOLD
+            )
+        }
+    }
+    val text = index.toString()
+    Canvas(Modifier.size(16.dp)) {
+        drawCircle(Accent)
+        paint.color = BgBase.toArgb()
+        drawIntoCanvas { canvas ->
+            val bounds = android.graphics.Rect()
+            paint.getTextBounds(text, 0, text.length, bounds)
+            // getTextBounds 以基线为原点：让字形外框中心落在圆心上
+            canvas.nativeCanvas.drawText(
+                text,
+                size.width / 2f,
+                size.height / 2f - bounds.exactCenterY(),
+                paint
             )
         }
     }
@@ -859,7 +975,11 @@ private fun OverlayScaffold(onDismiss: () -> Unit, content: @Composable ColumnSc
 }
 
 @Composable
-private fun PanelHeader(title: String, onDismiss: () -> Unit) {
+private fun PanelHeader(
+    title: String,
+    onDismiss: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -868,6 +988,10 @@ private fun PanelHeader(title: String, onDismiss: () -> Unit) {
     ) {
         Text(title, color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.weight(1f))
+        if (trailing != null) {
+            trailing()
+            Spacer(Modifier.width(6.dp))
+        }
         Text(
             "关闭", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium,
             modifier = Modifier
@@ -875,6 +999,90 @@ private fun PanelHeader(title: String, onDismiss: () -> Unit) {
                 .clickable { onDismiss() }
                 .padding(horizontal = 10.dp, vertical = 5.dp)
         )
+    }
+}
+
+/** 标题栏右侧的「批量添加 / 退出多选」开关。 */
+@Composable
+private fun BatchToggle(active: Boolean, onClick: () -> Unit) {
+    Text(
+        if (active) "退出多选" else "批量添加",
+        color = if (active) BgBase else Accent,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) Accent else Accent.copy(alpha = 0.14f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp)
+    )
+}
+
+/** 多选态底部操作栏：已选数量、全选 / 清空、一次添加。 */
+@Composable
+private fun BatchBar(
+    count: Int,
+    allPicked: Boolean,
+    canSelectAll: Boolean,
+    onToggleAll: () -> Unit,
+    onClear: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Color.White.copy(alpha = 0.05f))
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "已选 $count 个",
+                color = if (count > 0) Accent else TextTertiary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+            if (canSelectAll) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (allPicked) "取消全选" else "全选",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onToggleAll)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (count > 0) {
+                Text(
+                    "清空",
+                    color = TextTertiary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onClear)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            DetailButton(
+                label = "添加 $count 个",
+                color = if (count > 0) Accent else TextTertiary,
+                modifier = Modifier.width(104.dp),
+                onClick = onConfirm
+            )
+        }
     }
 }
 

@@ -961,8 +961,12 @@ object HidRemoteManager {
     // 已按下、不会再发，表现就是按键卡死 / 失灵。这里维护一份全局按下集合，任何一次
     // 按下、抬起都基于完整集合重发，多个组件（按键 + 摇杆 + 方向键盘 + 浮键盘）互不干扰。
     private val heldKeys = java.util.TreeSet<Int>()
+    /** 轻点的最短按住时长：低于这个时长主机可能整条漏掉，见 [sendKeyUpDelayed]。 */
+    private val minKeyHoldMs = 40L
     /** 每个按住键各自的 modifier（组合键长按用），松开时按剩余键重算。 */
     private val heldKeyMods = HashMap<Int, Int>()
+    /** 每个键最近一次按下的时刻，用于保证轻点也至少按下 [minKeyHoldMs]。 */
+    private val keyDownAt = HashMap<Int, Long>()
     private var heldModifier = 0
     /** 键盘报告补发：一次只排一个，避免失败时堆出一串重复任务。 */
     private var kbResendPending = false
@@ -1022,6 +1026,7 @@ object HidRemoteManager {
             wakeIfIdle()
             if (keyCode == 0) return@post
             heldKeys.add(keyCode)
+            keyDownAt[keyCode] = android.os.SystemClock.uptimeMillis()
             heldKeyMods[keyCode] = (heldKeyMods[keyCode] ?: 0) or modifier
             recomputeModifierLocked()
             pushKeyboardLocked()
@@ -1043,11 +1048,39 @@ object HidRemoteManager {
     fun sendKeyUp(keyCode: Int) {
         keyHandler.post {
             wakeIfIdle()
-            val removed = heldKeys.remove(keyCode)
-            heldKeyMods.remove(keyCode)
-            recomputeModifierLocked()
-            if (removed) pushKeyboardLocked()
+            releaseKeyLocked(keyCode)
         }
+    }
+
+    /**
+     * 松手松开按键，但保证这一下至少按下 [minHoldMs]。
+     *
+     * 轻点时「按下」「抬起」可能落在同一个主机轮询周期里，部分主机会把这次按键
+     * 整个漏掉（表现为偶尔丢字）。抬起得太早就把抬起延后到满 [minHoldMs]；
+     * 若期间又按了同一个键（按下时刻变了），就放弃这次补发，不会把新的按压松开。
+     */
+    fun sendKeyUpDelayed(keyCode: Int, minHoldMs: Long = minKeyHoldMs) {
+        keyHandler.post {
+            wakeIfIdle()
+            val downAt = keyDownAt[keyCode] ?: return@post
+            val remain = minHoldMs - (android.os.SystemClock.uptimeMillis() - downAt)
+            if (remain <= 0L) {
+                releaseKeyLocked(keyCode)
+            } else {
+                keyHandler.postDelayed({
+                    if (keyDownAt[keyCode] == downAt) releaseKeyLocked(keyCode)
+                }, remain)
+            }
+        }
+    }
+
+    /** 从按下集合里摘掉一个键并按剩余键重发（必须在 keyHandler 线程调用）。 */
+    private fun releaseKeyLocked(keyCode: Int) {
+        keyDownAt.remove(keyCode)
+        val removed = heldKeys.remove(keyCode)
+        heldKeyMods.remove(keyCode)
+        recomputeModifierLocked()
+        if (removed) pushKeyboardLocked()
     }
 
     /** 兜底：松开全部键（切页、退后台、断连）。 */
@@ -1056,6 +1089,7 @@ object HidRemoteManager {
             wakeIfIdle()
             heldKeys.clear()
             heldKeyMods.clear()
+            keyDownAt.clear()
             heldModifier = 0
             rawSend(HidConstants.REPORT_ID_KEYBOARD, HidReportBuilder.keyboardRelease())
         }

@@ -13,7 +13,6 @@ import android.view.MotionEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -370,7 +369,7 @@ internal fun StatusTile(
             .clip(RoundedCornerShape(13.dp))
             .background(BgSurface)
             .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(13.dp))
-            .clickable {
+            .tapPress {
                 onTap()
                 if (status.needsRetry) status.onRetry()
             }
@@ -625,7 +624,18 @@ internal fun Modifier.actionPress(
         )
     }
     else -> when (action.press) {
-    PressMode.CLICK -> this.clickable { performAction(action, onTap, nav) }
+    // 普通按键：按下立刻振动 + keyDown，松手才 keyUp。长按由主机按键盘重复率自动连发，
+    // 和实体键盘一致 —— 旧实现走 clickable，回调只在松手触发一次，长按毫无反应，
+    // 振动也跟着延后到松手，正是「弹起才振动」的来源。
+    PressMode.CLICK -> {
+        val chord = plainKeyChord(action)
+        if (chord != null) {
+            this.holdKeyPress(chord.first, chord.second, onTap)
+        } else {
+            // 媒体键 / 页面导航这类没有「按住」语义的动作：按下即触发一次
+            this.tapPress { performAction(action, onTap, nav) }
+        }
+    }
     PressMode.REPEAT -> this.repeatPress(
         onFirst = { performAction(action, onTap, nav) },
         onRepeat = { performAction(action, onTap, nav, repeatOnly = true) }
@@ -638,7 +648,8 @@ internal fun Modifier.actionPress(
                 onTap()
                 HidRemoteManager.sendKeyDown(0, code)
             },
-            onUp = { HidRemoteManager.sendKeyUp(code) }
+            // 轻点太短时补到最短按住的时长，避免主机把整条按键漏掉
+            onUp = { HidRemoteManager.sendKeyUpDelayed(code) }
         )
     }
     }
@@ -679,6 +690,81 @@ internal fun Modifier.repeatPress(
                 }
             } finally {
                 job.cancel()
+            }
+        }
+    }
+}
+
+/**
+ * 普通按键是否就是一个键盘键：是则返回（修饰键, 键码），这类按键才做「按住保持」。
+ *
+ * 只收单一按键：组合键（Alt+Tab 等）、媒体键、安卓导航、页面导航仍按一次触发，
+ * 避免按住 Alt+Tab 把窗口切成一串。
+ */
+private fun plainKeyChord(action: ButtonAction): Pair<Int, Int>? {
+    if (action.hidKey != 0) return action.mod to action.hidKey
+    val code = when (action) {
+        ButtonAction.ESC -> HidReportBuilder.KEY_ESC
+        ButtonAction.TAB -> HidReportBuilder.KEY_TAB
+        ButtonAction.ENTER -> HidReportBuilder.KEY_ENTER
+        ButtonAction.SPACE -> HidReportBuilder.KEY_SPACE
+        ButtonAction.PAGE_UP -> HidReportBuilder.KEY_PAGE_UP
+        ButtonAction.PAGE_DOWN -> HidReportBuilder.KEY_PAGE_DOWN
+        ButtonAction.BLACK_SCREEN -> HidReportBuilder.KEY_B
+        ButtonAction.ANDROID_POWER -> HidReportBuilder.KEY_POWER
+        ButtonAction.ANDROID_MENU -> HidReportBuilder.KEY_MENU
+        else -> 0
+    }
+    return if (code == 0) null else 0 to code
+}
+
+/**
+ * 键盘按键：按下那一刻振动并发 keyDown，松手才 keyUp。
+ *
+ * 按下与抬起分开发，主机才会按自己的重复率连发 —— 这才是「长按有效」；
+ * 同时振动落在按下瞬间，不再等松手。轻点太短时由 [HidRemoteManager.sendKeyUpDelayed]
+ * 把抬起补到最短时长，避免主机把整条按键漏掉。
+ */
+@Composable
+private fun Modifier.holdKeyPress(mod: Int, keyCode: Int, onTap: () -> Unit): Modifier {
+    val tap by rememberUpdatedState(onTap)
+    return this.pointerInput(keyCode, mod) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            down.consume()
+            tap()
+            HidRemoteManager.sendKeyDown(mod, keyCode)
+            try {
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    ch.consume()
+                    if (!ch.pressed) break
+                }
+            } finally {
+                HidRemoteManager.sendKeyUpDelayed(keyCode)
+            }
+        }
+    }
+}
+
+/**
+ * 一次性动作（媒体键 / 页面导航）：按下即触发并振动，松手不再重复。
+ * 与 [holdKeyPress] 一样把反馈提前到按下，避免「松手才振动」的滞后手感。
+ */
+@Composable
+private fun Modifier.tapPress(onDown: () -> Unit): Modifier {
+    val downCb by rememberUpdatedState(onDown)
+    return this.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            down.consume()
+            downCb()
+            while (true) {
+                val ev = awaitPointerEvent()
+                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                ch.consume()
+                if (!ch.pressed) break
             }
         }
     }
@@ -841,7 +927,7 @@ internal fun DpadSection(
                 .clip(CircleShape)
                 .background(AccentGradient)
                 .then(
-                    if (!interactive) Modifier else Modifier.clickable {
+                    if (!interactive) Modifier else Modifier.tapPress {
                         onTap()
                         HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_ENTER)
                     }
@@ -1379,7 +1465,8 @@ internal fun VolBtn(
     val actionModifier = when {
         !interactive -> Modifier
         repeatable -> Modifier.repeatPress(onFirst = onClick, onRepeat = onRepeat)
-        else -> Modifier.clickable(onClick = onClick)
+        // 一次性按钮也走「按下即触发」，振动跟手，不再等松手
+        else -> Modifier.tapPress(onClick)
     }
     Box(
         modifier

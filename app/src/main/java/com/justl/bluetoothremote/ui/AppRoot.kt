@@ -343,6 +343,7 @@ fun AppRoot(settings: SettingsStore) {
                     title = if (ps.itemId == null) "添加元素" else "更换功能",
                     current = ps.current,
                     showWidgets = ps.itemId == null,
+                    multiSelectable = ps.itemId == null,
                     onPickAction = { id ->
                         val itemId = ps.itemId
                         // 统一按竖屏画布规则放置：横屏已不提供添加入口，
@@ -351,6 +352,17 @@ fun AppRoot(settings: SettingsStore) {
                             settings.setItemAction(itemId, id)
                         } else if (!settings.addAction(id)) {
                             Toast.makeText(context, "当前页面没有空位了，先移除或缩小其他元素", Toast.LENGTH_SHORT).show()
+                        }
+                        picker = null
+                    },
+                    onPickActions = { ids ->
+                        val added = settings.addActions(ids)
+                        if (added < ids.size) {
+                            Toast.makeText(
+                                context,
+                                "已添加 $added 个，剩余 ${ids.size - added} 个页面放不下",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                         picker = null
                     },
@@ -373,10 +385,22 @@ fun AppRoot(settings: SettingsStore) {
                     title = "添加按钮",
                     current = null,
                     showWidgets = true,
+                    multiSelectable = true,
                     // 已经在自由画布里，组件仍可添加
                     onPickAction = { id ->
                         if (!settings.addAction(id)) {
                             Toast.makeText(context, "添加失败，请重试", Toast.LENGTH_SHORT).show()
+                        }
+                        picker = null
+                    },
+                    onPickActions = { ids ->
+                        val added = settings.addActions(ids)
+                        if (added < ids.size) {
+                            Toast.makeText(
+                                context,
+                                "已添加 $added 个，剩余 ${ids.size - added} 个没放下",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                         picker = null
                     },
