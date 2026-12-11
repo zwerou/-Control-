@@ -131,7 +131,7 @@ enum class ButtonAction(
     PAD_LS("pad_ls", "手柄 L3", "左摇杆按下", "", PressMode.HOLD, keyFace = "L3", padBit = 10),
     PAD_RS("pad_rs", "手柄 R3", "右摇杆按下", "", PressMode.HOLD, keyFace = "R3", padBit = 11),
     PAD_GUIDE("pad_guide", "手柄 Guide", "Xbox / 主页键", "", PressMode.HOLD, keyFace = "G", padBit = 16),
-    // 扳机：只走按钮位（描述符 Z / Rz 轴已分配给右摇杆，扳机写轴会被当成右摇杆垂直移动）
+    // 扳机：只走按钮位（描述符 Rx / Ry 轴已分配给右摇杆，扳机写轴会被当成右摇杆移动）
     PAD_LT("pad_lt", "手柄 LT", "左扳机", "", PressMode.HOLD, keyFace = "LT", padBit = 6, triggerIndex = 0),
     PAD_RT("pad_rt", "手柄 RT", "右扳机", "", PressMode.HOLD, keyFace = "RT", padBit = 7, triggerIndex = 1),
 

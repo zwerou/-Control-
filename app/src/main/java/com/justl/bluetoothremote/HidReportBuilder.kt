@@ -76,26 +76,20 @@ object HidReportBuilder {
     const val MOUSE_MIDDLE = 0x04
 
     /**
-     * 手柄报告（10 字节）。Windows / 浏览器手柄测试工具走 Gamepad API 标准映射，
-     * **按 HID Button 编号**（不是字节位置）把位映射成 buttons[0..]：
+     * 手柄报告（8 字节）。四轴语义名 X/Y/Rx/Ry，右摇杆两轴各占独立字节，
+     * Windows DirectInput / 模拟器按名字取轴时不再串轴。
      *
-     *   [5]     按钮 1-8   → buttons[0..7]   A B X Y LB RB LT RT
-     *   [8]低4位 按钮 9-12  → buttons[8..11]  View Menu L3 R3
-     *   [9]     按钮 13-20 → buttons[12..19]
-     *             13-16    → buttons[12..15] = D-pad 上/下/左/右
-     *             17       → buttons[16]     = Guide
+     * 字节布局：
+     *   [0] X 左摇杆X   [1] Y 左摇杆Y   [2] Rx 右摇杆X   [3] Ry 右摇杆Y
+     *   [4] Hat 低4位（0上/2右/4下/6左、15居中），高4位 Const 填充
+     *   [5] 按钮 1-8    [6] 按钮 9-16    [7] 按钮 17-24
      *
-     * 位（buttons 参数，0 起）到 HID Button（1 起）的对应：
-     *   bit0-7→[5]，bit8-11→[8]低4位，bit12-19→[9] 整字节。
-     *   D-pad 四向 = bit 12/13/14/15，Guide = bit 16。
-     *
-     * 关键教训（试错多版才定位）：标准映射里 D-pad 是普通按钮位 12..15，
-     * 不是 Hat switch/POV。之前十字键走 Hat → Windows 测试工具不读 → 四键无效；
-     * Guide 放 bit12 → 被读成 buttons[12]=D-pad 上 → 按 Guide 串上键。
-     * 位 0..11 已实测正常，本版完全不动，只把四向放到 12-15、Guide 放到 16。
-     *
-     * Hat 字节 [4]/[6]/[8]高4位 仍按标准 0..7 写（0上/2右/4下/6左、15居中），
-     * 作为 POV 冗余保留给按 POV 轴读取 D-pad 的主机/游戏。
+     * buttons 参数位（0 起）→ HID Button（1 起）标准 Gamepad API 映射：
+     *   bit0-7   → HID Button 1-8   = A B X Y LB RB LT RT
+     *   bit8-11  → HID Button 9-12  = View Menu L3 R3
+     *   bit12-15 → HID Button 13-16 = D-pad 上/下/左/右
+     *   bit16    → HID Button 17    = Guide
+     * 位序与旧版完全一致，只是字节位置从「分散 + 副本」改为连续，按钮语义不变。
      */
     fun gamepadReport(
         buttons: Int,
@@ -105,19 +99,15 @@ object HidReportBuilder {
         rx: Int = 128,
         ry: Int = 128
     ): ByteArray {
-        val h = hat.coerceIn(0, 15)
-        val ryv = ry.coerceIn(0, 255)
         return byteArrayOf(
-            lx.coerceIn(0, 255).toByte(),
-            ly.coerceIn(0, 255).toByte(),
-            rx.coerceIn(0, 255).toByte(),
-            ryv.toByte(),
-            (h and 0x0F).toByte(),                              // [4] Hat/POV（冗余）
-            (buttons and 0xFF).toByte(),                        // [5] 按钮 1-8 → bit0-7
-            (h and 0x0F).toByte(),                              // [6] Hat 副本（冗余）
-            ryv.toByte(),                                       // [7] 右摇杆 Y 副本
-            (((buttons shr 8) and 0x0F) or (h shl 4)).toByte(), // [8] 低4位按钮9-12，高4位Hat副本
-            ((buttons shr 12) and 0xFF).toByte()                // [9] 按钮13-20：13-16=D-pad, 17=Guide
+            lx.coerceIn(0, 255).toByte(),          // [0] X  左摇杆 X
+            ly.coerceIn(0, 255).toByte(),          // [1] Y  左摇杆 Y
+            rx.coerceIn(0, 255).toByte(),          // [2] Rx 右摇杆 X
+            ry.coerceIn(0, 255).toByte(),          // [3] Ry 右摇杆 Y
+            (hat.coerceIn(0, 15) and 0x0F).toByte(), // [4] Hat + 高4位填充
+            (buttons and 0xFF).toByte(),           // [5] 按钮 1-8
+            ((buttons shr 8) and 0xFF).toByte(),   // [6] 按钮 9-16（9-12=View/Menu/L3/R3，13-16=D-pad）
+            ((buttons shr 16) and 0xFF).toByte()   // [7] 按钮 17-24（17=Guide）
         )
     }
 

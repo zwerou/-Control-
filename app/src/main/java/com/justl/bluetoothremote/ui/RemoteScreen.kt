@@ -584,7 +584,7 @@ internal fun Modifier.actionPress(
     nav: NavActions
 ): Modifier = when {
     // 手柄扳机：只按下对应按钮位（LT=bit6 / RT=bit7），按住保持、松手释放。
-    // 描述符里 Z / Rz 轴已分配给右摇杆，扳机不再写轴值，避免被主机当成右摇杆垂直移动。
+    // 描述符里 Rx / Ry 轴已分配给右摇杆，扳机不再写轴值，避免被主机当成右摇杆移动。
     action.triggerIndex >= 0 -> this.holdPress(
         onDown = {
             onTap()

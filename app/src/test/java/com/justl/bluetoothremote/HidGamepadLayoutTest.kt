@@ -13,9 +13,9 @@ import org.junit.Test
  * 与 [HidReportBuilder.gamepadReport] 的实际打包结果对照，
  * 拦住「改了描述符忘了改打包」这类回归（本项目多次在轴/Hat/按钮位上踩过）。
  *
- * 注意：所有断言均按**当前方案**书写——10 字节、轴 X/Y/Z/Rz/Rx、Hat×3 冗余、
- * 按钮位分布 byte5/byte8/byte9。若将来切换到目标方案（8 字节 / X/Y/Rx/Ry /
- * Hat×1 / Guide→byte7），这些断言需同步更新，正是本测试的价值所在。
+ * 断言按**当前方案**书写——8 字节、轴 X/Y/Rx/Ry、Hat×1、
+ * 按钮位分布 byte5/byte6/byte7（按钮 1-8 / 9-16 / 17-24）。
+ * 若将来再改描述符，这些断言会立刻失败，强制同步更新打包逻辑，正是本测试的价值。
  */
 class HidGamepadLayoutTest {
 
@@ -79,8 +79,8 @@ class HidGamepadLayoutTest {
     private val axes get() = report4.filter { !it.isConst && it.page == 0x01 && it.usage in 0x30..0x35 }
 
     @Test
-    fun `report4 轴 usage 顺序为 X Y Z Rz Rx`() {
-        assertEquals(listOf(0x30, 0x31, 0x32, 0x35, 0x33), axes.map { it.usage })
+    fun `report4 轴 usage 顺序为 X Y Rx Ry`() {
+        assertEquals(listOf(0x30, 0x31, 0x33, 0x34), axes.map { it.usage })
     }
 
     @Test
@@ -90,14 +90,14 @@ class HidGamepadLayoutTest {
     }
 
     @Test
-    fun `report4 位宽 80bit 且报告 10 字节`() {
-        assertEquals(80, report4.sumOf { it.bits })
-        assertEquals(10, HidReportBuilder.gamepadReport(0).size)
+    fun `report4 位宽 64bit 且报告 8 字节`() {
+        assertEquals(64, report4.sumOf { it.bits })
+        assertEquals(8, HidReportBuilder.gamepadReport(0).size)
     }
 
     @Test
-    fun `Hat switch 声明恰好三处`() {
-        assertEquals(3, report4.count { !it.isConst && it.page == 0x01 && it.usage == 0x39 })
+    fun `Hat switch 声明恰好一处`() {
+        assertEquals(1, report4.count { !it.isConst && it.page == 0x01 && it.usage == 0x39 })
     }
 
     @Test
@@ -112,8 +112,8 @@ class HidGamepadLayoutTest {
             val r = HidReportBuilder.gamepadReport(1 shl bit)
             val (byteIdx, bitOff) = when {
                 bit <= 7 -> 5 to bit
-                bit <= 11 -> 8 to bit - 8
-                else -> 9 to bit - 12
+                bit <= 15 -> 6 to bit - 8
+                else -> 7 to bit - 16
             }
             assertTrue("padBit $bit → byte$byteIdx bit$bitOff", (r[byteIdx].toInt() and 0xFF) and (1 shl bitOff) != 0)
         }
@@ -125,7 +125,10 @@ class HidGamepadLayoutTest {
         val r = HidReportBuilder.gamepadReport(0, lx = 10, ly = 20, rx = 30, ry = 40)
         assertArrayEquals(byteArrayOf(10, 20, 30, 40), r.copyOfRange(0, 4))
         assertNotEquals(r[2], r[3])
-        assertEquals(40.toByte(), r[7]) // byte7 是右摇杆 Y 副本（声明为 Rx）
+        // 新方案无副本字节：byte5..7 全为按钮位，按钮全松开时应为 0。
+        assertEquals(0.toByte(), r[5])
+        assertEquals(0.toByte(), r[6])
+        assertEquals(0.toByte(), r[7])
     }
 
     @Test
