@@ -863,8 +863,12 @@ object HidRemoteManager {
     /** 安卓主页：Consumer AC Home(0x223)，回主屏。 */
     fun sendAndroidHome() = sendConsumer(HidConstants.CONSUMER_HOME)
 
-    /** 安卓最近任务：Consumer 0x225，安卓 TV/盒子映射为多任务切换。 */
-    fun sendAndroidTasks() = sendConsumer(HidConstants.CONSUMER_TASKS)
+    /**
+     * 安卓最近任务：走 Alt+Tab（键盘通道）。
+     * Consumer 0x225 实际是「前进」（CONSUMER_FORWARD 同值），安卓不会据此打开多任务；
+     * 而 Alt+Tab 在安卓 TV/盒子上实测可打开后台多任务，故改用它。
+     */
+    fun sendAndroidTasks() = sendKeyPress(HidReportBuilder.MOD_LEFT_ALT, HidReportBuilder.KEY_TAB)
 
     /** 单独按一下左 Win / Command 键（Windows 开始菜单、macOS 聚焦）。 */
     fun sendGuiKey() = sendKeyPress(HidReportBuilder.MOD_LEFT_GUI, 0)

@@ -469,8 +469,10 @@ internal fun sendHidAction(action: ButtonAction) {
         ButtonAction.ANDROID_BACK -> HidRemoteManager.sendAndroidBack()
         ButtonAction.ANDROID_HOME -> HidRemoteManager.sendAndroidHome()
         ButtonAction.ANDROID_TASKS -> HidRemoteManager.sendAndroidTasks()
-        // 电源 / 菜单走键盘通道：HID usage 0x66 / 0x65，安卓分别映射 KEYCODE_POWER / KEYCODE_MENU
-        ButtonAction.ANDROID_POWER -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_POWER)
+        // 电源走 Consumer Control 0x30：Android 映射 KEYCODE_POWER。
+        // 旧的键盘页 0x66 在 Android 上其实是 KEYCODE_SLEEP，所以电源键没反应。
+        ButtonAction.ANDROID_POWER -> HidRemoteManager.sendConsumer(HidConstants.CONSUMER_POWER)
+        // 菜单走键盘页 0x65（Android KEYCODE_MENU / Windows 右键菜单键）。
         ButtonAction.ANDROID_MENU -> HidRemoteManager.sendKeyPress(0, HidReportBuilder.KEY_MENU)
         ButtonAction.LEFT_CLICK, ButtonAction.MIDDLE_CLICK, ButtonAction.RIGHT_CLICK ->
             HidRemoteManager.sendMouseActionClick(action)
@@ -711,7 +713,7 @@ private fun plainKeyChord(action: ButtonAction): Pair<Int, Int>? {
         ButtonAction.PAGE_UP -> HidReportBuilder.KEY_PAGE_UP
         ButtonAction.PAGE_DOWN -> HidReportBuilder.KEY_PAGE_DOWN
         ButtonAction.BLACK_SCREEN -> HidReportBuilder.KEY_B
-        ButtonAction.ANDROID_POWER -> HidReportBuilder.KEY_POWER
+        // 电源键走 Consumer 通道（见 performAction），不放进键盘长按路径
         ButtonAction.ANDROID_MENU -> HidReportBuilder.KEY_MENU
         else -> 0
     }

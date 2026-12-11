@@ -42,9 +42,8 @@ object HidReportBuilder {
     const val KEY_CAPS_LOCK = 0x39
     const val KEY_PRINT_SCREEN = 0x46
     // 系统键：0x65 = Application / Menu（安卓 KEYCODE_MENU，Windows 右键菜单键）
-    //         0x66 = Power（Windows 睡眠，安卓映射 KEYCODE_POWER）
+    // 电源键不用键盘页 0x66（安卓上其实是 KEYCODE_SLEEP），改走 Consumer 0x30，见 HidConstants
     const val KEY_MENU = 0x65
-    const val KEY_POWER = 0x66
     const val KEY_SCROLL_LOCK = 0x47
     const val KEY_PAUSE = 0x48
 

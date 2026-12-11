@@ -1229,9 +1229,10 @@ data class ControlPage(
             key(ButtonAction.MUTE, 0, 3)
             key(ButtonAction.VOL_DOWN, 0, 4)
             dpad(1, 2, 3)
-            key(ButtonAction.ANDROID_HOME, 4, 2)
-            key(ButtonAction.ANDROID_BACK, 4, 3)
-            key(ButtonAction.ANDROID_TASKS, 4, 4)
+            // 右列安卓三键：从上往下 = 任务 / 主页 / 返回
+            key(ButtonAction.ANDROID_TASKS, 4, 2)
+            key(ButtonAction.ANDROID_HOME, 4, 3)
+            key(ButtonAction.ANDROID_BACK, 4, 4)
 
             // 媒体控制行：快退 / 上一曲 / 播放暂停 / 下一曲 / 快进，五键铺满一行
             key(ButtonAction.REWIND, 0, 5)

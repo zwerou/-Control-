@@ -222,7 +222,6 @@ object HidConstants {
     const val CONSUMER_HOME = 0x223
     const val CONSUMER_BACK = 0x224
     /** 安卓「最近任务 / 多任务」键：安卓 TV/盒子普遍把 0x225 映射为 KEYCODE_APP_SWITCH。 */
-    const val CONSUMER_TASKS = 0x225
     const val CONSUMER_FORWARD = 0x225
     const val CONSUMER_SNAPSHOT = 0xE12
     // ---- 扩充的 Consumer Control Usage IDs ----
@@ -232,6 +231,9 @@ object HidConstants {
     const val CONSUMER_REFRESH = 0x197
     const val CONSUMER_SEARCH = 0x221
     const val CONSUMER_SLEEP = 0xCF
+    // Consumer Control 页 Power：Android 映射 KEYCODE_POWER、Windows 为电源/睡眠。
+    // 注意键盘页 0x66 在 Android 上其实是 KEYCODE_SLEEP（不是电源），故电源键走这里。
+    const val CONSUMER_POWER = 0x30
     const val CONSUMER_BRIGHTNESS_UP = 0x6F
     const val CONSUMER_BRIGHTNESS_DOWN = 0x70
     const val CONSUMER_EMAIL = 0x18A

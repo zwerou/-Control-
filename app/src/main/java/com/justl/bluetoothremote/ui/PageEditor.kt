@@ -1453,9 +1453,9 @@ private fun actionDescription(a: ButtonAction): String = when (a) {
     ButtonAction.START -> "发送 Win 键：打开开始菜单。"
     ButtonAction.ANDROID_BACK -> "发送安卓返回键（AC Back）：返回上一级，适合遥控电视、盒子。"
     ButtonAction.ANDROID_HOME -> "发送安卓主页键（AC Home）：直接回到主屏幕。"
-    ButtonAction.ANDROID_TASKS -> "发送安卓最近任务键：打开多任务 / 最近应用列表。"
+    ButtonAction.ANDROID_TASKS -> "发送安卓最近任务（Alt+Tab）：打开后台多任务 / 最近应用列表，适合遥控电视、盒子。"
     ButtonAction.ANDROID_POWER ->
-        "发送电源键（HID 0x66）：Windows 上为睡眠 / 唤醒；安卓映射为电源键（锁屏），" +
+        "发送电源键（Consumer Control 0x30）：Windows 上为电源 / 睡眠；安卓映射为电源键（锁屏 / 唤醒），" +
             "部分系统出于安全会忽略外接设备的电源键。"
     ButtonAction.ANDROID_MENU -> "发送菜单键（HID 0x65）：安卓为 KEYCODE_MENU，Windows 上弹出右键菜单。"
     ButtonAction.LEFT_CLICK -> "发送鼠标左键：轻点一次即单击，用于选中、打开、点击。在触控板或飞鼠上长按到振动后滑动，即为按住左键拖动，可拖放文件、框选内容，松手即取消。"

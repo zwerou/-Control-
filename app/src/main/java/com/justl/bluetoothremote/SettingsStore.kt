@@ -115,6 +115,9 @@ class SettingsStore(context: Context) {
     /** 一次性迁移标记：电视模板重排只在升级后执行一次。 */
     private val TV_LAYOUT_KEY = "template_tv_layout_v1"
 
+    /** 一次性迁移标记：电视页安卓三键顺序改为 任务/主页/返回。 */
+    private val TV_NAV_ORDER_KEY = "template_tv_nav_order_v1"
+
     /** 一次性迁移标记：电脑模板重排只在升级后执行一次。 */
     private val PC_LAYOUT_KEY = "template_pc_layout_v1"
 
@@ -227,6 +230,8 @@ class SettingsStore(context: Context) {
         migrateDetachTopBar()
         // 网格从 5×9 升到 5×10：老存档的坐标按 1/9 存的，这里量化到 1/10，重新落回格子里
         migrateGridTenRows()
+        // 电视页安卓三键顺序：任务 / 主页 / 返回（仅标准 TV 模板原样时交换）
+        ensureTvNavOrder()
         // 旧版当前页可能指向已下线的飞鼠页，顺手纠正
         if (prefs.getString(ACTIVE_PAGE_KEY, null) != _activePageId.value) {
             save { putString(ACTIVE_PAGE_KEY, _activePageId.value) }
@@ -399,6 +404,51 @@ class SettingsStore(context: Context) {
             _activePage.value = patched.firstOrNull { it.id == _activePageId.value }
                 ?: patched.first()
         }
+    }
+
+    /**
+     * 电视页安卓三键顺序调整：从上往下改为 任务 / 主页 / 返回。
+     * 仅当电视页还是标准模板原样（三键在 4 列 2/3/4 行、旧顺序 主页/返回/任务）时交换，
+     * 用户自己挪过的布局不动。
+     */
+    private fun ensureTvNavOrder() {
+        if (prefs.getBoolean(TV_NAV_ORDER_KEY, false)) return
+        var changed = false
+        val patched = _pages.value.map { page ->
+            if (page.preset != ControlPage.Preset.TV || !looksLikeStandardTvNav(page.items)) {
+                return@map page
+            }
+            changed = true
+            // 只交换三键坐标：旧 主页(4,2)/返回(4,3)/任务(4,4) → 新 任务(4,2)/主页(4,3)/返回(4,4)
+            val remap = mapOf(
+                ButtonAction.ANDROID_TASKS to 2,
+                ButtonAction.ANDROID_HOME to 3,
+                ButtonAction.ANDROID_BACK to 4
+            )
+            page.withItems(page.items.map { item ->
+                val row = remap[item.action] ?: return@map item
+                if (item.kind != ItemKind.KEY) return@map item
+                item.moved(PageGrid.cx(4), PageGrid.cy(row))
+            })
+        }
+        save { putBoolean(TV_NAV_ORDER_KEY, true) }
+        if (changed) {
+            _pages.value = patched
+            persistPages()
+            _activePage.value = patched.firstOrNull { it.id == _activePageId.value } ?: patched.first()
+        }
+    }
+
+    /** 电视页三键是否还是标准模板的旧顺序（主页 4,2 / 返回 4,3 / 任务 4,4）。 */
+    private fun looksLikeStandardTvNav(items: List<PageItem>): Boolean {
+        fun near(a: Float, b: Float) = abs(a - b) < 0.002f
+        fun keyAt(action: ButtonAction, col: Int, row: Int) = items.any {
+            it.kind == ItemKind.KEY && it.action == action &&
+                near(it.cx, PageGrid.cx(col)) && near(it.cy, PageGrid.cy(row))
+        }
+        return keyAt(ButtonAction.ANDROID_HOME, 4, 2) &&
+            keyAt(ButtonAction.ANDROID_BACK, 4, 3) &&
+            keyAt(ButtonAction.ANDROID_TASKS, 4, 4)
     }
 
     /**
