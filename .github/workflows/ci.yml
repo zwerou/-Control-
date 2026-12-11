@@ -35,8 +35,9 @@ jobs:
 
       # 签名私钥不入库，CI 无 local.properties：release 会自动降级为 debug 签名。
       # 这里只验证可编译 + 单测 + 静态检查，不产正式包。
+      # 用 bash 调用：仓库内 gradlew 未记录可执行位，checkout 后无 +x，直接 ./gradlew 会 Permission denied。
       - name: Build, test and lint
-        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lint
+        run: bash ./gradlew --no-daemon assembleDebug testDebugUnitTest lint
 
       - name: Upload lint report
         if: always()
