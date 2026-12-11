@@ -70,6 +70,7 @@ import com.justl.bluetoothremote.PressMode
 import com.justl.bluetoothremote.SettingsStore
 import com.justl.bluetoothremote.ui.theme.*
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitAll
@@ -100,6 +101,12 @@ val LocalRemoteStatus = compositionLocalOf<RemoteStatusInfo> {
  * 但 MotionEvent.rawX/rawY 与 toRoot 得到的是**物理屏幕坐标**，必须逆旋转回画布逻辑坐标。
  */
 val LocalCanvasRotation = compositionLocalOf { 0f }
+
+/**
+ * 按键「松手」反馈回调，由 RemoteScreen 注入。
+ * 各手势（单击/按住/连发/方向键盘）在抬手处统一调用，与按下的 onTap 配对成真实按键手感。
+ */
+val LocalKeyRelease = compositionLocalOf<() -> Unit> { {} }
 
 /** 把物理屏幕位移逆旋转回画布逻辑位移（rotation=0 原样返回；90° 时 x/y 互换取反）。 */
 internal fun rotateDelta(dx: Float, dy: Float, rotation: Float): Pair<Float, Float> = when (rotation.roundToInt()) {
@@ -136,7 +143,9 @@ fun RemoteScreen(
     val globalScrollSpeed by settings.scrollSpeed.collectAsState()
     LaunchedEffect(globalScrollSpeed) { HidRemoteManager.scrollSpeed = globalScrollSpeed }
 
-    fun tap() = vibrateFeedback(context, vibrate, 14)
+    // 主屏按键按下/松手两段反馈，统一受「按键振动」开关控制。
+    fun tap() = vibrateKeyPress(context, vibrate)
+    fun release() = vibrateKeyRelease(context, vibrate)
 
     val nav = NavActions(
         onShortcuts = onShortcuts,
@@ -147,22 +156,24 @@ fun RemoteScreen(
         onSettings = onSettings
     )
 
-    Box(
-        modifier
-            .background(BgBase)
-            .fillMaxSize()
-    ) {
-        // 横屏由 AppRoot 把「顶栏 + 画布」整体旋转，这里仍按竖屏 5×10 渲染；
-        // 画布内元素位置不动，只有内容按旋转角补偿（触控板见 PortraitCanvas）。
-        PortraitCanvas(
-            page = page,
-            settings = settings,
-            nav = nav,
-            onTap = ::tap,
-            airActive = airActive,
-            onAirActiveChange = onAirActiveChange,
-            edit = edit
-        )
+    CompositionLocalProvider(LocalKeyRelease provides ::release) {
+        Box(
+            modifier
+                .background(BgBase)
+                .fillMaxSize()
+        ) {
+            // 横屏由 AppRoot 把「顶栏 + 画布」整体旋转，这里仍按竖屏 5×10 渲染；
+            // 画布内元素位置不动，只有内容按旋转角补偿（触控板见 PortraitCanvas）。
+            PortraitCanvas(
+                page = page,
+                settings = settings,
+                nav = nav,
+                onTap = ::tap,
+                airActive = airActive,
+                onAirActiveChange = onAirActiveChange,
+                edit = edit
+            )
+        }
     }
 }
 
@@ -215,9 +226,18 @@ internal fun KeyTile(
     onTap: () -> Unit
 ) {
     val icon = actionIcon(action.icon)
-    val pressMod = if (interactive) Modifier.actionPress(action, onTap, nav) else Modifier
-    val bg = BgSurface
-    val edge = Color.White.copy(alpha = 0.06f)
+    // 按下视觉反馈：按下时高亮底色、亮起边框并轻微缩小，松手立即弹回。
+    var pressed by remember { mutableStateOf(false) }
+    val pressMod = if (interactive)
+        Modifier.actionPress(action, onTap, nav).then(Modifier.pressTrack { pressed = it })
+    else Modifier
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 900f),
+        label = "keyPressedScale"
+    )
+    val bg = if (pressed) Accent.copy(alpha = 0.22f) else BgSurface
+    val edge = if (pressed) Accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.06f)
     val shape = RoundedCornerShape(13.dp)
 
     // 键面文字为主、图标为辅：F5 / Esc / Tab / 空格这类键名才是按钮主体，
@@ -230,6 +250,10 @@ internal fun KeyTile(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(shape)
             .background(bg)
             .border(1.dp, edge, shape)
@@ -587,7 +611,9 @@ internal fun Modifier.actionPress(
     action: ButtonAction,
     onTap: () -> Unit,
     nav: NavActions
-): Modifier = when {
+): Modifier {
+    val onRelease = LocalKeyRelease.current
+    return when {
     // 手柄扳机：只按下对应按钮位（LT=bit6 / RT=bit7），按住保持、松手释放。
     // 描述符里 Z / Rx 轴已分配给右摇杆，扳机不再写轴值，避免被主机当成右摇杆移动。
     action.triggerIndex >= 0 -> this.holdPress(
@@ -599,7 +625,8 @@ internal fun Modifier.actionPress(
         onUp = {
             HidRemoteManager.gamepadTrigger(action.triggerIndex, 0)
             if (action.padBit >= 0) HidRemoteManager.gamepadButton(action.padBit, false)
-        }
+        },
+        onRelease = onRelease
     )
     // 手柄按钮：按下保持 bit，松手释放；轴值由摇杆组件单独发送
     action.padBit >= 0 -> this.holdPress(
@@ -607,7 +634,8 @@ internal fun Modifier.actionPress(
             onTap()
             HidRemoteManager.gamepadButton(action.padBit, true)
         },
-        onUp = { HidRemoteManager.gamepadButton(action.padBit, false) }
+        onUp = { HidRemoteManager.gamepadButton(action.padBit, false) },
+        onRelease = onRelease
     )
     // 独立鼠标左/右键：都用「按住」语义，短按即一次点击，长按则按住不放，
     // 配合触控板/飞鼠移动即可拖动，松手释放。原先右键走 CLICK 只发单击、长按无反应。
@@ -618,7 +646,8 @@ internal fun Modifier.actionPress(
                 onTap()
                 HidRemoteManager.sendMouseActionDown(action)
             },
-            onUp = { HidRemoteManager.sendMouseActionUp(HidRemoteManager.mouseBit(action)) }
+            onUp = { HidRemoteManager.sendMouseActionUp(HidRemoteManager.mouseBit(action)) },
+            onRelease = onRelease
         )
     }
     // 独立上/下滚按钮：连发间隔随滚动速度变化（越高越快），与滚动条三角一致。
@@ -656,8 +685,10 @@ internal fun Modifier.actionPress(
                 HidRemoteManager.sendKeyDown(0, code)
             },
             // 轻点太短时补到最短按住的时长，避免主机把整条按键漏掉
-            onUp = { HidRemoteManager.sendKeyUpDelayed(code) }
+            onUp = { HidRemoteManager.sendKeyUpDelayed(code) },
+            onRelease = onRelease
         )
+    }
     }
     }
 }
@@ -676,6 +707,7 @@ internal fun Modifier.repeatPress(
     val first by rememberUpdatedState(onFirst)
     val repeat by rememberUpdatedState(onRepeat)
     val interval by rememberUpdatedState(intervalMs)
+    val releaseCb by rememberUpdatedState(LocalKeyRelease.current)
     return this.pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -697,6 +729,7 @@ internal fun Modifier.repeatPress(
                 }
             } finally {
                 job.cancel()
+                releaseCb()
             }
         }
     }
@@ -735,6 +768,7 @@ private fun plainKeyChord(action: ButtonAction): Pair<Int, Int>? {
 @Composable
 private fun Modifier.holdKeyPress(mod: Int, keyCode: Int, onTap: () -> Unit): Modifier {
     val tap by rememberUpdatedState(onTap)
+    val releaseCb by rememberUpdatedState(LocalKeyRelease.current)
     return this.pointerInput(keyCode, mod) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -750,6 +784,7 @@ private fun Modifier.holdKeyPress(mod: Int, keyCode: Int, onTap: () -> Unit): Mo
                 }
             } finally {
                 HidRemoteManager.sendKeyUpDelayed(keyCode)
+                releaseCb()
             }
         }
     }
@@ -762,16 +797,21 @@ private fun Modifier.holdKeyPress(mod: Int, keyCode: Int, onTap: () -> Unit): Mo
 @Composable
 private fun Modifier.tapPress(onDown: () -> Unit): Modifier {
     val downCb by rememberUpdatedState(onDown)
+    val releaseCb by rememberUpdatedState(LocalKeyRelease.current)
     return this.pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             down.consume()
             downCb()
-            while (true) {
-                val ev = awaitPointerEvent()
-                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                ch.consume()
-                if (!ch.pressed) break
+            try {
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    ch.consume()
+                    if (!ch.pressed) break
+                }
+            } finally {
+                releaseCb()
             }
         }
     }
@@ -781,7 +821,11 @@ private fun Modifier.tapPress(onDown: () -> Unit): Modifier {
  * 按住重复：按下即发 keyDown 并保持，由主机按键盘重复率连续触发，松手 keyUp。
  * 用于退格/删除这类"长按要连续删除"的键。
  */
-internal fun Modifier.holdPress(onDown: () -> Unit, onUp: () -> Unit): Modifier =
+internal fun Modifier.holdPress(
+    onDown: () -> Unit,
+    onUp: () -> Unit,
+    onRelease: () -> Unit = {}
+): Modifier =
     this.pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -796,6 +840,28 @@ internal fun Modifier.holdPress(onDown: () -> Unit, onUp: () -> Unit): Modifier 
                 }
             } finally {
                 onUp()
+                onRelease()
+            }
+        }
+    }
+
+/**
+ * 只跟踪「按下/松手」状态、不消费事件，用于按键的视觉反馈。
+ * 与 actionPress 串联时互不干扰：在 Initial 阶段监听，先于手势处理拿到事件。
+ */
+private fun Modifier.pressTrack(onChange: (Boolean) -> Unit): Modifier =
+    this.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            onChange(true)
+            try {
+                while (true) {
+                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!ch.pressed) break
+                }
+            } finally {
+                onChange(false)
             }
         }
     }
@@ -809,6 +875,7 @@ internal fun DpadSection(
     onTap: () -> Unit
 ) {
     val px = with(LocalDensity.current) { size.toPx() }
+    val releaseHaptic by rememberUpdatedState(LocalKeyRelease.current)
     // 当前按下方位：0 无 / 1 上 / 2 下 / 3 左 / 4 右 / 5 中心
     var pressed by remember { mutableIntStateOf(0) }
 
@@ -881,6 +948,7 @@ internal fun DpadSection(
                             } finally {
                                 if (held != 0) HidRemoteManager.sendKeyUp(codeOf(held))
                                 pressed = 0
+                                releaseHaptic()
                             }
                         }
                     }
@@ -960,6 +1028,7 @@ internal fun DpadSection(
 @Composable
 internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
     val px = with(LocalDensity.current) { size.toPx() }
+    val releaseHaptic by rememberUpdatedState(LocalKeyRelease.current)
     // 当前按下方位：0 无 / 1 上 / 2 下 / 3 左 / 4 右
     var pressed by remember { mutableIntStateOf(0) }
 
@@ -1025,6 +1094,7 @@ internal fun HatDpadSection(size: Dp, interactive: Boolean, onTap: () -> Unit) {
                             if (bit >= 0) HidRemoteManager.gamepadButton(bit, false)
                             held = 0
                             pressed = 0
+                            releaseHaptic()
                         }
                     }
                 }
@@ -1113,7 +1183,7 @@ internal fun JoystickSection(
     when (kind) {
         ItemKind.JOYSTICK -> GamepadStickSection(size, interactive, right = false, vibrateEnabled)
         ItemKind.JOYSTICK_R -> GamepadStickSection(size, interactive, right = true, vibrateEnabled)
-        else -> DirectionStickSection(size, interactive, onTap, stickKeys)
+        else -> DirectionStickSection(size, interactive, onTap, stickKeys, vibrateEnabled)
     }
 }
 
@@ -1122,13 +1192,21 @@ private fun DirectionStickSection(
     size: Dp,
     interactive: Boolean,
     onTap: () -> Unit,
-    keys: List<Int> = DEFAULT_STICK_KEYS
+    keys: List<Int> = DEFAULT_STICK_KEYS,
+    vibrateEnabled: Boolean = false
 ) {
     val px = with(LocalDensity.current) { size.toPx() }
+    val context = LocalContext.current
     // 摇杆头相对中心的偏移（像素），用于视觉跟手
     var knob by remember { mutableStateOf(Offset.Zero) }
     // 当前按下的方向键集合，避免重复发送
     var heldKeys by remember { mutableStateOf(emptyList<Int>()) }
+    // 八向档位振动：记录「上次已振动过的正方向扇区」。只有摇到正方向（角度接近 45° 倍数）才振，
+    // 离开正方位窗口就清空，允许再次摇回同一方向时重振。-1 表示当前未处于任何正方向。
+    var lastDetentSector by remember { mutableIntStateOf(-1) }
+    // 方向吸附锁定：记住当前锁定的方向扇区（-1 表示未锁定/在死区）。
+    // 换向需越过比常规 22.5° 更宽的吸附边界才切换，形成"摇到一档就吸住、多滑一点才跳下一档"的手感。
+    var lockedSector by remember { mutableIntStateOf(-1) }
 
     val maxTravel = px * 0.30f          // 摇杆头最大推程
     val deadZone = px * 0.14f           // 中心死区：推程小于它就松开
@@ -1140,14 +1218,43 @@ private fun DirectionStickSection(
     val keyDown = safeKeys[2]
     val keyRight = safeKeys[3]
 
-    /** 把偏移映射成方向键集合：八向，对角两键。 */
-    fun keysFor(d: Offset): List<Int> {
-        val r = d.getDistance()
-        if (r < deadZone) return emptyList()
-        val deg = Math.toDegrees(atan2(d.y.toDouble(), d.x.toDouble()))  // 屏幕 y 向下为正
-        // 每 45° 一档，以 22.5° 为边界；用 +360 %360 处理负角
-        val sector = ((Math.round(deg / 45.0) * 45 + 360) % 360).toInt()
-        return when (sector) {
+    /**
+     * 是否「正对」某个八向：偏离最近 45° 倍数不超过 [tolDeg] 度才算摇到正方向。
+     * 命中返回扇区索引 0..7，否则返回 -1。用于把档位振动放在"摇正"时，而不是刚跨边界时。
+     */
+    fun detentFor(d: Offset, tolDeg: Double = 12.0): Int {
+        if (d.getDistance() < deadZone) return -1
+        val deg = Math.toDegrees(atan2(d.y.toDouble(), d.x.toDouble()))  // -180..180
+        val nearest = Math.round(deg / 45.0) * 45.0
+        if (Math.abs(deg - nearest) > tolDeg) return -1
+        return (((nearest.toInt() + 360) % 360) / 45)
+    }
+
+    /**
+     * 带吸附的方向判定：返回锁定后的扇区索引。
+     * 已在某方向时，角度偏离该方向中心不超过 [stickDeg] 度就继续吸住；超过才切到新方向。
+     * [stickDeg] 比常规 22.5° 边界多留一点（默认 30°），所以要多滑一段才换向。
+     */
+    fun stickySector(d: Offset, stickDeg: Double = 30.0): Int {
+        if (d.getDistance() < deadZone) return -1
+        val deg = Math.toDegrees(atan2(d.y.toDouble(), d.x.toDouble()))  // -180..180
+        if (lockedSector < 0) {
+            // 尚未锁定：按最近 45° 档直接起步
+            return (((Math.round(deg / 45.0) * 45 + 360) % 360) / 45).toInt()
+        }
+        // 已锁定：算当前角度与锁定方向中心的最小角差
+        val lockDeg = lockedSector * 45.0
+        var diff = deg - lockDeg
+        while (diff > 180.0) diff -= 360.0
+        while (diff < -180.0) diff += 360.0
+        return if (Math.abs(diff) <= stickDeg) lockedSector
+        else (((Math.round(deg / 45.0) * 45 + 360) % 360) / 45).toInt()
+    }
+
+    /** 扇区 → 方向键集合：八向，对角两键。sector<0 表示无方向。 */
+    fun keysForSector(sector: Int): List<Int> {
+        if (sector < 0) return emptyList()
+        return when (sector * 45) {
             0 -> listOf(keyRight)
             45 -> listOf(keyRight, keyDown)
             90 -> listOf(keyDown)
@@ -1176,10 +1283,27 @@ private fun DirectionStickSection(
                             down.consume()
                             onTap()
                             val center = Offset(px / 2f, px / 2f)
+                            // 每次按下重置正方向基准与吸附锁定，避免跨手势残留。
+                            lastDetentSector = -1
+                            lockedSector = -1
                             fun update(pos: Offset) {
                                 val d = clampKnob(pos - center)
                                 knob = d
-                                val keys = keysFor(d)
+                                // 先按吸附规则算当前方向（换向需多滑一段越过吸附边界）。
+                                val sector = stickySector(d)
+                                lockedSector = sector
+                                // 八向切换振动，且只在「摇正」时振：真正对正某方向（偏离 <12°）才给一记过档顿挫，
+                                // 不是刚蹭到边界就响。离开正方位后清空，允许摇回同向再振。
+                                if (vibrateEnabled) {
+                                    val detent = detentFor(d)
+                                    if (detent >= 0 && detent != lastDetentSector) {
+                                        vibrateDetent(context, true)
+                                        lastDetentSector = detent
+                                    } else if (detent < 0) {
+                                        lastDetentSector = -1
+                                    }
+                                }
+                                val keys = keysForSector(sector)
                                 if (keys != heldKeys) {
                                     // 只释放离开的方向、只按下新增的方向：
                                     // 从「上」滑到「右上」时上键保持按住，主机侧不会抖动
@@ -1206,6 +1330,8 @@ private fun DirectionStickSection(
                                 heldKeys.forEach { HidRemoteManager.sendKeyUp(it) }
                                 heldKeys = emptyList()
                                 knob = Offset.Zero
+                                lastDetentSector = -1
+                                lockedSector = -1
                             }
                         }
                     }
@@ -1295,14 +1421,16 @@ private fun GamepadStickPad(
     val px = with(LocalDensity.current) { size.toPx() }
     val context = LocalContext.current
     var knob by remember { mutableStateOf(Offset.Zero) }
-    // 速度联动震动：记录上次位置/时间用于估算移动速度，记录上次震动时间做节流。
-    var lastPos by remember { mutableStateOf(Offset.Zero) }
-    var lastAt by remember { mutableLongStateOf(0L) }
     var lastVibeAt by remember { mutableLongStateOf(0L) }
+    // 记录上次振动时的位置：改用「累计位移」触发，慢速推动也能有段落触感。
+    var lastVibePos by remember { mutableStateOf(Offset.Zero) }
     val maxTravel = px * 0.30f
     // 死区只到推程的 18%：之前 40% 太大，摇杆稍微靠近中心就被硬切成 128，
     // 从死区边界(约 179)瞬间跳回中位(128)，表现为「一靠近中间就跳零」。
     val deadZone = maxTravel * 0.18f
+    // 每推动约 12% 行程触发一记柔和脉冲：慢速移动靠累积位移也能触发，
+    // 快速移动则靠节流控制密度 —— 不再被瞬时速度门槛卡住。
+    val vibeStep = maxTravel * 0.12f
 
     fun emit(d: Offset) {
         val r = d.getDistance()
@@ -1344,27 +1472,23 @@ private fun GamepadStickPad(
                             val center = Offset(px / 2f, px / 2f)
                             // 摇杆按下的点击反馈归入「摇杆振动」开关，用柔和渐变波形。
                             vibrateSoft(context, vibrateEnabled, 16, 12)
-                            // 每次按下重置触感采样基准，避免跨手势算出一个巨大的瞬时速度。
-                            lastPos = down.position
-                            lastAt = SystemClock.uptimeMillis()
+                            // 每次按下重置触感基准，避免跨手势累积位移。
                             lastVibeAt = 0L
+                            lastVibePos = down.position
                             fun update(pos: Offset) {
                                 val nowMs = SystemClock.uptimeMillis()
-                                // 摇杆速度联动震动：位移/时间(px/ms) 越快 → 触发越密、振幅略强。
-                                // 极致轻柔：提高起振门槛、拉长节流、缩短脉冲、振幅压到 8~16，
-                                // 只留「微微振」的段落感，避免明显嗡嗡感。
                                 if (vibrateEnabled) {
-                                    val dt = (nowMs - lastAt).coerceAtLeast(1L)
-                                    val speed = (pos - lastPos).getDistance() / dt
                                     val travel = (pos - center).getDistance()
-                                    if (speed >= 0.22f && travel >= deadZone && nowMs - lastVibeAt >= 55L) {
-                                        val amplitude = (8 + (speed * 22f)).toInt().coerceIn(8, 16)
+                                    val movedSinceVibe = (pos - lastVibePos).getDistance()
+                                    // 按累计位移触发：只要推力走出一小段就振一下，慢推也有段落感；
+                                    // 位移越大振幅略强，节流 45ms 控制密度，保持柔和。
+                                    if (travel >= deadZone && movedSinceVibe >= vibeStep && nowMs - lastVibeAt >= 45L) {
+                                        val amplitude = (8f + (movedSinceVibe / maxTravel) * 6f).toInt().coerceIn(8, 14)
                                         vibrateSoft(context, true, 16, amplitude)
                                         lastVibeAt = nowMs
+                                        lastVibePos = pos
                                     }
                                 }
-                                lastPos = pos
-                                lastAt = nowMs
                                 val d = clampKnob(pos - center)
                                 knob = d
                                 emit(d)

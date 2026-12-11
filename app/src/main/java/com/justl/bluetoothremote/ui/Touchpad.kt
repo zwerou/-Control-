@@ -105,6 +105,8 @@ internal fun TouchpadPanel(
     val scrollSpeed by settings.scrollSpeed.collectAsState()
     val naturalScroll by settings.naturalScroll.collectAsState()
     val scrollHaptic by settings.scrollHaptic.collectAsState()
+    // 长按拖动时的段落触感跟随「按键振动」总开关
+    val tapVibrate by settings.vibrateOnTap.collectAsState()
 
     // 长按后是否进入拖动由两条来源共同决定：
     // 手指在触控板上滑动，或陀螺仪产生了大范围净位移。手持微抖不算。
@@ -130,6 +132,7 @@ internal fun TouchpadPanel(
             scrollSpeed = scrollSpeed,
             naturalScroll = naturalScroll,
             scrollHaptic = scrollHaptic,
+            tapVibrate = tapVibrate,
             hint = if (airActive) "转动手机 → 光标跟随移动"
             else if (interactive) "滑动移动光标\n轻点左键 · 长按拖动\n松手右键 · 双指滚动"
             else "轻点左键 · 长按拖动\n松手右键 · 双指滚动",
@@ -218,12 +221,20 @@ internal fun TouchSurface(
     scrollSpeed: Float,
     naturalScroll: Boolean,
     scrollHaptic: Boolean,
+    tapVibrate: Boolean,
     hint: String,
     onTap: () -> Unit
 ) {
     val context = LocalContext.current
     val scrollGate = remember { longArrayOf(0L) }
     val hapticOn by rememberUpdatedState(scrollHaptic)
+    val dragVibrate by rememberUpdatedState(tapVibrate)
+    // 长按拖动段落触感：累计位移（满一步振一次，不用时间节流，做到划多少振多少、停下即停）。
+    val dragVibeDist = remember { floatArrayOf(0f) }
+    // 复用全局「松手」振动回调（与按键同一套），让触控板松手那一下也增强。
+    val releaseHaptic by rememberUpdatedState(LocalKeyRelease.current)
+    // 长按触发后的视觉反馈（与按键按下态同一套：高亮 + 亮边），松手/取消即熄灭。
+    var holdVisual by remember { mutableStateOf(false) }
     // 双指滚动：与滚动条同一套换算（速度 40~100% → 系数，方向取自然滚动），
     // 累计像素不足 1 格时留在 carry，跨帧累加，松手不丢零头。
     val scrollSign = if (naturalScroll) 1f else -1f
@@ -304,13 +315,15 @@ internal fun TouchSurface(
         }
     }
 
-    val edgeColor = Color.White.copy(alpha = 0.05f)
+    val edgeColor = if (holdVisual) Accent.copy(alpha = 0.70f) else Color.White.copy(alpha = 0.05f)
     // 横屏时画布整体旋转，触控板内是物理屏幕方向 → 局部位移换算回屏幕方向，光标才不会横向跑成纵向
     val localRotation = LocalCanvasRotation.current
     Box(
         modifier
             .clip(RoundedCornerShape(16.dp))
             .background(Brush.verticalGradient(listOf(BgSurface, BgSurface2)))
+            // 长按触发后叠一层主题色微光，配合亮边做出「按下」的视觉反馈
+            .background(if (holdVisual) Accent.copy(alpha = 0.12f) else Color.Transparent)
             .border(1.dp, edgeColor, RoundedCornerShape(16.dp))
             .then(
                 if (!interactive) Modifier else Modifier.pointerInput(pointerSpeed, airMouseActive, inertiaEnabled, localRotation) {
@@ -385,6 +398,8 @@ internal fun TouchSurface(
                             dragging = true
                             // 进入拖动就终止长按待拖状态：传感器不再冻结光标。
                             airHold.armed = false
+                            // 重置拖动段落触感基准，从拖动起点重新累计位移。
+                            dragVibeDist[0] = 0f
                             if (!airHold.dragging) {
                                 airHold.dragging = true
                                 airHold.dragButton = button
@@ -395,12 +410,14 @@ internal fun TouchSurface(
                         // 长按定时器：到点振动 + 进入左键待拖。
                         // 单击长按即可触发，不再区分单击/双击第二下。
                         var longJob: Job? = gestureScope.launch {
-                            delay(if (airMouseActive) 320 else 420)
+                            delay(320)
                             // 用「最大净位移」判定是否静止，而不是 moved（10dp 阈值）：
                             // 光标每帧 1px 位移就会发出，滑了 5~9dp 时用户已在滑动，
                             // 但 dist 没到 moveSlop、moved 仍 false，旧写法会误触发长按。
                             if (endDist < holdStillSlop && maxPointers == 1) {
                                 armed = true
+                                // 长按触发：与按下按键同样的视觉反馈（高亮 + 亮边）
+                                holdVisual = true
                                 if (airMouseActive) {
                                     airHold.armed = true
                                     // 长按改为「抖动抵消 + 大范围拖动」模式：
@@ -419,6 +436,7 @@ internal fun TouchSurface(
                             if (maxPointers > 1) {
                                 longJob?.cancel()
                                 armed = false
+                                holdVisual = false
                                 airHold.armed = false
                                 airHold.releaseButton()
                                 // 飞鼠下多指 = 滚动意图，不是点击：解除点击保护，
@@ -481,6 +499,18 @@ internal fun TouchSurface(
                                             HidReportBuilder.applySpeed(my.toFloat(), pointerSpeed)
                                         )
                                     }
+                                    // 长按拖动段落触感：像滚动条「划多少振多少」——每累计拖动满约 6dp
+                                    // 就柔和振一记，不用时间节流（节流会在停手后把欠账补振，导致停不下来）。
+                                    // 手指不动时本帧位移≈0、累加不到步长，自然就不振了，做到"即停"。
+                                    if (dragVibrate && dragging) {
+                                        dragVibeDist[0] += sqrt(dx * dx + dy * dy)
+                                        val stepPx = 6.dp.toPx()
+                                        if (dragVibeDist[0] >= stepPx) {
+                                            // 一帧跨多步只振一记，扣掉已消费的整数倍、保留余数，不积欠账
+                                            dragVibeDist[0] %= stepPx
+                                            vibrateSoft(context, true, 14, 16)
+                                        }
+                                    }
                                 }
                                 dragJustStarted = false
                             } else {
@@ -526,6 +556,8 @@ internal fun TouchSurface(
                         }
 
                         longJob?.cancel()
+                        // 松手（或手势被打断）：熄灭长按视觉，与振动/按键同步收尾
+                        holdVisual = false
                         // 陀螺仪大范围移动也会置 dragging，两个来源统一处理
                         val airDragged = airHold.dragging
                         val dragBtn = airHold.dragButton
@@ -542,8 +574,8 @@ internal fun TouchSurface(
                                 }
                             }
                             armed -> {
-                                // 单击长按、没滑动就松手：振动 + 右键单击
-                                onTap()
+                                // 单击长按、没滑动就松手：松手振动（增强）+ 右键单击
+                                releaseHaptic()
                                 HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_RIGHT)
                             }
                             maxPointers >= 2 && !moved && !scrolled -> {

@@ -5,7 +5,8 @@ import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import com.justl.bluetoothremote.ui.sendHidAction
-import com.justl.bluetoothremote.ui.vibrateFeedback
+import com.justl.bluetoothremote.ui.vibrateKeyPress
+import com.justl.bluetoothremote.ui.vibrateKeyRelease
 
 /**
  * 音量键映射器：总开关打开后，把手机物理音量加/减键改派到用户指定的 HID 功能，
@@ -20,8 +21,6 @@ class VolumeKeyMapper(private val settings: SettingsStore, private val context: 
     private val handler = Handler(Looper.getMainLooper())
 
     private var repeatRunnable: Runnable? = null
-    /** 长按振动定时器：按下 420ms 后振动一次，与触控板长按触发振动一致。 */
-    private var longVibrateRunnable: Runnable? = null
     private var heldMouseButton: Int = 0
     private var heldHidKey: Int = 0
 
@@ -48,12 +47,9 @@ class VolumeKeyMapper(private val settings: SettingsStore, private val context: 
     }
 
     private fun onPress(action: ButtonAction) {
-        // 长按振动：按下满 420ms 触发一次，与触控板长按触发振动的时机/手感一致。
-        // 松手（onRelease）会取消，短按不振动。复用全局「点击振动」开关。
-        cancelLongVibrate()
-        val vibrate = Runnable { vibrateFeedback(context, settings.vibrateOnTap.value, 14L) }
-        longVibrateRunnable = vibrate
-        handler.postDelayed(vibrate, LONG_PRESS_VIBRATE_MS)
+        // 与屏幕按键一致的两段式手感：按下即一记触底振动，松手再一记轻回弹，
+        // 统一受「按键振动」开关控制（取消原 420ms 长按才振的逻辑）。
+        vibrateKeyPress(context, settings.vibrateOnTap.value)
 
         // 鼠标键走统一入口（含飞鼠点击保护 / 320ms 原点保护），与其它入口共用同一套逻辑
         if (HidRemoteManager.mouseBit(action) != 0) {
@@ -77,9 +73,11 @@ class VolumeKeyMapper(private val settings: SettingsStore, private val context: 
         handler.postDelayed(r, FIRST_DELAY_MS)
     }
 
-    private fun onRelease() {
+    private fun onRelease(vibrate: Boolean = true) {
+        // 只有确实按住过才给松手反馈，避免开机/被动释放时凭空振一下
+        val wasHeld = repeatRunnable != null || heldMouseButton != 0 || heldHidKey != 0
         stopRepeat()
-        cancelLongVibrate()
+        if (vibrate && wasHeld) vibrateKeyRelease(context, settings.vibrateOnTap.value)
         if (heldMouseButton != 0) {
             HidRemoteManager.sendMouseActionUp(heldMouseButton)
             heldMouseButton = 0
@@ -95,18 +93,11 @@ class VolumeKeyMapper(private val settings: SettingsStore, private val context: 
         repeatRunnable = null
     }
 
-    private fun cancelLongVibrate() {
-        longVibrateRunnable?.let { handler.removeCallbacks(it) }
-        longVibrateRunnable = null
-    }
-
-    /** 退到后台 / 断开连接时兜底释放，避免目标设备一直处于按住状态。 */
-    fun releaseAll() = onRelease()
+    /** 退到后台 / 断开连接时兜底释放，避免目标设备一直处于按住状态（被动释放不振手）。 */
+    fun releaseAll() = onRelease(vibrate = false)
 
     companion object {
         private const val FIRST_DELAY_MS = 340L
         private const val REPEAT_MS = 105L
-        /** 长按振动触发时长，与触控板长按（420ms）一致。 */
-        private const val LONG_PRESS_VIBRATE_MS = 420L
     }
 }

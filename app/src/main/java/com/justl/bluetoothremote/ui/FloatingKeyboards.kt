@@ -1,6 +1,7 @@
 package com.justl.bluetoothremote.ui
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -23,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -41,10 +43,69 @@ private fun defaultVibrator(context: Context): Vibrator? = if (Build.VERSION.SDK
     @Suppress("DEPRECATION") context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
 }
 
-/** 统一的轻触反馈。 */
-internal fun vibrateFeedback(context: Context, enabled: Boolean, ms: Long = 12) {
+/**
+ * 触感反馈通道：把振动标记为「辅助提示音」用途，绕过默认通知/来电通道的强度限制，
+ * 马达按 UI 触感 Curve 输出，短脉冲更干脆、不被系统压低成"绵"。
+ */
+private val hapticAttrs: AudioAttributes by lazy {
+    AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        .build()
+}
+
+/** 统一走触感通道输出短振（该重载在 API 33 标记弃用但仍为兼容路径，统一在此抑制提示）。 */
+@Suppress("DEPRECATION")
+private fun vibrateEffect(vib: Vibrator, effect: VibrationEffect) {
+    vib.vibrate(effect, hapticAttrs)
+}
+
+/**
+ * 真实按键「按下」：用系统预定义的 CLICK 效果（马达厂商调校过的"咔哒"，最干脆），
+ * 走触感反馈通道。系统没有预定义时回退到极短满幅波形。
+ */
+internal fun vibrateKeyPress(context: Context, enabled: Boolean) {
     if (!enabled) return
-    defaultVibrator(context)?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+    val vib = defaultVibrator(context) ?: return
+    // minSdk 28：Q 以下直接用满幅短波形，无需再判 O
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        vibrateEffect(vib, VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+    } else {
+        vibrateEffect(
+            vib,
+            VibrationEffect.createWaveform(longArrayOf(0, 1, 2), intArrayOf(0, 255, 255), -1)
+        )
+    }
+}
+
+/**
+ * 真实按键「松手」：用预定义 TICK 效果（比 CLICK 更轻一档的"嗒"），
+ * 同样走触感通道；系统无预定义时回退极短满幅波形。
+ */
+internal fun vibrateKeyRelease(context: Context, enabled: Boolean) {
+    if (!enabled) return
+    val vib = defaultVibrator(context) ?: return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        vibrateEffect(vib, VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+    } else {
+        vibrateEffect(
+            vib,
+            VibrationEffect.createWaveform(longArrayOf(0, 1, 2), intArrayOf(0, 255, 245), -1)
+        )
+    }
+}
+
+/**
+ * 摇杆八向「过档」振动：明显强于按键的一记顿挫。
+ * 1ms 冲满 255、保持 210、9ms 收尾（共 14ms）——够长够响，跨 45° 扇区时清晰可感。
+ */
+internal fun vibrateDetent(context: Context, enabled: Boolean) {
+    if (!enabled) return
+    val vib = defaultVibrator(context) ?: return
+    vibrateEffect(
+        vib,
+        VibrationEffect.createWaveform(longArrayOf(0, 1, 4, 9), intArrayOf(0, 255, 210, 0), -1)
+    )
 }
 
 /**
@@ -55,16 +116,12 @@ internal fun vibrateFeedback(context: Context, enabled: Boolean, ms: Long = 12) 
 internal fun vibrateSoft(context: Context, enabled: Boolean, ms: Long = 16, amplitude: Int = 12) {
     if (!enabled) return
     val vib = defaultVibrator(context) ?: return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        val a = amplitude.coerceIn(1, 254)
-        // 0→a→a→0：起振/收尾各占 1/4 时长做线性过渡，中段保持，整体柔和无尖峰。
-        val quarter = (ms / 4).coerceAtLeast(1L)
-        val timings = longArrayOf(0, quarter, ms - 2 * quarter, quarter)
-        val amplitudes = intArrayOf(0, a, a, 0)
-        vib.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
-    } else {
-        vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
-    }
+    val a = amplitude.coerceIn(1, 254)
+    // 0→a→a→0：起振/收尾各占 1/4 时长做线性过渡，中段保持，整体柔和无尖峰。
+    val quarter = (ms / 4).coerceAtLeast(1L)
+    val timings = longArrayOf(0, quarter, ms - 2 * quarter, quarter)
+    val amplitudes = intArrayOf(0, a, a, 0)
+    vib.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
 }
 
 /**
@@ -78,13 +135,22 @@ internal fun vibrateSoft(context: Context, enabled: Boolean, ms: Long = 16, ampl
 private fun Modifier.pressVibrateClickable(
     context: Context,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onPressedChange: ((Boolean) -> Unit)? = null
 ): Modifier {
     val source = remember { MutableInteractionSource() }
+    val pressedCb by rememberUpdatedState(onPressedChange)
     LaunchedEffect(source, enabled) {
         source.interactions.collect { interaction ->
-            if (interaction is PressInteraction.Press) {
-                vibrateFeedback(context, enabled, 10)
+            when (interaction) {
+                is PressInteraction.Press -> {
+                    vibrateKeyPress(context, enabled)
+                    pressedCb?.invoke(true)
+                }
+                is PressInteraction.Release, is PressInteraction.Cancel -> {
+                    vibrateKeyRelease(context, enabled)
+                    pressedCb?.invoke(false)
+                }
             }
         }
     }
@@ -219,7 +285,7 @@ fun FloatingKeyboardPanel(settings: SettingsStore, onDismiss: () -> Unit) {
      * 反复 down/up 会被当成连续快进，不会进入倍速。
      */
     fun pressDown(mod: Int, code: Int) {
-        vibrateFeedback(context, keyVibrate, 10)
+        vibrateKeyPress(context, keyVibrate)
         HidRemoteManager.sendKeyDown(mod, code)
     }
 
@@ -280,6 +346,7 @@ fun FloatingKeyboardPanel(settings: SettingsStore, onDismiss: () -> Unit) {
                                 label = label,
                                 modifier = Modifier.weight(1f),
                                 height = keyH,
+                                keyVibrate = keyVibrate,
                                 onDown = { pressDown(mod, code) },
                                 onUp = { code?.let { HidRemoteManager.sendKeyUp(it) } }
                             )
@@ -296,27 +363,34 @@ fun FloatingKeyboardPanel(settings: SettingsStore, onDismiss: () -> Unit) {
                 KeyCap("Esc", Modifier.weight(1.2f), keyH, context, keyVibrate) { press(0, HidReportBuilder.KEY_ESC) }
                 KeyCap("Tab", Modifier.weight(1f), keyH, context, keyVibrate) { press(stickyMod, HidReportBuilder.KEY_TAB) }
                 HoldKeyCap("Space", Modifier.weight(3.6f), keyH,
+                    keyVibrate = keyVibrate,
                     onDown = { pressDown(stickyMod, HidReportBuilder.KEY_SPACE) },
                     onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_SPACE) })
                 HoldKeyCap("⌫", Modifier.weight(1.2f), keyH,
+                    keyVibrate = keyVibrate,
                     onDown = { pressDown(stickyMod, HidReportBuilder.KEY_BACKSPACE) },
                     onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_BACKSPACE) })
                 KeyCap("Enter", Modifier.weight(1.4f), keyH, context, keyVibrate) { press(stickyMod, HidReportBuilder.KEY_ENTER) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 HoldKeyCap("←", Modifier.weight(1f), arrowH,
+                    keyVibrate = keyVibrate,
                     onDown = { pressDown(0, HidReportBuilder.KEY_LEFT_ARROW) },
                     onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_LEFT_ARROW) })
                 HoldKeyCap("↑", Modifier.weight(1f), arrowH,
+                    keyVibrate = keyVibrate,
                     onDown = { pressDown(0, HidReportBuilder.KEY_UP_ARROW) },
                     onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_UP_ARROW) })
                 HoldKeyCap("↓", Modifier.weight(1f), arrowH,
+                    keyVibrate = keyVibrate,
                     onDown = { pressDown(0, HidReportBuilder.KEY_DOWN_ARROW) },
                     onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_DOWN_ARROW) })
                 HoldKeyCap("→", Modifier.weight(1f), arrowH,
+                    keyVibrate = keyVibrate,
                     onDown = { pressDown(0, HidReportBuilder.KEY_RIGHT_ARROW) },
                     onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_RIGHT_ARROW) })
                 HoldKeyCap("Del", Modifier.weight(1.2f), arrowH,
+                    keyVibrate = keyVibrate,
                     onDown = { pressDown(0, HidReportBuilder.KEY_DELETE) },
                     onUp = { HidRemoteManager.sendKeyUp(HidReportBuilder.KEY_DELETE) })
             }
@@ -335,11 +409,14 @@ private fun HoldKeyCap(
     label: String,
     modifier: Modifier = Modifier,
     height: androidx.compose.ui.unit.Dp = 44.dp,
+    keyVibrate: Boolean = true,
     onDown: () -> Unit,
     onUp: () -> Unit
 ) {
     val downCb by rememberUpdatedState(onDown)
     val upCb by rememberUpdatedState(onUp)
+    val keyVibrateState by rememberUpdatedState(keyVibrate)
+    val hcContext = LocalContext.current
     var pressed by remember { mutableStateOf(false) }
     Box(
         modifier
@@ -363,6 +440,7 @@ private fun HoldKeyCap(
                         // 抬手、面板关闭、手势被打断都保证释放，避免电脑端卡键
                         pressed = false
                         upCb()
+                        vibrateKeyRelease(hcContext, keyVibrateState)
                     }
                 }
             },
@@ -385,12 +463,17 @@ private fun KeyCap(
     keyVibrate: Boolean,
     onClick: () -> Unit
 ) {
+    var pressed by remember { mutableStateOf(false) }
     Box(
         modifier
             .height(height)
+            .graphicsLayer {
+                scaleX = if (pressed) 0.93f else 1f
+                scaleY = if (pressed) 0.93f else 1f
+            }
             .clip(RoundedCornerShape(10.dp))
-            .background(BgSurface2)
-            .pressVibrateClickable(context, keyVibrate, onClick),
+            .background(if (pressed) Accent.copy(alpha = 0.30f) else BgSurface2)
+            .pressVibrateClickable(context, keyVibrate, onClick, { pressed = it }),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -411,12 +494,24 @@ private fun ModKey(
     keyVibrate: Boolean,
     onClick: () -> Unit
 ) {
+    var pressed by remember { mutableStateOf(false) }
     Box(
         modifier
             .height(height)
+            .graphicsLayer {
+                scaleX = if (pressed) 0.93f else 1f
+                scaleY = if (pressed) 0.93f else 1f
+            }
             .clip(RoundedCornerShape(height / 2))
-            .background(if (active) Accent else BgSurface2)
-            .pressVibrateClickable(context, keyVibrate, onClick),
+            .background(
+                when {
+                    pressed && active -> Accent.copy(alpha = 0.75f)
+                    pressed -> Accent.copy(alpha = 0.30f)
+                    active -> Accent
+                    else -> BgSurface2
+                }
+            )
+            .pressVibrateClickable(context, keyVibrate, onClick, { pressed = it }),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -534,12 +629,17 @@ private fun ShortcutKey(
     keyVibrate: Boolean,
     onClick: () -> Unit
 ) {
+    var pressed by remember { mutableStateOf(false) }
     Column(
         modifier
             .height(if (compact) 42.dp else 52.dp)
+            .graphicsLayer {
+                scaleX = if (pressed) 0.93f else 1f
+                scaleY = if (pressed) 0.93f else 1f
+            }
             .clip(RoundedCornerShape(if (compact) 10.dp else 12.dp))
-            .background(BgSurface2)
-            .pressVibrateClickable(context, keyVibrate, onClick)
+            .background(if (pressed) Accent.copy(alpha = 0.30f) else BgSurface2)
+            .pressVibrateClickable(context, keyVibrate, onClick, { pressed = it })
             .padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
