@@ -5,7 +5,7 @@ package com.justl.bluetoothremote
  *  - Report ID 1 : 键盘 (8 bytes)
  *  - Report ID 2 : 鼠标 (5 bytes: buttons, X, Y, wheel, pan-horizontal)
  *  - Report ID 3 : 消费者控制/媒体键 (2 bytes)
- *  - Report ID 4 : 游戏手柄 (8 bytes: X/Y/Z/Rx 四轴 + Hat + 24 按钮位)
+ *  - Report ID 4 : 游戏手柄 (8 bytes: X/Y/Z/Rx 四轴 + 1 字节保留填充 + 24 按钮位)
  *
  * 键盘与鼠标的布局与 Android 开源 HID 实现一致，Windows / Mac / Linux / Android TV 兼容性最好。
  */
@@ -112,14 +112,16 @@ object HidConstants {
         //   - 改用 Z/Rx：右X→lZ=axes[2]（水平），右Y→lRx=axes[3]（垂直），正确。
         // 字节布局：
         //   [0] X 左摇杆X   [1] Y 左摇杆Y   [2] Z 右摇杆X   [3] Rx 右摇杆Y
-        //   [4] Hat 低4位 + Const 填充高4位（全描述符仅此一处 Hat）
+        //   [4] Const 保留字节（无 Hat：D-pad 走按钮位，Hat 声明会被主机当成幽灵轴）
         //   [5] 按钮 1-8    [6] 按钮 9-16    [7] 按钮 17-24（低位在前）
         // Windows / 浏览器 Gamepad API 标准映射按 HID Button 编号映射：
         //   HID Button 1-8   → buttons[0..7]  = A B X Y LB RB LT RT
         //   HID Button 9-12  → buttons[8..11] = View Menu LS RS
         //   HID Button 13-16 → buttons[12..15]= D-pad 上/下/左/右
         //   HID Button 17    → buttons[16]    = Guide
-        // D-pad 四向必须用普通按钮位，不能用 Hat switch（标准映射不读 Hat 当 D-pad）。
+        // D-pad 四向走普通按钮位；描述符不声明 Hat switch —— 标准映射不读 Hat 当 D-pad，
+        // 反而会把它暴露成一个幽灵轴（居中值 15 被读成 +1）。保留 1 字节 Const 占位，
+        // 使报告仍是 8 字节、[5..7] 按钮位位置不变，主机映射完全不受影响。
         0x05, 0x01,                 // Usage Page (Generic Desktop)
         0x09, 0x05,                 // Usage (Game Pad)
         0xA1, 0x01,                 // Collection (Application)
@@ -135,20 +137,10 @@ object HidConstants {
         0x75, 0x08,                 //   Report Size (8)
         0x95, 0x04,                 //   Report Count (4)
         0x81, 0x02,                 //   Input (Data,Var,Abs) - [0..3]
-        // ---- Hat switch [4]：4 位数据 + 4 位 Const 填充 ----
-        0x09, 0x39,                 //   Usage (Hat switch)
-        0x15, 0x00,                 //   Logical Minimum (0)
-        0x25, 0x07,                 //   Logical Maximum (7)
-        0x35, 0x00,                 //   Physical Minimum (0)
-        0x46, 0x3B, 0x01,           //   Physical Maximum (315)
-        0x65, 0x14,                 //   Unit (Eng Rot: Degree)
-        0x75, 0x04,                 //   Report Size (4)
+        // ---- [4] 保留字节：1 字节 Const 填充（无 Hat）----
+        0x75, 0x08,                 //   Report Size (8)
         0x95, 0x01,                 //   Report Count (1)
-        0x81, 0x42,                 //   Input (Data,Var,Abs,Null State)
-        0x65, 0x00,                 //   Unit (None)
-        0x75, 0x04,                 //   Report Size (4)
-        0x95, 0x01,                 //   Report Count (1)
-        0x81, 0x03,                 //   Input (Const) - [4] 高 4 位填充
+        0x81, 0x03,                 //   Input (Const) - 保持报告 8 字节，按钮位不移位
         // ---- 按钮 1-8 [5] ----
         0x05, 0x09,                 //   Usage Page (Button)
         0x19, 0x01,                 //   Usage Minimum (Button 1)

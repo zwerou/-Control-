@@ -11,9 +11,9 @@ import org.junit.Test
  *
  * 内联一个极简 HID item 解析器，在 JVM 上直接读取 Report 4 的真实声明，
  * 与 [HidReportBuilder.gamepadReport] 的实际打包结果对照，
- * 拦住「改了描述符忘了改打包」这类回归（本项目多次在轴/Hat/按钮位上踩过）。
+ * 拦住「改了描述符忘了改打包」这类回归（本项目多次在轴/按钮位上踩过）。
  *
- * 断言按**当前方案**书写——8 字节、轴 X/Y/Z/Rx、Hat×1、
+ * 断言按**当前方案**书写——8 字节、轴 X/Y/Z/Rx、无 Hat switch（[4] 为 Const 保留字节）、
  * 按钮位分布 byte5/byte6/byte7（按钮 1-8 / 9-16 / 17-24）。
  * 若将来再改描述符，这些断言会立刻失败，强制同步更新打包逻辑，正是本测试的价值。
  */
@@ -96,8 +96,10 @@ class HidGamepadLayoutTest {
     }
 
     @Test
-    fun `Hat switch 声明恰好一处`() {
-        assertEquals(1, report4.count { !it.isConst && it.page == 0x01 && it.usage == 0x39 })
+    fun `不声明 Hat switch 避免幽灵轴`() {
+        assertEquals(0, report4.count { !it.isConst && it.page == 0x01 && it.usage == 0x39 })
+        // [4] 必须是 Const 占位，保证报告仍 8 字节、按钮字节不移位。
+        assertTrue(report4.any { it.isConst && it.bits == 8 })
     }
 
     @Test
@@ -132,7 +134,7 @@ class HidGamepadLayoutTest {
     }
 
     @Test
-    fun `居中 Hat 为 0x0F`() {
-        assertEquals(0x0F, HidReportBuilder.gamepadReport(0)[4].toInt() and 0x0F)
+    fun `保留字节 4 恒为 0`() {
+        assertEquals(0, HidReportBuilder.gamepadReport(0)[4].toInt() and 0xFF)
     }
 }

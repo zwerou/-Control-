@@ -82,7 +82,7 @@ object HidReportBuilder {
      *
      * 字节布局：
      *   [0] X 左摇杆X   [1] Y 左摇杆Y   [2] Z 右摇杆X   [3] Rx 右摇杆Y
-     *   [4] Hat 低4位（0上/2右/4下/6左、15居中），高4位 Const 填充
+     *   [4] Const 保留字节（恒 0；无 Hat，D-pad 走按钮位）
      *   [5] 按钮 1-8    [6] 按钮 9-16    [7] 按钮 17-24
      *
      * buttons 参数位（0 起）→ HID Button（1 起）标准 Gamepad API 映射：
@@ -94,7 +94,6 @@ object HidReportBuilder {
      */
     fun gamepadReport(
         buttons: Int,
-        hat: Int = HAT_CENTER,
         lx: Int = 128,
         ly: Int = 128,
         rx: Int = 128,
@@ -105,15 +104,12 @@ object HidReportBuilder {
             ly.coerceIn(0, 255).toByte(),          // [1] Y  左摇杆 Y
             rx.coerceIn(0, 255).toByte(),          // [2] Z  右摇杆 X（→ axes[2] 水平）
             ry.coerceIn(0, 255).toByte(),          // [3] Rx 右摇杆 Y（→ axes[3] 垂直）
-            (hat.coerceIn(0, 15) and 0x0F).toByte(), // [4] Hat + 高4位填充
+            0,                                     // [4] Const 保留字节（恒 0）
             (buttons and 0xFF).toByte(),           // [5] 按钮 1-8
             ((buttons shr 8) and 0xFF).toByte(),   // [6] 按钮 9-16（9-12=View/Menu/LS/RS，13-16=D-pad）
             ((buttons shr 16) and 0xFF).toByte()   // [7] 按钮 17-24（17=Guide）
         )
     }
-
-    /** Hat 居中（Null State）：标准 0..7 范围外的值，15 = 全 1，主机稳定识别为居中。 */
-    const val HAT_CENTER = 15
 
     fun keyboardReport(modifier: Int, vararg keys: Int): ByteArray {
         val report = ByteArray(8)

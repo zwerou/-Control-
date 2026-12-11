@@ -515,11 +515,10 @@ object HidRemoteManager {
                     }
                     padHandler.post {
                         gpButtons.set(0)
-                        gpHat = HAT_CENTER
                         gpLX = 128; gpLY = 128; gpRX = 128; gpRY = 128
                         gpZ = 0; gpRz = 0
                         // 重置"已发送"快照：重连后第一帧一定发一条完整居中状态
-                        sentGpButtons = -1; sentGpHat = -1
+                        sentGpButtons = -1
                         sentGpLX = -1; sentGpLY = -1; sentGpRX = -1; sentGpRY = -1
                         sentGpZ = -1; sentGpRz = -1
                         padDirty.set(false)
@@ -549,7 +548,7 @@ object HidRemoteManager {
                 // 手柄按实时状态应答，不用发送缓存：合并发送最多晚 16ms，
                 // 主机在这中间查询时应该看到最新摇杆/按钮，而不是上一帧。
                 HidConstants.REPORT_ID_GAMEPAD -> HidReportBuilder.gamepadReport(
-                    buttons = gpButtons.get(), hat = gpHat,
+                    buttons = gpButtons.get(),
                     lx = gpLX, ly = gpLY, rx = gpRX, ry = gpRY
                 )
                 else -> null
@@ -747,7 +746,7 @@ object HidRemoteManager {
     @Volatile private var lastMouseReport: ByteArray = ByteArray(5)
     // 手柄的初始应答必须是「居中」而不是全 0：全 0 在主机看来是两颗摇杆都推到左上极限、
     // 扳机到底。Windows 一连上就会读一次输入报告，于是进游戏角色自己往左上跑/镜头乱转，
-    // 看起来就像手柄信号卡死。8 字节：按钮 0、Hat 15(居中)、四轴 128。
+    // 看起来就像手柄信号卡死。8 字节：按钮 0、保留字节 0、四轴 128。
     @Volatile private var lastGamepadReport: ByteArray = HidReportBuilder.gamepadReport(0)
 
     /**
@@ -1136,18 +1135,12 @@ object HidRemoteManager {
      * 操作上完全无感。
      */
     private val GP_FRAME_MS = 16L
-    /**
-     * Hat 居中值（Null State）：标准 HID D-pad 编码为 0..7（0上/2右/4下/6左，
-     * 1/3/5/7 斜向），15 落在范围外 = Null（居中）。
-     * 曾被误改为 1..8（0居中），导致「居中 0」被主机读成上键 —— 按 Guide 就串上、
-     * 四方向被读成斜向游戏不响应。恢复标准编码，四键有效且 Guide 不再串键。
-     */
-    private const val HAT_CENTER = 15
     private val padPushScheduled = AtomicBoolean(false)
     private val padDirty = AtomicBoolean(false)
     private val gpButtons = AtomicInteger(0)
-    /** 十字键 Hat：标准 D-pad 0 上、2 右、4 下、6 左，15 = 居中（Null）。 */
-    @Volatile private var gpHat = HAT_CENTER
+    // D-pad 四向走普通按钮位（Button 13-16），描述符不再声明 Hat switch：
+    // Hat 在标准映射里既不被当 D-pad，又暴露成幽灵轴（居中值被读成 +1）。
+
     @Volatile private var gpLX = 128
     @Volatile private var gpLY = 128
     @Volatile private var gpRX = 128
@@ -1156,7 +1149,6 @@ object HidRemoteManager {
     @Volatile private var gpRz = 0
     // 上一次成功发出的状态：状态没变化就不重复发，手指按住不动时不会空转。
     private var sentGpButtons = -1
-    private var sentGpHat = -1
     private var sentGpLX = -1
     private var sentGpLY = -1
     private var sentGpRX = -1
@@ -1237,11 +1229,10 @@ object HidRemoteManager {
         padPushScheduled.set(false)
         if (!padDirty.getAndSet(false)) return
         val b = gpButtons.get()
-        val h = gpHat
         val lx = gpLX; val ly = gpLY
         val rx = gpRX; val ry = gpRY
         val z = gpZ; val rz = gpRz
-        val same = b == sentGpButtons && h == sentGpHat &&
+        val same = b == sentGpButtons &&
             lx == sentGpLX && ly == sentGpLY &&
             rx == sentGpRX && ry == sentGpRY &&
             z == sentGpZ && rz == sentGpRz
@@ -1250,13 +1241,13 @@ object HidRemoteManager {
         val ok = rawSend(
             HidConstants.REPORT_ID_GAMEPAD,
             HidReportBuilder.gamepadReport(
-                buttons = b, hat = h,
+                buttons = b,
                 lx = lx, ly = ly, rx = rx, ry = ry
             )
         )
         if (ok) {
             padRetryDelayMs = 24L
-            sentGpButtons = b; sentGpHat = h
+            sentGpButtons = b
             sentGpLX = lx; sentGpLY = ly; sentGpRX = rx; sentGpRY = ry
             sentGpZ = z; sentGpRz = rz
         } else if (connectedDevice != null) {
@@ -1292,7 +1283,7 @@ object HidRemoteManager {
         }
         // 手柄在自己的线程复位，并强制发一条居中状态（忽略“与上次相同”的跳过逻辑）
         padHandler.post {
-            gpButtons.set(0); gpHat = HAT_CENTER
+            gpButtons.set(0)
             gpLX = 128; gpLY = 128; gpRX = 128; gpRY = 128; gpZ = 0; gpRz = 0
             sentGpButtons = -1
             padDirty.set(true)

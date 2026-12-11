@@ -81,28 +81,35 @@ fun PageMenuOverlay(
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 16.dp)
             ) {
-                // ===== 页面卡片：两列网格，末尾一张「新建」 =====
+                // ===== 页面卡片：竖屏 2 列 / 宽屏（横屏）3~4 列，末尾一张「新建」 =====
                 val total = pages.size + 1
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (start in 0 until total step 2) {
-                        val count = minOf(2, total - start)
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            for (i in start until start + count) {
-                                val p = pages.getOrNull(i)
-                                if (p == null) {
-                                    NewPageCard(Modifier.weight(1f)) { showNewDialog = true }
-                                } else {
-                                    PageCard(
-                                        page = p,
-                                        active = p.id == activeId,
-                                        modifier = Modifier.weight(1f)
-                                    ) { switchTo(p.id) }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val cols = when {
+                        maxWidth > 720.dp -> 4
+                        maxWidth > 520.dp -> 3
+                        else -> 2
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (start in 0 until total step cols) {
+                            val count = minOf(cols, total - start)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                for (i in start until start + count) {
+                                    val p = pages.getOrNull(i)
+                                    if (p == null) {
+                                        NewPageCard(Modifier.weight(1f)) { showNewDialog = true }
+                                    } else {
+                                        PageCard(
+                                            page = p,
+                                            active = p.id == activeId,
+                                            modifier = Modifier.weight(1f)
+                                        ) { switchTo(p.id) }
+                                    }
                                 }
+                                repeat(cols - count) { Spacer(Modifier.weight(1f)) }
                             }
-                            if (count == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
@@ -320,7 +327,9 @@ fun ActionPickerOverlay(
     val allPicked = visibleActions.isNotEmpty() && visibleActions.all { it.id in picked }
 
     // 置顶：设置页里本弹窗声明在滚动 Column 之前，不加 zIndex 会被后绘制的设置内容盖住。
-    Box(Modifier.fillMaxSize().zIndex(50f)) {
+    BoxWithConstraints(Modifier.fillMaxSize().zIndex(50f)) {
+        // 横屏可用宽度大：基础列数从竖屏 4 提到 7，减少纵向滚动、提高页面利用率。
+        val baseCols = if (maxWidth > 600.dp) 7 else 4
         OverlayScaffold(onDismiss) {
             Column(Modifier.fillMaxWidth()) {
                 PanelHeader(
@@ -394,6 +403,7 @@ fun ActionPickerOverlay(
                                     current = current,
                                     showHint = true,
                                     picked = if (multiOn) picked else null,
+                                    baseCols = baseCols,
                                     onPick = pickOrDetail,
                                     onHelp = longPressAction
                                 )
@@ -419,6 +429,7 @@ fun ActionPickerOverlay(
                                 group = PickerGroup("", allActions, cols = 3),
                                 current = current,
                                 picked = if (multiOn) picked else null,
+                                baseCols = baseCols,
                                 onPick = pickOrDetail,
                                 onHelp = longPressAction
                             )
@@ -436,6 +447,7 @@ fun ActionPickerOverlay(
                                     group = group,
                                     current = current,
                                     picked = if (multiOn) picked else null,
+                                    baseCols = baseCols,
                                     onPick = pickOrDetail,
                                     onHelp = longPressAction
                                 )
@@ -611,6 +623,8 @@ private fun ActionGrid(
     current: ButtonAction?,
     showHint: Boolean = false,
     picked: List<String>? = null,
+    // 横屏弹窗更宽：基础列数增大，减少纵向滚动、提高屏幕利用率
+    baseCols: Int = 4,
     onPick: (String) -> Unit,
     onHelp: (ButtonAction) -> Unit
 ) {
@@ -624,8 +638,8 @@ private fun ActionGrid(
     }
 
     val gap = if (group.compact) 6.dp else 8.dp
-    // 添加页统一一排 4 个；compact 分组（键盘区 / 功能键）保留自身列数
-    val gridCols = if (group.compact) group.cols else 4
+    // 普通分组按可用宽度取列数（竖屏 4、横屏更多）；compact 分组保留自身列数
+    val gridCols = if (group.compact) group.cols else baseCols
     // 「键盘区」按 字母 / 数字 / 符号 分小节，合并后仍然好找
     if (group.title == "键盘区") {
         val sections = listOf(
@@ -958,10 +972,12 @@ private fun OverlayScaffold(onDismiss: () -> Unit, content: @Composable ColumnSc
                 .windowInsetsPadding(WindowInsets.safeDrawing),
             contentAlignment = Alignment.Center
         ) {
+            // 横屏弹窗放宽容限：宽度上限放宽到 900dp，配合 ActionGrid 的 7 列布局，
+            // 充分利用横屏横向空间，减少纵向滚动。
             Column(
                 Modifier
                     .padding(12.dp)
-                    .widthIn(max = 560.dp)
+                    .widthIn(max = if (maxWidth > 600.dp) 900.dp else 560.dp)
                     .fillMaxWidth()
                     .heightIn(max = (maxHeight - 24.dp).coerceAtLeast(200.dp))
                     .clip(RoundedCornerShape(20.dp))

@@ -158,13 +158,18 @@ fun SettingsScreen(settings: SettingsStore) {
         )
     }
 
-    Column(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(vertical = 4.dp)
     ) {
-        Section("触控板") {
+        // 横屏（宽 > 高）：7 个 Section 分左右两栏并排，减少纵向滚动、提高屏幕利用率；
+        // 竖屏保持原来的单列。两列内容完全相同，只是排布不同。
+        val twoColumns = maxWidth > maxHeight
+
+        @Composable
+        fun TouchpadSection() = Section("触控板") {
             SliderSetting(
                 title = "指针速度",
                 valueText = "${pointerSpeed.toInt()}%",
@@ -202,7 +207,8 @@ fun SettingsScreen(settings: SettingsStore) {
             }
         }
 
-        Section("音量键映射") {
+        @Composable
+        fun VolumeSection() = Section("音量键映射") {
             SwitchSetting(
                 "启用音量键映射",
                 "开启后手机音量键改为遥控目标设备，长按可连发；手机系统音量不受影响",
@@ -230,7 +236,8 @@ fun SettingsScreen(settings: SettingsStore) {
             }
         }
 
-        Section("飞鼠（陀螺仪指向）") {
+        @Composable
+        fun AirMouseSection() = Section("飞鼠（陀螺仪指向）") {
             SwitchSetting("启用飞鼠", "遥控器页触控板右上角会出现「飞鼠」开关", airMouse) {
                 settings.setAirMouse(it)
             }
@@ -256,13 +263,15 @@ fun SettingsScreen(settings: SettingsStore) {
             }
         }
 
-        Section("键盘") {
+        @Composable
+        fun KeyboardSection() = Section("键盘") {
             SwitchSetting("按键振动", "按下虚拟按键时振动", keyVibrate) {
                 settings.setKeyVibrate(it)
             }
         }
 
-        Section("通用") {
+        @Composable
+        fun GeneralSection() = Section("通用") {
             SwitchSetting("启动自动重连", "打开 App 时自动连接上次的设备", reconnect) {
                 settings.setReconnectOnStart(it)
             }
@@ -284,7 +293,8 @@ fun SettingsScreen(settings: SettingsStore) {
             }
         }
 
-        Section("赞赏") {
+        @Composable
+        fun DonateSection() = Section("赞赏") {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -301,7 +311,8 @@ fun SettingsScreen(settings: SettingsStore) {
             }
         }
 
-        Section("其他") {
+        @Composable
+        fun OtherSection() = Section("其他") {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -328,12 +339,29 @@ fun SettingsScreen(settings: SettingsStore) {
             }
         }
 
-        Text(
-            "掌控 · 蓝牙 HID 遥控\n无需电脑端安装任何软件，配对即用",
-            color = TextTertiary, fontSize = 11.sp, lineHeight = 17.sp,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp)
-        )
-        Spacer(Modifier.height(10.dp))
+        @Composable
+        fun Footer() {
+            Text(
+                "掌控 · 蓝牙 HID 遥控\n无需电脑端安装任何软件，配对即用",
+                color = TextTertiary, fontSize = 11.sp, lineHeight = 17.sp,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp)
+            )
+            Spacer(Modifier.height(10.dp))
+        }
+
+        if (twoColumns) {
+            Row(Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    TouchpadSection(); VolumeSection(); AirMouseSection()
+                }
+                Column(Modifier.weight(1f)) {
+                    KeyboardSection(); GeneralSection(); DonateSection(); OtherSection(); Footer()
+                }
+            }
+        } else {
+            TouchpadSection(); VolumeSection(); AirMouseSection()
+            KeyboardSection(); GeneralSection(); DonateSection(); OtherSection(); Footer()
+        }
     }
 }
 
