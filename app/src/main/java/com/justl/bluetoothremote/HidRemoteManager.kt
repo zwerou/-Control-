@@ -1174,7 +1174,7 @@ object HidRemoteManager {
      * 不写入手柄报告（避免被主机当成右摇杆垂直轴），保持与描述符一致。
      */
     fun gamepadButton(index: Int, pressed: Boolean) {
-        if (index !in 0..19) return
+        if (index !in 0 until HidConstants.GAMEPAD_BUTTON_COUNT) return
         val bit = 1 shl index
         gpButtons.updateAndGet { cur -> if (pressed) cur or bit else cur and bit.inv() }
         sendGamepadNow()

@@ -15,6 +15,10 @@ object HidConstants {
     const val REPORT_ID_CONSUMER = 3
     const val REPORT_ID_GAMEPAD = 4
 
+    // 手柄按钮数：与下方描述符 Button 1..20（Usage Maximum 0x14）保持一致。
+    // 发送层与描述符共用此常量，避免扩按钮时一处改、一处静默丢键。
+    const val GAMEPAD_BUTTON_COUNT = 20
+
     val HID_DESCRIPTOR: ByteArray = intArrayOf(
         // ---------- Keyboard (Report ID 1) ----------
         0x05, 0x01,                 // Usage Page (Generic Desktop)

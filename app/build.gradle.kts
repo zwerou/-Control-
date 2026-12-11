@@ -23,8 +23,8 @@ android {
         applicationId = "com.justl.bluetoothremote"
         minSdk = 28
         targetSdk = 35
-        versionCode = 198
-        versionName = "1.11.20"
+        versionCode = 199
+        versionName = "1.11.21"
     }
 
     signingConfigs {
@@ -88,4 +88,5 @@ dependencies {
     // 安装时按 baseline profile 预编译热点代码，改善冷启动
     implementation("androidx.profileinstaller:profileinstaller:1.3.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }

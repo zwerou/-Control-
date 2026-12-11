@@ -6,7 +6,9 @@
 
 - 现成安装包：从 [GitHub Releases](https://github.com/zwerou/-Control-/releases) 下载 `Control-v*.apk`（正式签名，可直接覆盖安装）
 - 自行编译：见 [编译](#编译) 与 [签名说明](SIGNING.md)
-- 当前版本：**v1.11.20**（versionCode 198），包名 `com.justl.bluetoothremote`
+- 当前版本：**v1.11.21**（versionCode 199），包名 `com.justl.bluetoothremote`
+
+> v1.11.21 为工程质量更新（无功能/无 HID 行为变化）：新增手柄布局 JVM 单测（8 条断言，锁住描述符与报告打包一致性）、按钮数常量解耦、GitHub Actions CI（push/PR 自动跑编译 + 单测 + lint）。现有用户无需重新配对。
 
 > 包名已从 `com.example.bluetoothremote` 改为 `com.justl.bluetoothremote`，属于全新应用标识。从 1.4.2 及更早版本升级时**无法覆盖安装**，需先卸载旧版（旧版的页面布局与已配对设备不会迁移到新包名）。
 
