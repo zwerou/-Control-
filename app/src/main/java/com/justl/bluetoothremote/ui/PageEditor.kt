@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
@@ -327,14 +328,19 @@ fun ActionPickerOverlay(
     val allPicked = visibleActions.isNotEmpty() && visibleActions.all { it.id in picked }
 
     // 置顶：设置页里本弹窗声明在滚动 Column 之前，不加 zIndex 会被后绘制的设置内容盖住。
-    BoxWithConstraints(Modifier.fillMaxSize().zIndex(50f)) {
-        // 横屏可用宽度大：基础列数从竖屏 4 提到 7，减少纵向滚动、提高页面利用率。
-        val baseCols = if (maxWidth > 600.dp) 7 else 4
+    Box(Modifier.fillMaxSize().zIndex(50f)) {
+        // 横屏：搜索框并入标题行 + 基础列数从 4 提到 7，减少纵向滚动、提高页面利用率。
+        // 用设备方向判定（而非宽度阈值）：手机横屏可用宽度常不到 600dp，按宽度判断会漏判。
+        val wide = LocalConfiguration.current.run { screenWidthDp > screenHeightDp }
+        val baseCols = if (wide) 7 else 4
         OverlayScaffold(onDismiss) {
             Column(Modifier.fillMaxWidth()) {
                 PanelHeader(
                     title = title,
                     onDismiss = onDismiss,
+                    // 横屏：搜索框挤进标题行，位于「添加按钮」与「批量添加」之间，
+                    // 省下一整行高度给按键网格；竖屏保持搜索框独占一行。
+                    center = if (wide) { { SearchField(query) { query = it } } } else null,
                     trailing = if (multiSelectable) {
                         {
                             BatchToggle(active = multiOn) {
@@ -347,10 +353,12 @@ fun ActionPickerOverlay(
                     } else null
                 )
 
-                // 搜索框：整行铺满，输入即时过滤
-                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                    SearchField(query) { query = it }
-                    Spacer(Modifier.height(8.dp))
+                // 搜索框：竖屏整行铺满；横屏已移入标题行
+                if (!wide) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                        SearchField(query) { query = it }
+                        Spacer(Modifier.height(8.dp))
+                    }
                 }
 
                 // 分类：顶部横向标签，一眼看全、左右滑动，不再挤占按键区宽度
@@ -994,6 +1002,8 @@ private fun OverlayScaffold(onDismiss: () -> Unit, content: @Composable ColumnSc
 private fun PanelHeader(
     title: String,
     onDismiss: () -> Unit,
+    // 横屏下把搜索框放进标题行：标题 → center → 批量添加 → 关闭
+    center: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
     Row(
@@ -1003,7 +1013,13 @@ private fun PanelHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(title, color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.weight(1f))
+        if (center != null) {
+            Spacer(Modifier.width(14.dp))
+            Box(Modifier.weight(1f)) { center() }
+            Spacer(Modifier.width(10.dp))
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
         if (trailing != null) {
             trailing()
             Spacer(Modifier.width(6.dp))

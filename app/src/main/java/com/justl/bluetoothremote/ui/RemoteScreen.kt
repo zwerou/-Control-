@@ -1380,15 +1380,16 @@ private fun GamepadStickPad(
                                 lastVibeAt = 0L
                                 fun update(pos: Offset) {
                                     val nowMs = SystemClock.uptimeMillis()
-                                    // 摇杆速度联动震动：位移/时间(px/ms) 越快 → 触发越密、振幅略强，
-                                    // 用 28ms 最小间隔节流 + 低振幅柔和震动模拟真实摇杆的段落触感。
+                                    // 摇杆速度联动震动：位移/时间(px/ms) 越快 → 触发越密、振幅略强。
+                                    // 再调轻：提高起振速度门槛、拉长节流间隔、振幅压到 12~24，
+                                    // 只留「微微振」的段落触感，不再有明显嗡嗡感。
                                     if (vibrateEnabled) {
                                         val dt = (nowMs - lastAt).coerceAtLeast(1L)
                                         val speed = (pos - lastPos).getDistance() / dt
                                         val travel = (pos - center).getDistance()
-                                        if (speed >= 0.12f && travel >= deadZone && nowMs - lastVibeAt >= 28L) {
-                                            val amplitude = (34 + (speed * 60f)).toInt().coerceIn(34, 70)
-                                            vibrateSoft(context, true, 5, amplitude)
+                                        if (speed >= 0.18f && travel >= deadZone && nowMs - lastVibeAt >= 45L) {
+                                            val amplitude = (12 + (speed * 28f)).toInt().coerceIn(12, 24)
+                                            vibrateSoft(context, true, 4, amplitude)
                                             lastVibeAt = nowMs
                                         }
                                     }

@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -158,15 +159,17 @@ fun SettingsScreen(settings: SettingsStore) {
         )
     }
 
-    BoxWithConstraints(
+    // 横屏（宽 > 高）：7 个 Section 分左右两栏并排，减少纵向滚动、提高屏幕利用率；
+    // 竖屏保持原来的单列。两列内容完全相同，只是排布不同。
+    // 注意：根布局必须是 Column（线性排列）。之前用 BoxWithConstraints 当根时，
+    // 竖屏分支里每个 Section 都成了 Box 的直接子项，全部叠在左上角导致内容重叠错乱。
+    val twoColumns = LocalConfiguration.current.run { screenWidthDp > screenHeightDp }
+    Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(vertical = 4.dp)
     ) {
-        // 横屏（宽 > 高）：7 个 Section 分左右两栏并排，减少纵向滚动、提高屏幕利用率；
-        // 竖屏保持原来的单列。两列内容完全相同，只是排布不同。
-        val twoColumns = maxWidth > maxHeight
 
         @Composable
         fun TouchpadSection() = Section("触控板") {

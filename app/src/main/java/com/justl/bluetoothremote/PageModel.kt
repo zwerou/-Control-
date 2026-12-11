@@ -1370,10 +1370,11 @@ data class ControlPage(
                 hKey(ButtonAction.PAD_RB, 0.820f, 0.150f, 0.065f, 0.14f),
                 hKey(ButtonAction.PAD_RT, 0.910f, 0.150f, 0.065f, 0.14f),
                 // ---- 顶部正中：视图 / Guide / 菜单，三颗等距、整体居中 ----
-                // 键宽 0.042、中心距 0.062，间隙约 22px，不再挤成一坨。
-                hKey(ButtonAction.PAD_SELECT, 0.438f, 0.135f, 0.042f, 0.11f),
-                hKey(ButtonAction.PAD_GUIDE, 0.500f, 0.135f, 0.042f, 0.11f),
-                hKey(ButtonAction.PAD_START, 0.562f, 0.135f, 0.042f, 0.11f),
+                // 默认偏小，本版整体放大：横屏宽 0.042→0.055、高 0.11→0.14，
+                // 中心距 0.062→0.075 保持原有间隙（约 22px），三键更好认、更好按。
+                hKey(ButtonAction.PAD_SELECT, 0.425f, 0.135f, 0.055f, 0.14f),
+                hKey(ButtonAction.PAD_GUIDE, 0.500f, 0.135f, 0.055f, 0.14f),
+                hKey(ButtonAction.PAD_START, 0.575f, 0.135f, 0.055f, 0.14f),
                 // ---- 中间一排：左摇杆 / 十字键盘 / 右摇杆，等距同高 ----
                 hComp(ItemKind.JOYSTICK, 0.135f, 0.645f, 0.155f, 0.34f),
                 hComp(ItemKind.DPAD_HAT, 0.335f, 0.645f, 0.155f, 0.34f),
