@@ -34,15 +34,31 @@ import com.justl.bluetoothremote.HidReportBuilder
 import com.justl.bluetoothremote.SettingsStore
 import com.justl.bluetoothremote.ui.theme.*
 
+/** 取系统默认 Vibrator（兼容 S 前后）。 */
+private fun defaultVibrator(context: Context): Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+} else {
+    @Suppress("DEPRECATION") context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+}
+
 /** 统一的轻触反馈。 */
 internal fun vibrateFeedback(context: Context, enabled: Boolean, ms: Long = 12) {
     if (!enabled) return
-    val vib: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+    defaultVibrator(context)?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+}
+
+/**
+ * 柔和震动：用于摇杆移动的「触感模拟」，振幅很低、时长很短（默认 5ms / 振幅 40），
+ * 避免 DEFAULT_AMPLITUDE 那种蜂鸣器的强震。[amplitude] 取值 1..254，越大略强但仍柔和。
+ */
+internal fun vibrateSoft(context: Context, enabled: Boolean, ms: Long = 5, amplitude: Int = 40) {
+    if (!enabled) return
+    val vib = defaultVibrator(context) ?: return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        vib.vibrate(VibrationEffect.createOneShot(ms, amplitude.coerceIn(1, 254)))
     } else {
-        @Suppress("DEPRECATION") context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
     }
-    vib?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
 }
 
 /**

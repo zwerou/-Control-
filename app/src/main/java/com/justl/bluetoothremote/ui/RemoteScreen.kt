@@ -2,6 +2,7 @@ package com.justl.bluetoothremote.ui
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -1106,11 +1107,12 @@ internal fun JoystickSection(
     interactive: Boolean,
     onTap: () -> Unit,
     kind: ItemKind = ItemKind.JOYSTICK,
-    stickKeys: List<Int> = DEFAULT_STICK_KEYS
+    stickKeys: List<Int> = DEFAULT_STICK_KEYS,
+    vibrateEnabled: Boolean = false
 ) {
     when (kind) {
-        ItemKind.JOYSTICK -> GamepadStickSection(size, interactive, onTap, right = false)
-        ItemKind.JOYSTICK_R -> GamepadStickSection(size, interactive, onTap, right = true)
+        ItemKind.JOYSTICK -> GamepadStickSection(size, interactive, onTap, right = false, vibrateEnabled)
+        ItemKind.JOYSTICK_R -> GamepadStickSection(size, interactive, onTap, right = true, vibrateEnabled)
         else -> DirectionStickSection(size, interactive, onTap, stickKeys)
     }
 }
@@ -1279,15 +1281,24 @@ private fun DirectionStickSection(
  * 触摸范围按正方形绘制，组件被拉宽时仍居中，不会被压成椭圆。
  */
 @Composable
-private fun GamepadStickSection(size: Dp, interactive: Boolean, onTap: () -> Unit, right: Boolean) {
-    GamepadStickPad(size, interactive, onTap, right)
+private fun GamepadStickSection(
+    size: Dp, interactive: Boolean, onTap: () -> Unit, right: Boolean, vibrateEnabled: Boolean
+) {
+    GamepadStickPad(size, interactive, onTap, right, vibrateEnabled)
 }
 
 /** 手柄摇杆：推动时持续发轴值，松手回中（128,128）。[right] = true 发右摇杆 Rx/Ry。 */
 @Composable
-private fun GamepadStickPad(size: Dp, interactive: Boolean, onTap: () -> Unit, right: Boolean) {
+private fun GamepadStickPad(
+    size: Dp, interactive: Boolean, onTap: () -> Unit, right: Boolean, vibrateEnabled: Boolean
+) {
     val px = with(LocalDensity.current) { size.toPx() }
+    val context = LocalContext.current
     var knob by remember { mutableStateOf(Offset.Zero) }
+    // 速度联动震动：记录上次位置/时间用于估算移动速度，记录上次震动时间做节流。
+    var lastPos by remember { mutableStateOf(Offset.Zero) }
+    var lastAt by remember { mutableLongStateOf(0L) }
+    var lastVibeAt by remember { mutableLongStateOf(0L) }
     val maxTravel = px * 0.30f
     // 死区只到推程的 18%：之前 40% 太大，摇杆稍微靠近中心就被硬切成 128，
     // 从死区边界(约 179)瞬间跳回中位(128)，表现为「一靠近中间就跳零」。
@@ -1327,28 +1338,79 @@ private fun GamepadStickPad(size: Dp, interactive: Boolean, onTap: () -> Unit, r
                 .fillMaxSize()
                 .then(
                     if (!interactive) Modifier else Modifier.pointerInput(px) {
+                        // 中心双击：两次「按在摇杆帽中心」的手势间隔落在窗口内即触发 LS/RS 按下。
+                        val doubleTapTimeoutMs = 300L
+                        val centerSlopPx = px * 0.20f
+                        var lastCenterDownAt = 0L
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             down.consume()
-                            onTap()
                             val center = Offset(px / 2f, px / 2f)
-                            fun update(pos: Offset) {
-                                val d = clampKnob(pos - center)
-                                knob = d
-                                emit(d)
-                            }
-                            update(down.position)
-                            try {
-                                while (true) {
-                                    val ev = awaitPointerEvent()
-                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                    ch.consume()
-                                    if (!ch.pressed) break
-                                    update(ch.position)
+                            val now = SystemClock.uptimeMillis()
+                            val isCenterDown = (down.position - center).getDistance() < centerSlopPx
+                            val doubleClick = isCenterDown &&
+                                lastCenterDownAt > 0L &&
+                                now - lastCenterDownAt <= doubleTapTimeoutMs
+                            // 仅非双击的中心按下才作为「第一下」；双击第二下后清零，避免三连误触。
+                            lastCenterDownAt = if (isCenterDown && !doubleClick) now else 0L
+
+                            if (doubleClick) {
+                                // 中心双击：按下 LS(left)/RS(right)，触发即振动。
+                                // 第二下按住不放即保持按下，松手才释放（长按语义）。
+                                onTap()
+                                val bit = if (right) 11 else 10  // PAD_RS / PAD_LS 的 padBit
+                                HidRemoteManager.gamepadButton(bit, true)
+                                try {
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        ch.consume()
+                                        if (!ch.pressed) break
+                                    }
+                                } finally {
+                                    HidRemoteManager.gamepadButton(bit, false)
+                                    knob = Offset.Zero
+                                    HidRemoteManager.gamepadStick(!right, 128, 128)
                                 }
-                            } finally {
-                                knob = Offset.Zero
-                                HidRemoteManager.gamepadStick(!right, 128, 128)
+                            } else {
+                                onTap()
+                                // 每次按下重置触感采样基准，避免跨手势算出一个巨大的瞬时速度。
+                                lastPos = down.position
+                                lastAt = SystemClock.uptimeMillis()
+                                lastVibeAt = 0L
+                                fun update(pos: Offset) {
+                                    val nowMs = SystemClock.uptimeMillis()
+                                    // 摇杆速度联动震动：位移/时间(px/ms) 越快 → 触发越密、振幅略强，
+                                    // 用 28ms 最小间隔节流 + 低振幅柔和震动模拟真实摇杆的段落触感。
+                                    if (vibrateEnabled) {
+                                        val dt = (nowMs - lastAt).coerceAtLeast(1L)
+                                        val speed = (pos - lastPos).getDistance() / dt
+                                        val travel = (pos - center).getDistance()
+                                        if (speed >= 0.12f && travel >= deadZone && nowMs - lastVibeAt >= 28L) {
+                                            val amplitude = (34 + (speed * 60f)).toInt().coerceIn(34, 70)
+                                            vibrateSoft(context, true, 5, amplitude)
+                                            lastVibeAt = nowMs
+                                        }
+                                    }
+                                    lastPos = pos
+                                    lastAt = nowMs
+                                    val d = clampKnob(pos - center)
+                                    knob = d
+                                    emit(d)
+                                }
+                                update(down.position)
+                                try {
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        ch.consume()
+                                        if (!ch.pressed) break
+                                        update(ch.position)
+                                    }
+                                } finally {
+                                    knob = Offset.Zero
+                                    HidRemoteManager.gamepadStick(!right, 128, 128)
+                                }
                             }
                         }
                     }

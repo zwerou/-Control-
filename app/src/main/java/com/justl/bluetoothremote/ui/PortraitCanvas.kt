@@ -402,7 +402,8 @@ internal fun ItemHost(
                 interactive = !editing,
                 onTap = onTap,
                 kind = item.kind,
-                stickKeys = item.stickKeys
+                stickKeys = item.stickKeys,
+                vibrateEnabled = settings.vibrateOnTap.collectAsState().value
             )
 
             // 自由画布是页面形态，不会作为网格元素出现
