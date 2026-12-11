@@ -59,7 +59,7 @@ fun SettingsScreen(settings: SettingsStore) {
     val airMouse by settings.airMouse.collectAsState()
     val invX by settings.airMouseInvertX.collectAsState()
     val invY by settings.airMouseInvertY.collectAsState()
-    val keyVibrate by settings.keyVibrate.collectAsState()
+    val stickVibrate by settings.stickVibrate.collectAsState()
     val volMapEnabled by settings.volumeKeyMapEnabled.collectAsState()
     val volUpActionId by settings.volumeUpAction.collectAsState()
     val volDownActionId by settings.volumeDownAction.collectAsState()
@@ -204,10 +204,6 @@ fun SettingsScreen(settings: SettingsStore) {
                 "开启：内容跟随手指方向；关闭：传统鼠标滚轮方向",
                 naturalScroll
             ) { settings.setNaturalScroll(it) }
-            DividerLine()
-            SwitchSetting("点击振动", "轻点触控板时给出触觉反馈", vibrate) {
-                settings.setVibrateOnTap(it)
-            }
         }
 
         @Composable
@@ -267,10 +263,18 @@ fun SettingsScreen(settings: SettingsStore) {
         }
 
         @Composable
-        fun KeyboardSection() = Section("键盘") {
-            SwitchSetting("按键振动", "按下虚拟按键时振动", keyVibrate) {
-                settings.setKeyVibrate(it)
-            }
+        fun KeyboardSection() = Section("振动") {
+            SwitchSetting(
+                "按键振动",
+                "按下虚拟按键、遥控按键、触控板点击时的触觉反馈；关闭后所有按键振动都会停止",
+                vibrate
+            ) { settings.setVibrateOnTap(it) }
+            DividerLine()
+            SwitchSetting(
+                "摇杆振动",
+                "推动左右摇杆时的柔和触感，渐入渐出、微微振动；与按键振动互不影响",
+                stickVibrate
+            ) { settings.setStickVibrate(it) }
         }
 
         @Composable
@@ -622,8 +626,14 @@ private fun DonateDialog(onDismiss: () -> Unit) {
         containerColor = BgSurface,
         shape = RoundedCornerShape(24.dp),
         text = {
+            // 横屏可用高度小：限制二维码尺寸并让内容可滚动，避免图片撑满宽度后被上下裁切。
+            val landscape = LocalConfiguration.current.run { screenWidthDp > screenHeightDp }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
             Column(
-                Modifier.fillMaxWidth(),
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight)
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("赞赏支持", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -640,6 +650,7 @@ private fun DonateDialog(onDismiss: () -> Unit) {
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (landscape) Modifier.widthIn(max = 200.dp) else Modifier)
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color.White)
@@ -656,6 +667,7 @@ private fun DonateDialog(onDismiss: () -> Unit) {
                     color = TextTertiary, fontSize = 11.sp, lineHeight = 17.sp,
                     textAlign = TextAlign.Center
                 )
+            }
             }
         },
         confirmButton = {

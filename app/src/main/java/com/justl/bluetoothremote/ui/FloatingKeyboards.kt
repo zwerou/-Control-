@@ -48,14 +48,20 @@ internal fun vibrateFeedback(context: Context, enabled: Boolean, ms: Long = 12) 
 }
 
 /**
- * 柔和震动：用于摇杆移动的「触感模拟」，振幅很低、时长很短（默认 5ms / 振幅 40），
- * 避免 DEFAULT_AMPLITUDE 那种蜂鸣器的强震。[amplitude] 取值 1..254，越大略强但仍柔和。
+ * 柔和震动：专用于摇杆触感。用「渐入→保持→渐出」的波形，起振与收尾都是缓慢过渡，
+ * 避免 createOneShot 瞬间阶跃带来的「清脆咔哒」感，听感/手感更低沉绵软。
+ * [amplitude] 取值 1..254，越大略强；[ms] 为整体时长（默认 16ms）。
  */
-internal fun vibrateSoft(context: Context, enabled: Boolean, ms: Long = 5, amplitude: Int = 40) {
+internal fun vibrateSoft(context: Context, enabled: Boolean, ms: Long = 16, amplitude: Int = 12) {
     if (!enabled) return
     val vib = defaultVibrator(context) ?: return
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        vib.vibrate(VibrationEffect.createOneShot(ms, amplitude.coerceIn(1, 254)))
+        val a = amplitude.coerceIn(1, 254)
+        // 0→a→a→0：起振/收尾各占 1/4 时长做线性过渡，中段保持，整体柔和无尖峰。
+        val quarter = (ms / 4).coerceAtLeast(1L)
+        val timings = longArrayOf(0, quarter, ms - 2 * quarter, quarter)
+        val amplitudes = intArrayOf(0, a, a, 0)
+        vib.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
     } else {
         vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
     }
@@ -189,7 +195,7 @@ private fun PanelScaffold(
 @Composable
 fun FloatingKeyboardPanel(settings: SettingsStore, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val keyVibrate by settings.keyVibrate.collectAsState()
+    val keyVibrate by settings.vibrateOnTap.collectAsState()
 
     var stickyMod by remember { mutableIntStateOf(0) }
     var shiftOn by remember { mutableStateOf(false) }
@@ -435,7 +441,7 @@ private data class ShortcutDef(
 @Composable
 fun FloatingShortcutPanel(settings: SettingsStore, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val keyVibrate by settings.keyVibrate.collectAsState()
+    val keyVibrate by settings.vibrateOnTap.collectAsState()
 
     fun press(mod: Int, code: Int) {
         // 振动已由 pressVibrateClickable 在按下瞬间触发，这里只负责发键

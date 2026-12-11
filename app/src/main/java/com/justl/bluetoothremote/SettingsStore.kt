@@ -70,6 +70,10 @@ class SettingsStore(context: Context) {
     private val _keyVibrate = MutableStateFlow(bool("keyVibrate", true))
     val keyVibrate: StateFlow<Boolean> = _keyVibrate.asStateFlow()
 
+    // ---------- 摇杆振动（独立于按键振动，默认开启） ----------
+    private val _stickVibrate = MutableStateFlow(bool("stickVibrate", true))
+    val stickVibrate: StateFlow<Boolean> = _stickVibrate.asStateFlow()
+
     // ---------- 音量键映射 ----------
     /** 总开关：开启后拦截手机音量键，改为遥控目标设备（不影响手机系统音量）。 */
     private val _volumeKeyMapEnabled = MutableStateFlow(bool("volumeKeyMapEnabled", false))
@@ -1246,6 +1250,7 @@ class SettingsStore(context: Context) {
     fun setAirMouseInvertX(v: Boolean) { _airMouseInvertX.value = v; save { putBoolean("airMouseInvertX", v) } }
     fun setAirMouseInvertY(v: Boolean) { _airMouseInvertY.value = v; save { putBoolean("airMouseInvertY", v) } }
     fun setKeyVibrate(v: Boolean) { _keyVibrate.value = v; save { putBoolean("keyVibrate", v) } }
+    fun setStickVibrate(v: Boolean) { _stickVibrate.value = v; save { putBoolean("stickVibrate", v) } }
     fun setVolumeKeyMapEnabled(v: Boolean) {
         _volumeKeyMapEnabled.value = v; save { putBoolean("volumeKeyMapEnabled", v) }
     }
@@ -1270,6 +1275,7 @@ class SettingsStore(context: Context) {
             putBoolean("airMouse", false); putFloat("airMouseSensPct", 80f)
             putBoolean("airMouseInvertX", false); putBoolean("airMouseInvertY", false)
             putBoolean("keyVibrate", true)
+            putBoolean("stickVibrate", true)
             putBoolean("volumeKeyMapEnabled", false)
             putString("volumeUpAction", "vol_up"); putString("volumeDownAction", "vol_down")
             putBoolean("allowRotation", true); putBoolean("startFullscreen", true)
@@ -1285,6 +1291,7 @@ class SettingsStore(context: Context) {
         _airMouse.value = false; _airMouseSensitivity.value = 80f
         _airMouseInvertX.value = false; _airMouseInvertY.value = false
         _keyVibrate.value = true
+        _stickVibrate.value = true
         _volumeKeyMapEnabled.value = false
         _volumeUpAction.value = "vol_up"; _volumeDownAction.value = "vol_down"
         _allowRotation.value = true; _startFullscreen.value = true

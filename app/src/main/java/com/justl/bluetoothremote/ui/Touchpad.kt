@@ -765,7 +765,7 @@ internal fun ItemContent(
         ItemKind.JOYSTICK, ItemKind.JOYSTICK_R, ItemKind.STICK_DIR -> JoystickSection(
             size = minOf(w, h), interactive = interactive, onTap = onTap,
             kind = kind, stickKeys = stickKeys,
-            vibrateEnabled = settings.vibrateOnTap.collectAsState().value
+            vibrateEnabled = settings.stickVibrate.collectAsState().value
         )
         ItemKind.TOUCHPAD -> touchpad()
         ItemKind.SCROLL -> {

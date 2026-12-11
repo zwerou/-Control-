@@ -403,7 +403,7 @@ internal fun ItemHost(
                 onTap = onTap,
                 kind = item.kind,
                 stickKeys = item.stickKeys,
-                vibrateEnabled = settings.vibrateOnTap.collectAsState().value
+                vibrateEnabled = settings.stickVibrate.collectAsState().value
             )
 
             // 自由画布是页面形态，不会作为网格元素出现
