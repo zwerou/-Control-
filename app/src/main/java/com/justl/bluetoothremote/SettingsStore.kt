@@ -1213,7 +1213,8 @@ class SettingsStore(context: Context) {
 
     fun resetAll() {
         save {
-            putBoolean("vibrateOnTap", true); putFloat("pointerSpeed", 80f); putFloat("scrollSpeed", 80f)
+            putBoolean("vibrateOnTap", true)
+            putFloat("pointerSpeed", 80f); putFloat("scrollSpeed", 80f)
             putBoolean("pointerInertia", true)
             putBoolean("naturalScroll", false); putBoolean("scrollHapticOn", true)
             putBoolean("airMouse", false); putFloat("airMouseSensPct", 80f)
@@ -1227,7 +1228,8 @@ class SettingsStore(context: Context) {
             remove(PAGES_KEY)
             remove(ACTIVE_PAGE_KEY)
         }
-        _vibrateOnTap.value = true; _pointerSpeed.value = 80f; _scrollSpeed.value = 80f
+        _vibrateOnTap.value = true
+        _pointerSpeed.value = 80f; _scrollSpeed.value = 80f
         _pointerInertia.value = true
         _naturalScroll.value = false; _scrollHaptic.value = true
         _airMouse.value = false; _airMouseSensitivity.value = 80f

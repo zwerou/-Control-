@@ -1283,15 +1283,25 @@ private fun GamepadStickPad(size: Dp, interactive: Boolean, onTap: () -> Unit, r
     val px = with(LocalDensity.current) { size.toPx() }
     var knob by remember { mutableStateOf(Offset.Zero) }
     val maxTravel = px * 0.30f
-    val deadZone = px * 0.12f
+    // 死区只到推程的 18%：之前 40% 太大，摇杆稍微靠近中心就被硬切成 128，
+    // 从死区边界(约 179)瞬间跳回中位(128)，表现为「一靠近中间就跳零」。
+    val deadZone = maxTravel * 0.18f
 
     fun emit(d: Offset) {
-        if (d.getDistance() < deadZone) {
+        val r = d.getDistance()
+        if (r < deadZone) {
             HidRemoteManager.gamepadStick(!right, 128, 128)
             return
         }
-        val nx = (d.x / maxTravel).coerceIn(-1f, 1f)
-        val ny = (d.y / maxTravel).coerceIn(-1f, 1f)
+        // 把 [deadZone, maxTravel] 重映射到 [0, 1]：死区边界从 0 平滑起步，
+        // 消除「死区外第一帧就跳到较大值、一进死区又跳回 128」的突变。
+        val norm = ((r - deadZone) / (maxTravel - deadZone)).coerceIn(0f, 1f)
+        // 1.5 次方响应曲线降低灵敏度：中心附近更平缓（中段约降三成），
+        // 满推时 norm=1 仍能到极限值 —— 不会像压低满幅那样让油门踩不到底。
+        val curved = norm * sqrt(norm)
+        val scale = curved / r         // 方向单位向量 × curved
+        val nx = (d.x * scale).coerceIn(-1f, 1f)
+        val ny = (d.y * scale).coerceIn(-1f, 1f)
         HidRemoteManager.gamepadStick(
             !right,
             (128 + nx * 127).roundToInt().coerceIn(0, 255),

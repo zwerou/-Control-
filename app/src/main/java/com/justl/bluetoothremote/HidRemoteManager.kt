@@ -392,9 +392,14 @@ object HidRemoteManager {
             if (registering) return
             registering = true
         }
+        // 复合设备同时声明 GAMEPAD 子类：只写 COMBO 时 Windows / Steam 在枚举阶段
+        // 把它当纯键鼠，手柄那份报告没人接管（表现为浏览器手柄测试正常、Steam 里
+        // 摇杆被当成音量键）。COMBO|GAMEPAD = 0xC0|0x02 = 0xC2，键鼠功能不受影响。
+        val sdpSubclass = (BluetoothHidDevice.SUBCLASS1_COMBO.toInt() or
+            BluetoothHidDevice.SUBCLASS2_GAMEPAD.toInt()).toByte()
         val sdp = BluetoothHidDeviceAppSdpSettings(
-            "BT Remote", "Bluetooth Keyboard Mouse Remote", "OpenSource",
-            BluetoothHidDevice.SUBCLASS1_COMBO, HidConstants.HID_DESCRIPTOR
+            "Control", "Bluetooth Keyboard Mouse Gamepad Remote", "OpenSource",
+            sdpSubclass, HidConstants.HID_DESCRIPTOR
         )
         // 直接用数值避免不同 API 版本常量名差异：serviceType=1 (BEST_EFFORT), delayVariation=0
         val qos = BluetoothHidDeviceAppQosSettings(1, 800, 9, 0, 11250, 0)

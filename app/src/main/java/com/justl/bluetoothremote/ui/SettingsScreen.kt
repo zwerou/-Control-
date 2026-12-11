@@ -71,6 +71,9 @@ fun SettingsScreen(settings: SettingsStore) {
     var showReset by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showDonate by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+
     // 音量键映射：null 表示未打开；up/down 表示正在为哪个键选择功能
     var pickVolumeKey by remember { mutableStateOf<String?>(null) }
     var showCustomPicker by remember { mutableStateOf(false) }
@@ -79,7 +82,6 @@ fun SettingsScreen(settings: SettingsStore) {
 
     if (showAbout) AboutDialog(onDismiss = { showAbout = false })
     if (showDonate) DonateDialog(onDismiss = { showDonate = false })
-
     // 六项快捷映射；自定义走完整功能键库
     val volumeQuickActions = remember {
         listOf(

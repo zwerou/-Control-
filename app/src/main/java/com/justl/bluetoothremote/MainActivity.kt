@@ -56,7 +56,10 @@ class MainActivity : ComponentActivity() {
                 val autoReconnect by settings.reconnectOnStart.collectAsState()
                 val keepAwake by settings.keepAwake.collectAsState()
                 val burnSafe by settings.burnSafe.collectAsState()
+                val activePagePreset by settings.activePage.collectAsState()
                 LaunchedEffect(rotation, fullscreen, keepAwake) { applyWindowSettings() }
+                // 切到游戏页自动转横屏并锁定，切走立即恢复系统旋转设置
+                LaunchedEffect(activePagePreset.preset) { applyWindowSettings() }
                 LaunchedEffect(autoReconnect) {
                     HidRemoteManager.autoReconnectEnabled = autoReconnect
                 }
@@ -94,10 +97,17 @@ class MainActivity : ComponentActivity() {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
 
-        requestedOrientation = if (settings.allowRotation.value)
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        else
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        // 游戏页强制锁横屏：SCREEN_ORIENTATION_LANDSCAPE 是硬锁定，
+        // 无视系统「自动旋转」开关（用户即使锁了竖屏也会被转过来）；
+        // 离开游戏页则按「允许屏幕旋转」设置恢复。
+        requestedOrientation = when {
+            settings.activePage.value.preset == ControlPage.Preset.GAME ->
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            settings.allowRotation.value ->
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            else ->
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
 
         if (settings.startFullscreen.value) {
             // targetSdk 35 下 FLAG_FULLSCREEN 已失效，用 insets controller 真正隐藏状态栏
