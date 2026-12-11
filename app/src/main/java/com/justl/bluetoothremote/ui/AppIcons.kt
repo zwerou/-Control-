@@ -244,4 +244,18 @@ object AppIcons {
     /** 切换窗口：上下双向箭头，与「切换页面」的四格区分。 */
     val SwitchWindow = icon("SwitchWindow",
         "M7 7 L17 7 L17 4 L21 8 L17 12 L17 9 L7 9 L7 7 Z M17 15 L7 15 L7 12 L3 16 L7 20 L7 17 L17 17 L17 15 Z")
+
+    /** 手柄 View（视图键）：旗杆 + 三角旗，Gamepad 标准 View 按钮图形。 */
+    val GamepadView = icon("GamepadView",
+        "M5 3 L6.4 3 L6.4 21 L5 21 Z " +
+            "M7 4 L18 8.2 L7 12.4 Z")
+
+    /** 手柄 Guide（Xbox / 主页键）：空心圆环 + 中央 X。圆环用贝塞尔近似（解析器不支持 A 弧命令）。 */
+    val GamepadGuide = layeredIcon("GamepadGuide") {
+        strokePath(
+            "M12 3 C16.97 3 21 7.03 21 12 C21 16.97 16.97 21 12 21 " +
+                "C7.03 21 3 16.97 3 12 C3 7.03 7.03 3 12 3", 2.1f
+        )
+        strokePath("M8.2 8.2 L15.8 15.8 M15.8 8.2 L8.2 15.8", 2.1f)
+    }
 }

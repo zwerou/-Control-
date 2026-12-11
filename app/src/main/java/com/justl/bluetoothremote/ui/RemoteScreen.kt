@@ -519,6 +519,10 @@ internal fun actionIcon(key: String): ImageVector? = when (key) {
     "mouse_left" -> AppIcons.MouseLeft
     "mouse_middle" -> AppIcons.MouseMiddle
     "mouse_right" -> AppIcons.MouseRight
+    // ---- 手柄功能键 ----
+    "gamepad_view" -> AppIcons.GamepadView
+    "gamepad_menu" -> AppIcons.Menu
+    "gamepad_guide" -> AppIcons.GamepadGuide
     // ---- 编辑 / 文本 ----
     "copy" -> Icons.Filled.ContentCopy
     "paste" -> Icons.Filled.ContentPaste
@@ -584,7 +588,7 @@ internal fun Modifier.actionPress(
     nav: NavActions
 ): Modifier = when {
     // 手柄扳机：只按下对应按钮位（LT=bit6 / RT=bit7），按住保持、松手释放。
-    // 描述符里 Rx / Ry 轴已分配给右摇杆，扳机不再写轴值，避免被主机当成右摇杆移动。
+    // 描述符里 Z / Rx 轴已分配给右摇杆，扳机不再写轴值，避免被主机当成右摇杆移动。
     action.triggerIndex >= 0 -> this.holdPress(
         onDown = {
             onTap()
@@ -1270,7 +1274,7 @@ private fun DirectionStickSection(
 // ==================== 游戏手柄摇杆 ====================
 
 /**
- * 游戏手柄摇杆：左右两个，分别发 HID Report 4 的 X/Y 与 Rx/Ry 轴（0..255，中心 128）。
+ * 游戏手柄摇杆：左右两个，分别发 HID Report 4 的 X/Y 与 Z/Rx 轴（0..255，中心 128）。
  * 组件中心用 L / R 区分，松手回中。扳机不画在组件里——要 LT / RT 从按键库单独添加。
  * 触摸范围按正方形绘制，组件被拉宽时仍居中，不会被压成椭圆。
  */

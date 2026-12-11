@@ -1499,7 +1499,7 @@ private fun widgetDescription(kind: ItemKind, freeLayout: Boolean = false): Stri
         "左摇杆：推动时发标准手柄报告的 X/Y 轴（0..255，中心 128），松手回中。" +
             "组件中心标 L；适合移动、视角等需要模拟量的操作。"
     ItemKind.JOYSTICK_R ->
-        "右摇杆：推动时发标准手柄报告的 Rx/Ry 轴（0..255，中心 128），松手回中。" +
+        "右摇杆：推动时发标准手柄报告的 Z/Rx 轴（0..255，中心 128），松手回中。" +
             "组件中心标 R；和左摇杆互不影响，可同时放在一页里。"
     ItemKind.STICK_DIR ->
         "按键摇杆：八向，四个方向各绑定一个键盘按键，默认 上 W / 左 A / 下 S / 右 D。" +

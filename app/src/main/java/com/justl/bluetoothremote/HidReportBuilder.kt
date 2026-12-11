@@ -76,17 +76,18 @@ object HidReportBuilder {
     const val MOUSE_MIDDLE = 0x04
 
     /**
-     * 手柄报告（8 字节）。四轴语义名 X/Y/Rx/Ry，右摇杆两轴各占独立字节，
-     * Windows DirectInput / 模拟器按名字取轴时不再串轴。
+     * 手柄报告（8 字节）。四轴 X/Y/Z/Rx —— 标准 DirectInput 4 轴布局。
+     * 右摇杆两轴必须落在 lZ/lRx（→ axes[2] 水平 / axes[3] 垂直）：
+     * 若声明 Rx/Ry 会落进 lRx/lRy，被浏览器标准映射解读成「左右变上下、上下失效」。
      *
      * 字节布局：
-     *   [0] X 左摇杆X   [1] Y 左摇杆Y   [2] Rx 右摇杆X   [3] Ry 右摇杆Y
+     *   [0] X 左摇杆X   [1] Y 左摇杆Y   [2] Z 右摇杆X   [3] Rx 右摇杆Y
      *   [4] Hat 低4位（0上/2右/4下/6左、15居中），高4位 Const 填充
      *   [5] 按钮 1-8    [6] 按钮 9-16    [7] 按钮 17-24
      *
      * buttons 参数位（0 起）→ HID Button（1 起）标准 Gamepad API 映射：
      *   bit0-7   → HID Button 1-8   = A B X Y LB RB LT RT
-     *   bit8-11  → HID Button 9-12  = View Menu L3 R3
+     *   bit8-11  → HID Button 9-12  = View Menu LS RS
      *   bit12-15 → HID Button 13-16 = D-pad 上/下/左/右
      *   bit16    → HID Button 17    = Guide
      * 位序与旧版完全一致，只是字节位置从「分散 + 副本」改为连续，按钮语义不变。
@@ -102,11 +103,11 @@ object HidReportBuilder {
         return byteArrayOf(
             lx.coerceIn(0, 255).toByte(),          // [0] X  左摇杆 X
             ly.coerceIn(0, 255).toByte(),          // [1] Y  左摇杆 Y
-            rx.coerceIn(0, 255).toByte(),          // [2] Rx 右摇杆 X
-            ry.coerceIn(0, 255).toByte(),          // [3] Ry 右摇杆 Y
+            rx.coerceIn(0, 255).toByte(),          // [2] Z  右摇杆 X（→ axes[2] 水平）
+            ry.coerceIn(0, 255).toByte(),          // [3] Rx 右摇杆 Y（→ axes[3] 垂直）
             (hat.coerceIn(0, 15) and 0x0F).toByte(), // [4] Hat + 高4位填充
             (buttons and 0xFF).toByte(),           // [5] 按钮 1-8
-            ((buttons shr 8) and 0xFF).toByte(),   // [6] 按钮 9-16（9-12=View/Menu/L3/R3，13-16=D-pad）
+            ((buttons shr 8) and 0xFF).toByte(),   // [6] 按钮 9-16（9-12=View/Menu/LS/RS，13-16=D-pad）
             ((buttons shr 16) and 0xFF).toByte()   // [7] 按钮 17-24（17=Guide）
         )
     }

@@ -1168,7 +1168,7 @@ object HidRemoteManager {
 
     /**
      * 手柄按钮按下 / 松开。索引按 Gamepad API 标准映射（HID Button 编号 - 1）：
-     * 0 A、1 B、2 X、3 Y、4 LB、5 RB、6 LT、7 RT、8 View、9 Menu、10 L3、11 R3、
+     * 0 A、1 B、2 X、3 Y、4 LB、5 RB、6 LT、7 RT、8 View、9 Menu、10 LS、11 RS、
      * 12 D-pad上、13 D-pad下、14 D-pad左、15 D-pad右、16 Guide。
      * 扳机（LT=6 / RT=7）只走这里的按钮位；[gamepadTrigger] 仅作轴值状态记录，
      * 不写入手柄报告（避免被主机当成右摇杆垂直轴），保持与描述符一致。
@@ -1180,7 +1180,7 @@ object HidRemoteManager {
         sendGamepadNow()
     }
 
-    /** 摇杆位置，0..255，中心 128。[left] = true 左摇杆（X/Y），false 右摇杆（Rx/Ry）。 */
+    /** 摇杆位置，0..255，中心 128。[left] = true 左摇杆（X/Y），false 右摇杆（Z/Rx）。 */
     fun gamepadStick(left: Boolean, x: Int, y: Int) {
         val nx = x.coerceIn(0, 255)
         val ny = y.coerceIn(0, 255)
@@ -1197,7 +1197,7 @@ object HidRemoteManager {
     /**
      * 扳机轴状态记录（0 = LT，1 = RT）。0..255，0 = 松开。
      * 注意：这些值不写入手柄报告 —— LT / RT 的按压只通过 [gamepadButton] 的按钮位 6 / 7 表达，
-     * 因为描述符里 Rx / Ry 轴已分配给右摇杆；若把扳机也写成轴会被主机当成右摇杆移动。
+     * 因为描述符里 Z / Rx 轴已分配给右摇杆；若把扳机也写成轴会被主机当成右摇杆移动。
      * 保留状态仅用于触发一次报告刷新与去重，报告内容由按钮位决定。
      */
     fun gamepadTrigger(index: Int, value: Int) {

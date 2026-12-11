@@ -13,7 +13,7 @@ import org.junit.Test
  * 与 [HidReportBuilder.gamepadReport] 的实际打包结果对照，
  * 拦住「改了描述符忘了改打包」这类回归（本项目多次在轴/Hat/按钮位上踩过）。
  *
- * 断言按**当前方案**书写——8 字节、轴 X/Y/Rx/Ry、Hat×1、
+ * 断言按**当前方案**书写——8 字节、轴 X/Y/Z/Rx、Hat×1、
  * 按钮位分布 byte5/byte6/byte7（按钮 1-8 / 9-16 / 17-24）。
  * 若将来再改描述符，这些断言会立刻失败，强制同步更新打包逻辑，正是本测试的价值。
  */
@@ -79,8 +79,8 @@ class HidGamepadLayoutTest {
     private val axes get() = report4.filter { !it.isConst && it.page == 0x01 && it.usage in 0x30..0x35 }
 
     @Test
-    fun `report4 轴 usage 顺序为 X Y Rx Ry`() {
-        assertEquals(listOf(0x30, 0x31, 0x33, 0x34), axes.map { it.usage })
+    fun `report4 轴 usage 顺序为 X Y Z Rx`() {
+        assertEquals(listOf(0x30, 0x31, 0x32, 0x33), axes.map { it.usage })
     }
 
     @Test

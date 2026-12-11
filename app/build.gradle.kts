@@ -23,8 +23,8 @@ android {
         applicationId = "com.justl.bluetoothremote"
         minSdk = 28
         targetSdk = 35
-        versionCode = 200
-        versionName = "1.11.22"
+        versionCode = 201
+        versionName = "1.11.23"
     }
 
     signingConfigs {

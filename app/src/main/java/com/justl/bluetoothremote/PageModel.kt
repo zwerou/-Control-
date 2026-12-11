@@ -115,7 +115,7 @@ enum class ButtonAction(
 
     // ---- 游戏手柄按钮（HID Report 4，按住保持、松手释放）----
     // 位序对齐 Windows / 浏览器 Gamepad API 标准映射（按 HID Button 编号，不是字节位置）：
-    //   buttons[0..11] = A B X Y LB RB LT RT View Menu L3 R3
+    //   buttons[0..11] = A B X Y LB RB LT RT View Menu LS RS
     //   buttons[12..15] = D-pad 上/下/左/右（十字键改用普通按钮位，Hat/POV 在标准映射里不认）
     //   buttons[16] = Guide
     // 之前 Guide 在位 12 → 被主机识别成「D-pad 上」；十字键走 Hat switch → 标准映射不读。
@@ -126,12 +126,12 @@ enum class ButtonAction(
     PAD_Y("pad_y", "手柄 Y", "", "", PressMode.HOLD, keyFace = "Y", padBit = 3),
     PAD_LB("pad_lb", "手柄 LB", "", "", PressMode.HOLD, keyFace = "LB", padBit = 4),
     PAD_RB("pad_rb", "手柄 RB", "", "", PressMode.HOLD, keyFace = "RB", padBit = 5),
-    PAD_SELECT("pad_select", "手柄 视图键", "View / Back", "", PressMode.HOLD, keyFace = "VIEW", padBit = 8),
-    PAD_START("pad_start", "手柄 菜单键", "Menu / Start", "", PressMode.HOLD, keyFace = "MENU", padBit = 9),
-    PAD_LS("pad_ls", "手柄 L3", "左摇杆按下", "", PressMode.HOLD, keyFace = "L3", padBit = 10),
-    PAD_RS("pad_rs", "手柄 R3", "右摇杆按下", "", PressMode.HOLD, keyFace = "R3", padBit = 11),
-    PAD_GUIDE("pad_guide", "手柄 Guide", "Xbox / 主页键", "", PressMode.HOLD, keyFace = "G", padBit = 16),
-    // 扳机：只走按钮位（描述符 Rx / Ry 轴已分配给右摇杆，扳机写轴会被当成右摇杆移动）
+    PAD_SELECT("pad_select", "手柄 视图键", "View / Back", "gamepad_view", PressMode.HOLD, keyFace = "VIEW", padBit = 8),
+    PAD_START("pad_start", "手柄 菜单键", "Menu / Start", "gamepad_menu", PressMode.HOLD, keyFace = "MENU", padBit = 9),
+    PAD_LS("pad_ls", "手柄 LS", "左摇杆按下", "", PressMode.HOLD, keyFace = "LS", padBit = 10),
+    PAD_RS("pad_rs", "手柄 RS", "右摇杆按下", "", PressMode.HOLD, keyFace = "RS", padBit = 11),
+    PAD_GUIDE("pad_guide", "手柄 Guide", "Xbox / 主页键", "gamepad_guide", PressMode.HOLD, keyFace = "G", padBit = 16),
+    // 扳机：只走按钮位（描述符 Z / Rx 轴已分配给右摇杆，扳机写轴会被当成右摇杆移动）
     PAD_LT("pad_lt", "手柄 LT", "左扳机", "", PressMode.HOLD, keyFace = "LT", padBit = 6, triggerIndex = 0),
     PAD_RT("pad_rt", "手柄 RT", "右扳机", "", PressMode.HOLD, keyFace = "RT", padBit = 7, triggerIndex = 1),
 
@@ -440,7 +440,7 @@ enum class ItemKind(val key: String, val label: String) {
     DPAD_HAT("dpad_hat", "十字键盘"),
     /** 手柄左摇杆：发 HID Report 4 的 X/Y 轴，组件中心标 L。 */
     JOYSTICK("joystick", "左摇杆"),
-    /** 手柄右摇杆：发 HID Report 4 的 Rx/Ry 轴，组件中心标 R。 */
+    /** 手柄右摇杆：发 HID Report 4 的 Z/Rx 轴，组件中心标 R。 */
     JOYSTICK_R("joystick_r", "右摇杆"),
     /** 按键摇杆：八向，四个方向各绑一个键盘按键，默认 W/A/S/D。 */
     STICK_DIR("stick_dir", "按键摇杆"),

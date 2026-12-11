@@ -5,7 +5,7 @@ package com.justl.bluetoothremote
  *  - Report ID 1 : 键盘 (8 bytes)
  *  - Report ID 2 : 鼠标 (5 bytes: buttons, X, Y, wheel, pan-horizontal)
  *  - Report ID 3 : 消费者控制/媒体键 (2 bytes)
- *  - Report ID 4 : 游戏手柄 (8 bytes: X/Y/Rx/Ry 四轴 + Hat + 24 按钮位)
+ *  - Report ID 4 : 游戏手柄 (8 bytes: X/Y/Z/Rx 四轴 + Hat + 24 按钮位)
  *
  * 键盘与鼠标的布局与 Android 开源 HID 实现一致，Windows / Mac / Linux / Android TV 兼容性最好。
  */
@@ -103,15 +103,20 @@ object HidConstants {
         0xC0,                       // End Collection
 
         // ---------- Game Pad (Report ID 4) ----------
-        // 8 字节报告。四轴用语义名 X/Y/Rx/Ry（不再是 Z/Rz + 副本 Rx），
-        // Windows DirectInput / 模拟器按名字取轴时右摇杆才能正确识别。
+        // 8 字节报告。四轴 X/Y/Z/Rx —— 标准 4 轴手柄布局，右摇杆走 Z/Rx。
+        // 关键（v1.11.22 踩坑）：Windows DirectInput 用 DIJOYSTATE 的固定字段顺序
+        // 读轴（lX,lY,lZ,lRx,lRy,lRz → axes[0..5]），浏览器 Gamepad API 标准映射
+        // 把 axes[2](lZ) 当右摇杆水平、axes[3](lRx) 当右摇杆垂直。
+        //   - 若用 Rx/Ry（v1.11.22）：右X落进 lRx=axes[3]（被当成垂直→左右变上下），
+        //     右Y落进 lRy=axes[4]（标准映射不读→上下失效）。
+        //   - 改用 Z/Rx：右X→lZ=axes[2]（水平），右Y→lRx=axes[3]（垂直），正确。
         // 字节布局：
-        //   [0] X 左摇杆X   [1] Y 左摇杆Y   [2] Rx 右摇杆X   [3] Ry 右摇杆Y
+        //   [0] X 左摇杆X   [1] Y 左摇杆Y   [2] Z 右摇杆X   [3] Rx 右摇杆Y
         //   [4] Hat 低4位 + Const 填充高4位（全描述符仅此一处 Hat）
         //   [5] 按钮 1-8    [6] 按钮 9-16    [7] 按钮 17-24（低位在前）
         // Windows / 浏览器 Gamepad API 标准映射按 HID Button 编号映射：
         //   HID Button 1-8   → buttons[0..7]  = A B X Y LB RB LT RT
-        //   HID Button 9-12  → buttons[8..11] = View Menu L3 R3
+        //   HID Button 9-12  → buttons[8..11] = View Menu LS RS
         //   HID Button 13-16 → buttons[12..15]= D-pad 上/下/左/右
         //   HID Button 17    → buttons[16]    = Guide
         // D-pad 四向必须用普通按钮位，不能用 Hat switch（标准映射不读 Hat 当 D-pad）。
@@ -119,12 +124,12 @@ object HidConstants {
         0x09, 0x05,                 // Usage (Game Pad)
         0xA1, 0x01,                 // Collection (Application)
         0x85, 0x04,                 //   Report ID (4)
-        // ---- 四轴 X/Y/Rx/Ry [0..3]，各 8 位 ----
+        // ---- 四轴 X/Y/Z/Rx [0..3]，各 8 位（标准 DirectInput 4 轴布局）----
         0x05, 0x01,                 //   Usage Page (Generic Desktop)
-        0x09, 0x30,                 //   Usage (X)  - 左摇杆 X
-        0x09, 0x31,                 //   Usage (Y)  - 左摇杆 Y
-        0x09, 0x33,                 //   Usage (Rx) - 右摇杆 X
-        0x09, 0x34,                 //   Usage (Ry) - 右摇杆 Y
+        0x09, 0x30,                 //   Usage (X)  - 左摇杆 X  (axes[0])
+        0x09, 0x31,                 //   Usage (Y)  - 左摇杆 Y  (axes[1])
+        0x09, 0x32,                 //   Usage (Z)  - 右摇杆 X  (lZ→axes[2] 水平)
+        0x09, 0x33,                 //   Usage (Rx) - 右摇杆 Y  (lRx→axes[3] 垂直)
         0x15, 0x00,                 //   Logical Minimum (0)
         0x26, 0xFF, 0x00,           //   Logical Maximum (255)
         0x75, 0x08,                 //   Report Size (8)

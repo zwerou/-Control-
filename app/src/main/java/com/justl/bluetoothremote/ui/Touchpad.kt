@@ -324,6 +324,12 @@ internal fun TouchSurface(
                     // 点击容差：净位移小于它的松手才算「轻点」。
                     // 比 moveSlop 更严，避免小距离滑动（光标已动）松手误触发单击。
                     val clickSlop = 5.dp.toPx()
+                    // 长按「静止」容差：定时器到点时净位移须小于它才算按住没动。
+                    // 普通触控板滑动即移动光标——哪怕只滑了 5~9dp（不到 moveSlop），
+                    // 光标其实已在动；若此时触发长按就与滑动意图冲突（滑动仍弹长按）。
+                    // 故普通模式用与点击一致的 clickSlop；飞鼠靠传感器移动光标、
+                    // 手指只是搭着，微滑不算滑动意图，沿用较宽的 moveSlop。
+                    val holdStillSlop = if (airMouseActive) moveSlop else clickSlop
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
@@ -390,7 +396,10 @@ internal fun TouchSurface(
                         // 单击长按即可触发，不再区分单击/双击第二下。
                         var longJob: Job? = gestureScope.launch {
                             delay(if (airMouseActive) 320 else 420)
-                            if (!moved && maxPointers == 1) {
+                            // 用「最大净位移」判定是否静止，而不是 moved（10dp 阈值）：
+                            // 光标每帧 1px 位移就会发出，滑了 5~9dp 时用户已在滑动，
+                            // 但 dist 没到 moveSlop、moved 仍 false，旧写法会误触发长按。
+                            if (endDist < holdStillSlop && maxPointers == 1) {
                                 armed = true
                                 if (airMouseActive) {
                                     airHold.armed = true
