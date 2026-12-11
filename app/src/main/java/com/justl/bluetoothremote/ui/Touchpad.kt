@@ -321,6 +321,9 @@ internal fun TouchSurface(
                     // 长按因此偶发失效。飞鼠时手只是搭在触控板上，更容易滑，
                     // 容差再放宽到 20dp，轻微移动不再取消长按。
                     val moveSlop = (if (airMouseActive) 20.dp else 10.dp).toPx()
+                    // 点击容差：净位移小于它的松手才算「轻点」。
+                    // 比 moveSlop 更严，避免小距离滑动（光标已动）松手误触发单击。
+                    val clickSlop = 5.dp.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
@@ -352,7 +355,8 @@ internal fun TouchSurface(
                         //  - 单击长按 = 振动 + 左键待拖；滑动即左键拖动，不动松手即左键单击。
                         //  - 多指轻点 = 中键；多指滑动 = 滚动。
                         var moved = false
-                        // 整个手势累计位移：收尾时区分「点击带微移」与「自由移动光标」。
+                        // 本手势最大净位移：收尾时判定是否「轻点」。滑动光标但不构成拖动
+                        // 的小距离手势，靠它与 clickSlop 拦住误点击。
                         var endDist = 0f
                         var maxPointers = 1
                         var armed = false
@@ -537,14 +541,13 @@ internal fun TouchSurface(
                                 // 双指轻点且没滚动过 = 中键；双指滑动滚动后松手不再误发中键
                                 HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_MIDDLE)
                             }
-                            !moved -> {
-                                // 短按松手 = 一次左键单击；双击交给电脑系统识别
+                            !moved && endDist < clickSlop -> {
+                                // 净位移在点击容差内的短按松手 = 一次左键单击；双击交给系统识别。
+                                // 原来的兜底「endDist < moveSlop*2.4」会在光标已明显移动后仍补发
+                                // 点击，造成触控板小距离滑动误触，这里收紧到 clickSlop。
                                 HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_LEFT)
                             }
-                            maxPointers == 1 && endDist < moveSlop * 2.4f -> {
-                                // 带轻微滑动的点击仍算一次左键单击
-                                HidRemoteManager.sendMouseClick(HidReportBuilder.MOUSE_LEFT)
-                            }
+                            // 其余（拖过 / 滑过）都不补发点击：滑动就是移动/拖动/滚动意图。
                         }
 
                         if (inertiaEnabled && moved && maxPointers == 1 &&
